@@ -31,6 +31,8 @@ DJI C 板 STM32F407 是实时运动控制下位机；树莓派是负责视觉识
 - OPS9当前坐标：PCB X编码器横向、Y编码器前后；前进+Y、右移-X、逆时针yaw增大。两端统一，不能恢复旧默认交叉映射。
 - 用户报告旧底盘前后反向，本轮仅对纵向正/逆解成对应用CHASSIS_FORWARD_AXIS_SIGN=-1，ID和横移/自转映射不重排。任务前进10cm用ops_nav_forward(0.10f)或相对调试command=5，只调用/提交一次并等待到位。
 
+- 用户已授权当前KEY单次运动测试：CPI_OPS_KEY_Y10CM_TEST=1时，原PA0启动门控后最多等待5秒，底盘ready且OPS连续有效200ms/两帧更新后提交绝对X=0、Y=0.10m。每次复位仅一次，故障/超时不自动重试；不要把此测试模式误当长期上电静止的成品配置。
+
 ## 当前物理通信
 - 用户已选择树莓派USB-A主机口连接C板MicroUSB，默认USB CDC承载原V1。不要按旧USART3表把Pi接标准C板DBUS（其RX经过反相）。
 - MAIN_Task不同时启动USART3 RX和USB输入，避免混帧。USB占PA11/PA12，48MHz来自PLLQ7，CPU/APB与SG90 PWM参数不变。

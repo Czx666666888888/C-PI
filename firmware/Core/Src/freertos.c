@@ -535,10 +535,16 @@ void StartTask04(void const * argument)
   g_control_mode = CONTROL_MODE_AUTO;
   g_tower_mode_active = 0U;
   chassis_set_external_pose_control(true);
+#if CPI_OPS_KEY_Y10CM_TEST
+  ops_nav_debug_key_start(HAL_GetTick()); /* tasks only start after main's KEY gate */
+#endif
   for (;;)
   {
     OPS_UART_ServiceReceive();
     ops_nav_step(HAL_GetTick(), g_chassis_ready, &vx, &vy, &wz);
+#if CPI_OPS_KEY_Y10CM_TEST
+    ops_nav_debug_key_poll(HAL_GetTick(), g_chassis_ready);
+#endif
     ops_nav_debug_poll(); /* explicit one-shot trigger; goal starts next task cycle */
     taskENTER_CRITICAL();
     chassis_set_target(vx, vy, wz);

@@ -48,6 +48,8 @@ class OpsNavigationTests(unittest.TestCase):
         source = out / 'harness.c'
         source.write_text('''#include "ops_navigation.c"
 void test_reset(void) {
+ key_waiting=key_stable=0; key_at=key_stable_at=key_frames=key_request=key_rx_errors=0;
+ g_ops_debug_key_state=0;
  g_ops_debug_y10cm_trigger=g_ops_debug_y10cm_request_id=0;
  head=tail=0;rx_fault_epoch=seen_fault_epoch=last_byte_tick=0;
  used=have_pose=streak=running=settling=arming=relative_pending=0;
@@ -71,6 +73,8 @@ void test_reset(void) {
         cls.c.ops_nav_move_to.argtypes = [C.c_float]*3
         cls.c.ops_nav_move_to.restype = C.c_uint32
         cls.c.ops_nav_debug_y10cm.restype = C.c_uint32
+        cls.c.ops_nav_debug_key_start.argtypes = [C.c_uint32]
+        cls.c.ops_nav_debug_key_poll.argtypes = [C.c_uint32,C.c_uint8]
         cls.c.ops_nav_forward.argtypes = [C.c_float]
         cls.c.ops_nav_forward.restype = C.c_uint32
         cls.c.ops_nav_move_relative.argtypes = [C.c_float]*3
@@ -164,6 +168,58 @@ void test_emit(int32_t x,int32_t y,float yaw,uint8_t out[14]){
         self.feed(packet(),40);self.step(40)
         self.assertEqual(self.step(50), (0,0,0))  # No automatic old-goal resume.
         self.assertEqual(self.goal.request,req)
+
+    def test_key_waits_for_ready_and_fresh_stream_then_submits_once(self):
+        state=C.c_uint32.in_dll(self.c,'g_ops_debug_key_state')
+        self.c.ops_nav_debug_key_poll(0,1)
+        self.assertEqual(self.goal.request,0)  # No physical KEY/start call.
+        self.c.ops_nav_debug_key_start(0)
+        self.c.ops_nav_debug_key_poll(10,1);self.assertEqual(self.goal.request,0)
+        self.prime(yaw=math.radians(5),tick=100)
+        self.c.ops_nav_debug_key_poll(110,0);self.assertEqual(self.goal.request,0)
+        for t in (120,220):
+            self.feed(packet(yaw=math.radians(5)),t);self.step(t)
+            self.c.ops_nav_debug_key_poll(t,1)
+            self.assertEqual(self.goal.request,0)
+        self.feed(packet(yaw=math.radians(5)),320);self.step(320)
+        self.c.ops_nav_debug_key_poll(320,1)
+        self.assertEqual(state.value,2);req=self.goal.request
+        self.assertGreater(req,0);self.assertAlmostEqual(self.goal.y,.10)
+        self.assertAlmostEqual(self.goal.x,0);self.assertAlmostEqual(self.goal.yaw_deg,5,places=4)
+        self.assertGreater(self.step(330)[0],0)
+        self.c.ops_nav_rx_error_isr();self.assertEqual(self.step(340),(0,0,0))
+        for t in (400,500,600,700):
+            self.feed(packet(),t);self.step(t);self.c.ops_nav_debug_key_poll(t,1)
+        self.assertEqual(self.goal.request,req)
+        self.assertEqual(self.step(710),(0,0,0))  # Fault recovery never replays KEY move.
+
+    def test_key_wait_times_out_and_explicit_stop_cancels(self):
+        state=C.c_uint32.in_dll(self.c,'g_ops_debug_key_state')
+        self.c.ops_nav_debug_key_start(0)
+        self.c.ops_nav_debug_key_poll(5000,1)
+        self.assertEqual(state.value,3);self.prime(tick=5100)
+        self.c.ops_nav_debug_key_poll(5400,1);self.assertEqual(self.goal.request,0)
+        self.c.test_reset();self.c.ops_nav_debug_key_start(0)
+        self.goal.command=2;self.goal.request=1;self.step(10)
+        self.c.ops_nav_debug_key_poll(10,1)
+        self.assertEqual(state.value,4)
+        self.prime(tick=100);self.c.ops_nav_debug_key_poll(400,1)
+        self.assertEqual(self.goal.request,1)
+
+    def test_key_stability_resets_on_rx_error_and_stale_pose(self):
+        self.c.ops_nav_debug_key_start(0);self.prime(tick=0)
+        self.c.ops_nav_debug_key_poll(10,1)
+        self.c.ops_nav_rx_error_isr();self.step(100)
+        self.c.ops_nav_debug_key_poll(100,1)
+        self.prime(tick=110);self.c.ops_nav_debug_key_poll(120,1)
+        self.feed(packet(),220);self.step(220);self.c.ops_nav_debug_key_poll(220,1)
+        self.assertEqual(self.goal.request,0)
+        self.step(400);self.c.ops_nav_debug_key_poll(400,1)
+        self.assertEqual(self.goal.request,0)
+        self.prime(tick=410);self.c.ops_nav_debug_key_poll(420,1)
+        for t in (520,620):
+            self.feed(packet(),t);self.step(t);self.c.ops_nav_debug_key_poll(t,1)
+        self.assertGreater(self.goal.request,0)
 
     def test_startup_and_complete_frames_required(self):
         self.assertEqual(self.step(0), (0, 0, 0))

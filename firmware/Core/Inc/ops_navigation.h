@@ -58,6 +58,13 @@ uint32_t ops_nav_debug_y10cm(void);
 extern volatile uint32_t g_ops_debug_y10cm_trigger;
 extern volatile uint32_t g_ops_debug_y10cm_request_id;
 void ops_nav_debug_poll(void);
+/* Call start ONCE after the physical KEY gate, then poll from the same owner
+ * after ops_nav_step. Wait <=5s for ready + 200ms fresh OPS / two newer frames.
+ * state: 0=off, 1=waiting, 2=submitted, 3=wait timeout, 4=cancelled/rejected.
+ * Reaching/stopping/faulting a submitted goal never rearms this test. */
+extern volatile uint32_t g_ops_debug_key_state;
+void ops_nav_debug_key_start(uint32_t now);
+void ops_nav_debug_key_poll(uint32_t now, uint8_t chassis_ready);
 /* Single owner: UART_RX_Task. Outputs zero on idle/fault, recovery needs NEW goal. */
 void ops_nav_step(uint32_t now, uint8_t chassis_ready,
                   float *vx_forward, float *vy_left, float *wz_ccw);

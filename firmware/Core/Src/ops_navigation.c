@@ -26,6 +26,9 @@ volatile ops_nav_command_t g_ops_goal = {0,0,0,0.15f,0.4f,10000U,0,0,0.10f,0,0};
 volatile ops_nav_debug_t g_ops_nav;
 volatile uint32_t g_ops_debug_y10cm_trigger;
 volatile uint32_t g_ops_debug_y10cm_request_id;
+volatile uint32_t g_ops_debug_key_state;
+static uint32_t key_at,key_stable_at,key_frames,key_request,key_rx_errors;
+static uint8_t key_waiting,key_stable;
 
 static uint8_t finite_float(float x) { return x == x && fabsf(x) <= 1.0e6f; }
 static float limit(float x, float max) { return x > max ? max : x < -max ? -max : x; }
@@ -83,6 +86,35 @@ void ops_nav_debug_poll(void) {
     if(g_ops_debug_y10cm_trigger==1U) {
         g_ops_debug_y10cm_trigger=0U; /* one shot, including a rejected request */
         g_ops_debug_y10cm_request_id=ops_nav_debug_y10cm();
+    }
+}
+void ops_nav_debug_key_start(uint32_t now) {
+    key_waiting=1U; key_stable=0U; key_at=now;
+    key_request=g_ops_goal.request_id; key_rx_errors=g_ops_nav.rx_errors;
+    g_ops_debug_key_state=1U;
+}
+void ops_nav_debug_key_poll(uint32_t now, uint8_t ready) {
+    if(!key_waiting) return;
+    /* An explicit mailbox/manual request cancels the pending automatic test. */
+    if(g_ops_goal.request_id!=key_request || g_ops_debug_y10cm_trigger) {
+        key_waiting=0U; g_ops_debug_key_state=4U; return;
+    }
+    if((uint32_t)(now-key_at)>=5000U) {
+        key_waiting=0U; g_ops_debug_key_state=3U; return;
+    }
+    if(key_rx_errors!=g_ops_nav.rx_errors) {
+        key_stable=0U; key_rx_errors=g_ops_nav.rx_errors;
+    }
+    if(!ready || !g_ops_pose.valid || (uint32_t)(now-g_ops_pose.rx_tick)>POSE_TIMEOUT_MS) {
+        key_stable=0U; return;
+    }
+    if(!key_stable) {
+        key_stable=1U; key_stable_at=now; key_frames=g_ops_pose.frames; return;
+    }
+    if((uint32_t)(now-key_stable_at)>=200U && g_ops_pose.frames-key_frames>=2U) {
+        key_waiting=0U; /* consume before queueing: never automatically retry */
+        g_ops_debug_y10cm_request_id=ops_nav_debug_y10cm();
+        g_ops_debug_key_state=g_ops_debug_y10cm_request_id?2U:4U;
     }
 }
 static uint8_t valid_request(const ops_nav_command_t *r) {

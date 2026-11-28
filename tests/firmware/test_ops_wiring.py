@@ -80,6 +80,16 @@ static void osDelay(int ms){
    case 6: if(last_x||last_y||last_z)failed++;g_chassis_ready=1;feed_pose();feed_pose();break;
    default: if(last_x||last_y||last_z)failed++;longjmp(escape,1);
   }
+ }else if(script==3){
+  switch(iteration++){
+   case 0: if(last_x||last_y||last_z)failed++;feed_pose();feed_pose();break;
+   case 1: if(g_ops_goal.request_id)failed++;tick+=90;feed_pose();break;
+   case 2: if(g_ops_goal.request_id)failed++;tick+=90;feed_pose();break;
+   case 3: if(last_x||last_y||last_z||!g_ops_debug_y10cm_request_id)failed++;break;
+   case 4: if(last_x<=0||last_x>.0501f||last_y||last_z||g_ops_nav.target_x_m||fabsf(g_ops_nav.target_y_m-.1f)>1e-6f)failed++;ops_nav_rx_error_isr();break;
+   case 5: if(last_x||last_y||last_z)failed++;feed_pose();feed_pose();break;
+   default: if(last_x||last_y||last_z||g_ops_goal.request_id!=1||g_ops_debug_key_state!=2)failed++;longjmp(escape,1);
+  }
  }else if(++iteration==2)longjmp(escape,1);
 }
 '''
@@ -89,6 +99,15 @@ int test_actual_ops_task(void){
  script=1;g_ops_goal.max_speed_mps=.15f;g_ops_goal.max_wz_radps=.4f;g_ops_goal.timeout_ms=10000;
  if(!setjmp(escape))StartTask04(0);
  return failed||!external_mode||g_control_mode!=CONTROL_MODE_AUTO||nonzero!=2;
+}
+int test_key_task(void){
+ head=tail=0;rx_fault_epoch=seen_fault_epoch=0;used=have_pose=streak=running=arming=settling=relative_pending=0;
+ key_waiting=key_stable=0;g_ops_debug_y10cm_trigger=g_ops_debug_y10cm_request_id=0;
+ memset((void*)&g_ops_pose,0,sizeof(g_ops_pose));memset((void*)&g_ops_nav,0,sizeof(g_ops_nav));
+ memset((void*)&g_ops_goal,0,sizeof(g_ops_goal));
+ tick=iteration=failed=nonzero=0;script=3;g_chassis_ready=1;
+ if(!setjmp(escape))StartTask04(0);
+ return failed||nonzero!=1;
 }
 int test_actual_disabled_tower(void){
  script=2;iteration=0;
@@ -125,6 +144,9 @@ int test_actual_uart_callbacks(void){
 
     def test_actual_uart_task_owns_motion_and_stops_on_fault(self):
         self.assertEqual(self.c.test_actual_ops_task(), 0)
+
+    def test_key_gate_task_submits_once_and_fault_does_not_restart(self):
+        self.assertEqual(self.c.test_key_task(), 0)
 
     def test_tower_task_does_not_actuate_in_ops_mode(self):
         self.assertEqual(self.c.test_actual_disabled_tower(), 0)
