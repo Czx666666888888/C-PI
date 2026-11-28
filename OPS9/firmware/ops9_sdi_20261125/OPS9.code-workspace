@@ -1,0 +1,12 @@
+{
+  "folders": [
+    {
+      "name": "OPS9 固件",
+      "path": "."
+    }
+  ],
+  "settings": {
+    "workbench.startupEditor": "readme",
+    "debug.openDebug": "openOnDebugBreak"
+  }
+}

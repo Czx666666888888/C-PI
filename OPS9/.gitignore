@@ -1,0 +1,6 @@
+**/build/
+**/output/
+**/__pycache__/
+*.uvoptx
+.vscode/ops9.tools.json
+**/.vscode/ops9.tools.json

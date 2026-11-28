@@ -1,0 +1,8 @@
+{
+  "recommendations": [
+    "ms-vscode.cpptools",
+    "stmicroelectronics.stm32cube-ide-debug-stlink-gdbserver",
+    "stmicroelectronics.stm32cube-ide-debug-core",
+    "stmicroelectronics.stm32cube-ide-registers"
+  ]
+}

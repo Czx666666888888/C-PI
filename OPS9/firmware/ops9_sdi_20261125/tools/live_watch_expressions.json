@@ -1,0 +1,9 @@
+[
+  "snap",
+  "(int)snap.count[0]",
+  "(int)snap.count[1]",
+  "imu",
+  "pose",
+  "valid",
+  "app_fault"
+]

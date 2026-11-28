@@ -1,0 +1,117 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "stlinkgdbtarget",
+      "request": "launch",
+      "origin": "snippet",
+      "cwd": "${workspaceFolder}",
+      "deviceName": "STM32F103C8",
+      "deviceCore": "Cortex-M3",
+      "gdb": "C:/Users/CZX666/AppData/Local/stm32cube/bundles/gnu-gdb-for-stm32/14.3.1+st.2/bin/arm-none-eabi-gdb.exe",
+      "serverExe": "ST-LINK_gdbserver.exe",
+      "serverCwd": "C:/Users/CZX666/AppData/Local/stm32cube/bundles/stlink-gdbserver/7.14.0+st.2/bin",
+      "serverCubeProgPath": "C:/Users/CZX666/AppData/Local/stm32cube/bundles/programmer/2.23.0/bin",
+      "serverInterface": "SWD",
+      "serverInterfaceFrequency": "1000",
+      "serverReset": "Software system reset",
+      "serverVerify": true,
+      "serverShared": false,
+      "preBuild": "",
+      "runEntry": "main",
+      "serverRtos": {
+        "enabled": false
+      },
+      "serverSemihosting": {
+        "enabled": false
+      },
+      "liveWatch": {
+        "enabled": true,
+        "samplesPerSecond": "4"
+      },
+      "svdPath": "C:/Users/CZX666/AppData/Local/stm32cube/packs/STMicroelectronics/stm32f1xx_dfp/1.1.0/SVD/STM32F103.svd",
+      "name": "OPS9 调试版：构建、下载并调试",
+      "preLaunchTask": "OPS9: 构建调试版",
+      "imagesAndSymbols": [
+        {
+          "imageFileName": "${workspaceFolder}/build/debug/ops9_debug.hex",
+          "symbolFileName": "${workspaceFolder}/build/debug/ops9_debug.axf"
+        }
+      ]
+    },
+    {
+      "type": "stlinkgdbtarget",
+      "request": "launch",
+      "origin": "snippet",
+      "cwd": "${workspaceFolder}",
+      "deviceName": "STM32F103C8",
+      "deviceCore": "Cortex-M3",
+      "gdb": "C:/Users/CZX666/AppData/Local/stm32cube/bundles/gnu-gdb-for-stm32/14.3.1+st.2/bin/arm-none-eabi-gdb.exe",
+      "serverExe": "ST-LINK_gdbserver.exe",
+      "serverCwd": "C:/Users/CZX666/AppData/Local/stm32cube/bundles/stlink-gdbserver/7.14.0+st.2/bin",
+      "serverCubeProgPath": "C:/Users/CZX666/AppData/Local/stm32cube/bundles/programmer/2.23.0/bin",
+      "serverInterface": "SWD",
+      "serverInterfaceFrequency": "1000",
+      "serverReset": "Software system reset",
+      "serverVerify": true,
+      "serverShared": false,
+      "preBuild": "",
+      "runEntry": "main",
+      "serverRtos": {
+        "enabled": false
+      },
+      "serverSemihosting": {
+        "enabled": false
+      },
+      "liveWatch": {
+        "enabled": true,
+        "samplesPerSecond": "4"
+      },
+      "svdPath": "C:/Users/CZX666/AppData/Local/stm32cube/packs/STMicroelectronics/stm32f1xx_dfp/1.1.0/SVD/STM32F103.svd",
+      "name": "OPS9 成品版：构建、下载并调试",
+      "preLaunchTask": "OPS9: 构建成品版",
+      "imagesAndSymbols": [
+        {
+          "imageFileName": "${workspaceFolder}/build/product/ops9_product.hex",
+          "symbolFileName": "${workspaceFolder}/build/product/ops9_product.axf"
+        }
+      ]
+    },
+    {
+      "type": "stlinkgdbtarget",
+      "request": "launch",
+      "origin": "snippet",
+      "cwd": "${workspaceFolder}",
+      "deviceName": "STM32F103C8",
+      "deviceCore": "Cortex-M3",
+      "gdb": "C:/Users/CZX666/AppData/Local/stm32cube/bundles/gnu-gdb-for-stm32/14.3.1+st.2/bin/arm-none-eabi-gdb.exe",
+      "serverExe": "ST-LINK_gdbserver.exe",
+      "serverCwd": "C:/Users/CZX666/AppData/Local/stm32cube/bundles/stlink-gdbserver/7.14.0+st.2/bin",
+      "serverCubeProgPath": "C:/Users/CZX666/AppData/Local/stm32cube/bundles/programmer/2.23.0/bin",
+      "serverInterface": "SWD",
+      "serverInterfaceFrequency": "1000",
+      "serverReset": "None",
+      "serverVerify": true,
+      "serverShared": false,
+      "preBuild": "",
+      "runEntry": "",
+      "serverRtos": {
+        "enabled": false
+      },
+      "serverSemihosting": {
+        "enabled": false
+      },
+      "liveWatch": {
+        "enabled": true,
+        "samplesPerSecond": "4"
+      },
+      "svdPath": "C:/Users/CZX666/AppData/Local/stm32cube/packs/STMicroelectronics/stm32f1xx_dfp/1.1.0/SVD/STM32F103.svd",
+      "name": "OPS9 调试版：连接已烧录程序（不下载）",
+      "imagesAndSymbols": [
+        {
+          "symbolFileName": "${workspaceFolder}/build/debug/ops9_debug.axf"
+        }
+      ]
+    }
+  ]
+}

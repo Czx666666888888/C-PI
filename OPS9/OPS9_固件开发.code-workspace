@@ -1,0 +1,12 @@
+{
+  "folders": [
+    {
+      "name": "OPS9 固件",
+      "path": "firmware/ops9_sdi_20261125"
+    }
+  ],
+  "settings": {
+    "workbench.startupEditor": "readme",
+    "debug.openDebug": "openOnDebugBreak"
+  }
+}
