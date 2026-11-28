@@ -298,3 +298,14 @@ pose_imu_good=binary_imu_good=204，binary_at=20400；TX head=tail=808，缓冲�
 snap.faults/uart1_errors/uart2_errors/tx_drops均0，USART2 BRR=0x139、CR1=0x202c。
 这确认固件已进入二进制发送流程，不代替C板接收或线上电气波形验证。
 GDB已detach恢复运行，等待用户将ST-Link接回C板，继续验证实际接收。
+
+### 正式版切换后的C板复查（2026-11-28）
+
+用户将ST-Link接回C板后，CubeProgrammer再次识别Device ID=0x413，电压3.37V。
+连续3次HOTPLUG RAM采样：uwTick=40870/41509/42138、g_chassis_ready=1；
+每次均为g_ops_pose.frames=0、valid=0、age_ms=0xffffffff，RX head=tail=0，
+frame_errors/rx_errors/rx_fault_epoch均0。g_ops_goal.command/request_id均0，四轮目标为0。
+因此切换product后仍**没有验证通过双板位置/航向接收**；不能把发送流程正常误写成链路正常。
+当前需人工核对OPS TX(PA2)→实际C板USART1 RX(PB7)、共地，以及移走ST-Link后C8T6的独立供电。
+不根据未核对的插头朝向指定物理脚序；需要接口标识/接线照片或通断测量确认。
+快照与解析结果保存在`.local/cboard-ops-product-rx-*`，不进Git。
