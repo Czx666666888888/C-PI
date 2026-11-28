@@ -112,36 +112,98 @@ C板可观察 `g_ops_pose`、`g_ops_nav`、`g_ops_goal`：
 **先静止确认valid=1、坐标正负和yaw响应，再下发目标。不要在车辆运动中暂停C板CPU。**
 C8T6若暂停则不要转轮；C板暂停可能使UART溢出，电机也可能保持最后速度，不能把暂停当停车。
 
-首轮示例：原点附近，保持初始车头方向，前进到 `(X=0m,Y=0.20m,yaw=0°)`。
-目标为相对OPS9原点的绝对坐标，不是每次在当前位置再加0.20m。
+首轮示例：从当前所在位置沿当前车头前进10cm，并保持动作开始时的航向。
+相对动作只在正式开始时锁定一次目标；不要求车在原点。
 只在准备执行这个动作时写下列变量；全部参数先写，request_id最后增加：
 
 ```text
-g_ops_goal.x_m           = 0.0
-g_ops_goal.y_m           = 0.20
-g_ops_goal.yaw_deg       = 0.0
+g_ops_goal.forward_m     = 0.10
+g_ops_goal.left_m        = 0.0
+g_ops_goal.delta_yaw_deg = 0.0
 g_ops_goal.max_speed_mps = 0.10
 g_ops_goal.max_wz_radps  = 0.30
 g_ops_goal.timeout_ms    = 10000
-g_ops_goal.command       = 3
+g_ops_goal.command       = 5
 g_ops_goal.request_id    = 上次值 + 1
 ```
 
-`command=3`用于调试器暂停后恢复：上电本身不动，只在新请求到达后进入ARMING；
+`command=5`为相对动作的调试器暂停后恢复入口（command=3仍是绝对坐标入口）：上电本身不动，只在新请求到达后进入ARMING；
 最多等待2秒，收到连续有效位置至少200ms且有新帧后才执行。如果2秒内没有恢复则取消。
 运动开始后再失联不走此重试路径，而是停车并取消；必须重新明确下发请求。
 因此可在**停车状态**暂停C板，填好参数及新request_id，再恢复运行。
 `ack_id`会等于新request_id，state先为10(ARMING)，随后为2(RUNNING)。
 
-`command=1`为已经有有效位姿时立即接受的目标接口，留给运行态调用。
+`command=1`为绝对坐标立即目标；`command=4`为相对车体位移立即目标。
+C程序使用下方非阻塞API，不要在周期循环中重复发布同一个动作。
 `command=2`并增加request_id为取消目标/停车；硬件急停仍应切断驱动使能或电源，不能依赖暂停调试器。
-到达条件为位置误差≤15mm、航向误差≤2°，连续200ms且有新帧后进入3(REACHED)，输出归零。
+到达条件为位置误差≤5mm、航向误差≤2°，连续200ms且有新帧后进入3(REACHED)，输出归零。
 默认动作超时10秒；允许500ms～60秒，超时不会继续尝试。
 
 状态：0等待位姿、1空闲、2运行、3到达、4主动停止、5失联/未就绪、6接收错误、
 7位姿跳变、8动作超时、9参数错误、10调试器恢复准备。
 
-## 本次验证与文件
+## C板总程序执行相对动作与本轮前后修正
+
+任务代码可调用以下非阻塞入口，单位为米/度：
+
+```c
+#include "ops_navigation.h"
+
+/* 在任务状态机的动作入口调用一次，保存返回的请求号。 */
+uint32_t begin_forward_10cm(void)
+{
+    return ops_nav_forward(0.10f); /* 当前车头方向前进10cm、保持当前yaw */
+}
+/* 一般相对动作：ops_nav_move_relative(前进米, 左移米, 逆时针增量度)。 */
+```
+
+返回0表示没有排入（参数无效、无有效位姿、有未处理请求或正在运动/准备）。
+非0只是请求号；StartTask04每10ms处理接收和目标，目标是否接受需看ack_id和state。
+后续周期通过 `g_ops_nav.ack_id == request` 且 `state == OPS_NAV_REACHED` 判断完成；
+LINK_LOST/RX_FAULT/POSE_JUMP/GOAL_TIMEOUT/BAD_COMMAND均作为失败，不自动启动下一动作。
+任务接口只写邮箱，电机目标仍由StartTask04统一生成，不另开位置控制线程。
+
+相对目标在开始时按当时位姿锁定：
+
+```text
+X_target = X_start + sin(yaw_start)*forward + cos(yaw_start)*left
+Y_target = Y_start + cos(yaw_start)*forward - sin(yaw_start)*left
+Yaw_target = Yaw_start + delta_yaw
+```
+
+因此yaw=0时前进10cm对应Y_start+0.10；yaw=90°时对应X_start+0.10。
+之后C板每拍读取最新OPS位置/yaw，更新到这个固定目标的误差并驱动电机，到位归零。
+`g_ops_nav.target_x_m/target_y_m/target_yaw_deg`显示锁定后的实际目标。
+command=5的相对起点在200ms有效位置准备完成后锁定；期间没有运动指令。
+
+用户报告原解算的前后反了。本轮只增加 `CHASSIS_FORWARD_AXIS_SIGN=-1`：
+正解进入轮速前对vx取反，反馈逆解的vx同步取反；保留vy、wz和每轮速度PI的坐标约定。
+电机ID仍为原1/2/3/4，命令符号数组仍为+/-/+/-、反馈为-/+/-/+，不猜测重排ID。
+在原代码dir=0为正RPM的打包定义下，逻辑前进对应四个ID的dir为1/0/1/0，后退为0/1/0/1。
+这些是软件推导和单元测试结果，尚不是新版四轮实物方向验收。
+
+为短距离目标将软件到位门限由15mm改为5mm；靠近目标时最低平移速度矢量为0.02m/s，
+避免速度降至原底盘0.01m/s停车死区而提前停止。保持速度上限、2°航向门限及200ms到位确认。
+5mm是控制判定阈值，不是已经测得的地面精度或有效轮径标定结果。
+
+本轮仅改C板：`ops_navigation.c/.h`、`chassis.c`、相关测试与说明；C8T6未改、未重烧。
+备份在`.local/ops9-relative-forward-baseline-20261128/`。
+
+实际命令与结果：
+
+- `D:\anaconda\python.exe -m unittest discover -s tests/firmware -v`：31项通过。
+  新增任意起点/0°、90°、-45°朝向的10cm相对闭环、目标不追随当前位置、接口忙保护、
+  调试器延迟锁定、失联不续跑，以及实际四轮正解/串口方向打包/反馈逆解配对测试。
+- `./tools/build_firmware.ps1 -KeilPath D:\Keil_v5\UV4\UV4.exe`：0错误、14条既有警告。
+  Code47776、RO1368、RW1040、ZI29424字节。
+- 电机反馈测试按整数RPM量化计算容差：平移0.0021m/s、角速度0.011rad/s；
+  不把1RPM的量化误差误判为方向错误。
+
+当前C板HEX SHA256：`2881b9ee9e28bd7ee2dfaef61c9994bc257e7569c6e10fa6773735cb112dbaef`。
+沿用现有Keil本机设置，未改Pack或编译器。产物仍在`firmware/MDK-ARM/DJI C board/DJI C board.hex`。
+没有烧录或试车；新版前后方向、10cm实测误差、航向保持稳定性均为 **UNVERIFIED**。
+
+## 首次接入验证与文件（f0e52e7，历史记录）
 
 备份：`.local/ops9-navigation-baseline-20261128/`，包含修改前C8T6工程和C板相关文件。
 新增/修改文件包括：C8T6的ops_config、ops_core、main、build、core_tests、Keil源码注册和
@@ -175,7 +237,7 @@ Git基线工程Pack声明仍是2.8.0，不声称本次另测了基线Pack。
 不是已经标定的底盘中心。位置/航向闭环不能保证消除打滑、轮径误差或陀螺零漂。
 本次没有烧录或启动目标板调试；C板会驱动电机，烧录须用户另行确认。
 
-最终HEX SHA256：C8T6 product为
+首次接入版本HEX SHA256（C板已被本轮新版替代）：C8T6 product为
 `866fb3a68bc827e69238e40561dd0779ea799572790d727268cb5e6925588826`；
 C板为`32f3a437202d85228e56e5aae5e5c71f1a25abbe751a255b316f768b88abcfc9`。
 C8T6 product RAM（含预留栈/堆）5200字节，未超过20KB。

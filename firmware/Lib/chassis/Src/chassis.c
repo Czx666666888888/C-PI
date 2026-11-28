@@ -30,6 +30,10 @@ extern volatile uint8_t g_tower_mode_active;
  * 建议留意电机温度(S_TEMP 回包), 需要保守时改回 5000。 */
 #define CHASSIS_MOTOR_MAX_CURRENT_MA (6000U)
 #define CHASSIS_PI                  (3.14159265358979323846f)
+/* User observation: existing ID/sign arrangement drives backwards for old +vx.
+ * Reverse ONLY longitudinal kinematics, including its inverse feedback mapping.
+ * IDs, per-wheel motor/feedback signs, lateral and yaw directions stay intact. */
+#define CHASSIS_FORWARD_AXIS_SIGN   (-1.0f)
 
 /* 单轮速度一致性(离群钳位): 实测偏离"自己目标"超过该死区(RPM)时, 在 PI 之外额外
  * 按比例强力纠偏(跑飞→降、卡死→补)。基准用"目标"而非"四轮平均", 因为横移时对角轮
@@ -228,7 +232,7 @@ static bool read_feedback_body_velocity(float *vx, float *vy, float *wz)
 		w[i] *= (float)k_motor_feedback_dir_sign[i];
 	}
 
-	*vx = CHASSIS_WHEEL_RADIUS_M * (w[0] + w[1] + w[2] + w[3]) * 0.25f;
+	*vx = CHASSIS_FORWARD_AXIS_SIGN * CHASSIS_WHEEL_RADIUS_M * (w[0] + w[1] + w[2] + w[3]) * 0.25f;
 	*vy = CHASSIS_WHEEL_RADIUS_M * (-w[0] + w[1] + w[2] - w[3]) * 0.25f;
 	*wz = CHASSIS_WHEEL_RADIUS_M * (-w[0] + w[1] - w[2] + w[3]) / (4.0f * k);
 	return true;
@@ -238,6 +242,7 @@ static void body_to_wheel_omega(float vx, float vy, float wz, float wheel_omega[
 {
 	float k = CHASSIS_HALF_LENGTH_M + CHASSIS_HALF_WIDTH_M;
 	float inv_r = 1.0f / CHASSIS_WHEEL_RADIUS_M;
+	vx *= CHASSIS_FORWARD_AXIS_SIGN;
 
 	/* 轮序: 前左 前右 后左 后右 */
 	wheel_omega[0] = (vx - vy - k * wz) * inv_r;

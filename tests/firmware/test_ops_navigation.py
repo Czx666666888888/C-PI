@@ -19,12 +19,13 @@ class Pose(C.Structure):
 
 class Goal(C.Structure):
     _fields_ = [(n, C.c_float) for n in ('x', 'y', 'yaw_deg', 'speed', 'wz')] + [
-        (n, C.c_uint32) for n in ('timeout', 'command', 'request')]
+        (n, C.c_uint32) for n in ('timeout', 'command', 'request')] + [
+        (n, C.c_float) for n in ('forward', 'left', 'delta_yaw')]
 
 
 class Debug(C.Structure):
     _fields_ = [(n, C.c_uint32) for n in ('state', 'ack', 'bad', 'rxerr', 'jumps')] + [
-        (n, C.c_float) for n in ('ex', 'ey', 'eyaw', 'vx', 'vy', 'wz')]
+        (n, C.c_float) for n in ('ex', 'ey', 'eyaw', 'vx', 'vy', 'wz', 'target_x', 'target_y', 'target_yaw')]
 
 
 def packet(x=0., y=0., yaw=0.):
@@ -48,7 +49,7 @@ class OpsNavigationTests(unittest.TestCase):
         source.write_text('''#include "ops_navigation.c"
 void test_reset(void) {
  head=tail=0;rx_fault_epoch=seen_fault_epoch=last_byte_tick=0;
- used=have_pose=streak=running=settling=arming=0;
+ used=have_pose=streak=running=settling=arming=relative_pending=0;
  goal_at=settle_at=settle_frame=control_tick=0;
  memset((void*)&g_ops_pose,0,sizeof(g_ops_pose));
  memset((void*)&g_ops_nav,0,sizeof(g_ops_nav));
@@ -66,6 +67,10 @@ void test_reset(void) {
         cls.c.ops_nav_motion_permitted.argtypes = [C.c_uint32]
         cls.c.ops_nav_motion_permitted.restype = C.c_uint8
         cls.c.ops_nav_step.argtypes = [C.c_uint32, C.c_uint8] + [C.POINTER(C.c_float)]*3
+        cls.c.ops_nav_forward.argtypes = [C.c_float]
+        cls.c.ops_nav_forward.restype = C.c_uint32
+        cls.c.ops_nav_move_relative.argtypes = [C.c_float]*3
+        cls.c.ops_nav_move_relative.restype = C.c_uint32
         txroot = ROOT/'OPS9/firmware/ops9_sdi_20261125'
         txsource = out/'transmitter.c'
         txsource.write_text('''#include "ops_core.h"
@@ -253,8 +258,62 @@ void test_emit(int32_t x,int32_t y,float yaw,uint8_t out[14]){
                 if self.debug.state == 3:
                     break
             self.assertEqual(self.debug.state, 3, (target, x, y, yaw))
-            self.assertLess(math.hypot(x-target[0], y-target[1]), .016)
+            self.assertLess(math.hypot(x-target[0], y-target[1]), .0051)
             self.assertLess(abs(yaw-math.radians(target[2])), math.radians(2.1))
+
+    def test_relative_forward_ten_cm_nonzero_start_and_heading(self):
+        for x, y, yaw in ((.4, .7, 0), (.2, -.4, math.pi/2), (-.3, .6, -math.pi/4)):
+            self.c.test_reset(); self.prime(x, y, yaw)
+            request = self.c.ops_nav_forward(.10)
+            self.assertGreater(request, 0)
+            self.assertEqual(self.c.ops_nav_forward(.10), 0)  # Pending mailbox not overwritten.
+            self.step(10)
+            tx = x+math.sin(yaw)*.10; ty = y+math.cos(yaw)*.10
+            self.assertAlmostEqual(self.debug.target_x, tx, places=6)
+            self.assertAlmostEqual(self.debug.target_y, ty, places=6)
+            self.assertAlmostEqual(self.debug.target_yaw, math.degrees(yaw), places=4)
+            self.assertEqual(self.c.ops_nav_forward(.10), 0)  # Running move not replaced.
+            for tick in range(20, 10001, 10):
+                self.feed(packet(x, y, yaw), tick)
+                vx, vy, wz = self.step(tick)
+                x += (math.sin(yaw)*vx+math.cos(yaw)*vy)*.01
+                y += (math.cos(yaw)*vx-math.sin(yaw)*vy)*.01
+                yaw += wz*.01
+                # Target must remain locked, not follow the current pose.
+                self.assertAlmostEqual(self.debug.target_x, tx, places=6)
+                self.assertAlmostEqual(self.debug.target_y, ty, places=6)
+                if self.debug.state == 3:
+                    break
+            self.assertEqual(self.debug.state, 3)
+            self.assertLess(math.hypot(x-tx, y-ty), .0051)
+            self.assertEqual(self.step(tick+1), (0, 0, 0))
+
+    def test_relative_left_yaw_and_deferred_capture(self):
+        self.prime(.3, .4, math.pi/2)
+        self.assertGreater(self.c.ops_nav_move_relative(0, .1, 10), 0)
+        self.step(10)
+        self.assertAlmostEqual(self.debug.target_x, .3, places=6)
+        self.assertAlmostEqual(self.debug.target_y, .3, places=6)
+        self.assertAlmostEqual(self.debug.target_yaw, 100, places=4)
+        self.c.test_reset()
+        self.goal.forward=.1; self.goal.command=5; self.goal.request=1
+        self.step(0)
+        for t in range(10, 241, 10):
+            self.feed(packet(.8, .9, 0), t); self.step(t)
+        self.assertAlmostEqual(self.debug.target_x, .8, places=6)
+        self.assertAlmostEqual(self.debug.target_y, 1, places=6)
+        self.assertEqual(self.debug.state, 2)
+
+    def test_relative_rejects_bad_input_and_stops_on_link_loss(self):
+        self.assertEqual(self.c.ops_nav_forward(.1), 0)
+        self.prime()
+        for args in ((float('nan'), 0, 0), (6, 0, 0), (0, 0, 181)):
+            self.assertEqual(self.c.ops_nav_move_relative(*args), 0)
+        self.assertGreater(self.c.ops_nav_forward(.1), 0)
+        self.step(10)
+        self.assertEqual(self.step(161), (0, 0, 0))
+        self.feed(packet(0, .02), 170); self.step(170)
+        self.feed(packet(0, .02), 180); self.assertEqual(self.step(180), (0, 0, 0))
 
 
 if __name__ == '__main__':
