@@ -309,3 +309,14 @@ frame_errors/rx_errors/rx_fault_epoch均0。g_ops_goal.command/request_id均0，
 当前需人工核对OPS TX(PA2)→实际C板USART1 RX(PB7)、共地，以及移走ST-Link后C8T6的独立供电。
 不根据未核对的插头朝向指定物理脚序；需要接口标识/接线照片或通断测量确认。
 快照与解析结果保存在`.local/cboard-ops-product-rx-*`，不进Git。
+
+### 用户确认持续供电后再次复查（2026-11-28）
+
+只读HOTPLUG RAM：uwTick=107859、ready=1，OPS frames/valid仍0；轮速目标0。
+补充GDB读取：USART1 RxState=BUSY_RX、RxXferCount=1、ErrorCode=0，BRR=0x2d9、CR1=0x202c，
+PB7为AF7；PRIMASK/BASEPRI/FAULTMASK均0、CFSR=0，USART1对应NVIC使能位已开启。
+GPIOB IDR=0x7ff8（PB7该次采样为高），USART1 SR=0xc0。另查USART6 SR也为0xc0，
+两路该次状态均无RXNE/ORE标志；这不是示波器波形测试，不能证明线缆连通或发送端持续有效。
+全程未改代码、未烧录、未写目标；GDB读取后detach。需接线照片或通断测量继续定位。
+参考大疆官方C型用户手册第10/11/17页：4P UART为芯片USART1 PA9/PB7，3P为USART6 PG14/PG9。
+来源：https://rm-static.djicdn.com/tem/35228/RoboMaster%20%20%E5%BC%80%E5%8F%91%E6%9D%BF%20C%20%E5%9E%8B%E7%94%A8%E6%88%B7%E6%89%8B%E5%86%8C.pdf
