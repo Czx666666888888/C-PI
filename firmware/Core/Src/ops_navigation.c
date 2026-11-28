@@ -24,6 +24,8 @@ static ops_nav_command_t goal;
 volatile ops_nav_pose_t g_ops_pose;
 volatile ops_nav_command_t g_ops_goal = {0,0,0,0.15f,0.4f,10000U,0,0,0.10f,0,0};
 volatile ops_nav_debug_t g_ops_nav;
+volatile uint32_t g_ops_debug_y10cm_trigger;
+volatile uint32_t g_ops_debug_y10cm_request_id;
 
 static uint8_t finite_float(float x) { return x == x && fabsf(x) <= 1.0e6f; }
 static float limit(float x, float max) { return x > max ? max : x < -max ? -max : x; }
@@ -59,6 +61,30 @@ uint32_t ops_nav_move_relative(float forward, float left, float yaw) {
     return id;
 }
 uint32_t ops_nav_forward(float distance) { return ops_nav_move_relative(distance,0.0f,0.0f); }
+uint32_t ops_nav_move_to(float x, float y, float yaw_deg) {
+    uint32_t id=0U;
+    if(!finite_float(x)||!finite_float(y)||!finite_float(yaw_deg)||
+       fabsf(x)>100.0f||fabsf(y)>100.0f) return 0U;
+    taskENTER_CRITICAL();
+    if(!running && !arming && g_ops_pose.valid && g_ops_goal.request_id==g_ops_nav.ack_id) {
+        g_ops_goal.x_m=x; g_ops_goal.y_m=y; g_ops_goal.yaw_deg=yaw_deg;
+        g_ops_goal.max_speed_mps=0.05f; g_ops_goal.max_wz_radps=0.3f;
+        g_ops_goal.timeout_ms=10000U; g_ops_goal.command=1U;
+        id=g_ops_goal.request_id+1U; if(!id) id=1U;
+        __DMB(); g_ops_goal.request_id=id;
+    }
+    taskEXIT_CRITICAL();
+    return id;
+}
+uint32_t ops_nav_debug_y10cm(void) {
+    return ops_nav_move_to(0.0f,0.10f,g_ops_pose.yaw_deg);
+}
+void ops_nav_debug_poll(void) {
+    if(g_ops_debug_y10cm_trigger==1U) {
+        g_ops_debug_y10cm_trigger=0U; /* one shot, including a rejected request */
+        g_ops_debug_y10cm_request_id=ops_nav_debug_y10cm();
+    }
+}
 static uint8_t valid_request(const ops_nav_command_t *r) {
     if(!finite_float(r->max_speed_mps)||!finite_float(r->max_wz_radps)||
        r->max_speed_mps<0.02f||r->max_speed_mps>0.25f||r->max_wz_radps<0.05f||r->max_wz_radps>0.8f||

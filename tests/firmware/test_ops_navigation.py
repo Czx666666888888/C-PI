@@ -48,6 +48,7 @@ class OpsNavigationTests(unittest.TestCase):
         source = out / 'harness.c'
         source.write_text('''#include "ops_navigation.c"
 void test_reset(void) {
+ g_ops_debug_y10cm_trigger=g_ops_debug_y10cm_request_id=0;
  head=tail=0;rx_fault_epoch=seen_fault_epoch=last_byte_tick=0;
  used=have_pose=streak=running=settling=arming=relative_pending=0;
  goal_at=settle_at=settle_frame=control_tick=0;
@@ -67,6 +68,9 @@ void test_reset(void) {
         cls.c.ops_nav_motion_permitted.argtypes = [C.c_uint32]
         cls.c.ops_nav_motion_permitted.restype = C.c_uint8
         cls.c.ops_nav_step.argtypes = [C.c_uint32, C.c_uint8] + [C.POINTER(C.c_float)]*3
+        cls.c.ops_nav_move_to.argtypes = [C.c_float]*3
+        cls.c.ops_nav_move_to.restype = C.c_uint32
+        cls.c.ops_nav_debug_y10cm.restype = C.c_uint32
         cls.c.ops_nav_forward.argtypes = [C.c_float]
         cls.c.ops_nav_forward.restype = C.c_uint32
         cls.c.ops_nav_move_relative.argtypes = [C.c_float]*3
@@ -114,6 +118,52 @@ void test_emit(int32_t x,int32_t y,float yaw,uint8_t out[14]){
         self.goal.x, self.goal.y, self.goal.yaw_deg = x, y, yaw_deg
         self.goal.command = 1
         self.goal.request += 1  # Commit mailbox LAST.
+
+    def test_debug_absolute_y10cm_is_one_shot_and_holds_heading(self):
+        trigger = C.c_uint32.in_dll(self.c, 'g_ops_debug_y10cm_trigger')
+        result = C.c_uint32.in_dll(self.c, 'g_ops_debug_y10cm_request_id')
+        self.c.ops_nav_debug_poll()
+        self.assertEqual(self.goal.request, 0)  # No boot motion.
+        trigger.value=1; self.c.ops_nav_debug_poll()
+        self.assertEqual((trigger.value,result.value), (0,0))  # No pose, no deferred retry.
+        self.prime(.03, -.02, math.radians(10))
+        self.c.ops_nav_debug_poll(); self.assertEqual(self.goal.request, 0)
+        trigger.value=1; self.c.ops_nav_debug_poll()
+        self.assertGreater(result.value, 0)
+        self.assertAlmostEqual(self.goal.x, 0)
+        self.assertAlmostEqual(self.goal.y, .10)
+        self.assertAlmostEqual(self.goal.yaw_deg, 10, places=4)
+        self.assertAlmostEqual(self.goal.speed, .05)
+        self.assertEqual(self.goal.timeout, 10000)
+        req=self.goal.request
+        self.c.ops_nav_debug_poll(); self.assertEqual(self.goal.request, req)
+        self.step(10)
+        self.assertEqual(self.debug.state, 2)
+        self.assertAlmostEqual(self.debug.target_y, .10)  # Absolute, not start_y + .10.
+        self.feed(packet(.015,.04,math.radians(10)),80); self.step(80)
+        self.feed(packet(0,.10,math.radians(10)),140); self.step(140)
+        self.feed(packet(0,.10,math.radians(10)),240); self.step(240)
+        self.feed(packet(0,.10,math.radians(10)),340)
+        self.assertEqual(self.step(340), (0,0,0))
+        self.assertEqual(self.debug.state, 3)
+
+    def test_absolute_api_busy_invalid_and_rx_fault_stop(self):
+        self.assertEqual(self.c.ops_nav_move_to(0,.1,0), 0)
+        self.prime()
+        for args in ((float('nan'),.1,0),(0,float('inf'),0),(101,0,0),(0,0,float('nan'))):
+            self.assertEqual(self.c.ops_nav_move_to(*args), 0)
+        req=self.c.ops_nav_move_to(0,.1,0)
+        self.assertGreater(req,0)
+        self.assertEqual(self.c.ops_nav_move_to(1,1,0),0)  # Pending.
+        self.assertGreater(self.step(10)[0], 0)
+        self.assertEqual(self.c.ops_nav_move_to(1,1,0),0)  # Running.
+        self.c.ops_nav_rx_error_isr()
+        self.assertEqual(self.step(20), (0,0,0))
+        self.assertEqual(self.debug.state,6)
+        self.feed(packet(),30);self.step(30)
+        self.feed(packet(),40);self.step(40)
+        self.assertEqual(self.step(50), (0,0,0))  # No automatic old-goal resume.
+        self.assertEqual(self.goal.request,req)
 
     def test_startup_and_complete_frames_required(self):
         self.assertEqual(self.step(0), (0, 0, 0))

@@ -47,6 +47,17 @@ uint8_t ops_nav_motion_permitted(uint32_t now);
  * Distances are metres, +forward/+left; yaw delta is CCW degrees in [-180,180]. */
 uint32_t ops_nav_move_relative(float forward_m, float left_m, float delta_yaw_deg);
 uint32_t ops_nav_forward(float distance_m); /* e.g. ops_nav_forward(0.10f) */
+/* Absolute OPS coordinates in metres, yaw in degrees. Uses 0.05m/s maximum,
+ * 0.3rad/s maximum and 10s timeout. Returns request ID, or 0 if invalid/busy/no pose.
+ * Call once from task context; UART_RX_Task remains the only motion owner. */
+uint32_t ops_nav_move_to(float x_m, float y_m, float yaw_deg);
+/* Absolute (0,0.10m), holding yaw at submission; does not reset OPS origin. */
+uint32_t ops_nav_debug_y10cm(void);
+/* Live Watch: write trigger=1 while running. Task consumes once, result=ID or 0.
+ * No queued retry on invalid pose/busy; a new explicit trigger is required. */
+extern volatile uint32_t g_ops_debug_y10cm_trigger;
+extern volatile uint32_t g_ops_debug_y10cm_request_id;
+void ops_nav_debug_poll(void);
 /* Single owner: UART_RX_Task. Outputs zero on idle/fault, recovery needs NEW goal. */
 void ops_nav_step(uint32_t now, uint8_t chassis_ready,
                   float *vx_forward, float *vy_left, float *wz_ccw);

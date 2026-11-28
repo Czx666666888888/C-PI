@@ -539,6 +539,7 @@ void StartTask04(void const * argument)
   {
     OPS_UART_ServiceReceive();
     ops_nav_step(HAL_GetTick(), g_chassis_ready, &vx, &vy, &wz);
+    ops_nav_debug_poll(); /* explicit one-shot trigger; goal starts next task cycle */
     taskENTER_CRITICAL();
     chassis_set_target(vx, vy, wz);
     taskEXIT_CRITICAL();

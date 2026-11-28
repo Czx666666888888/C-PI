@@ -3,6 +3,7 @@
 独立的 STM32F103C8T6 OPS9 定位固件见 [OPS9 开发入口](OPS9/README.md)，与下述 DJI C 板固件分别维护。
 当前OPS9通过原遥控4P USART1接入C板，遥控暂停；坐标、调试目标与验证结果见 [OPS9定位闭环](docs/ops9_navigation.md)。C板静态接收已实测持续更新；动态坐标与运动闭环仍UNVERIFIED。
 当前C板支持`ops_nav_forward(0.10f)`从当前位置沿当前车头闭环前进10cm；已按用户反馈修正前后正/逆解方向，需新版实机复核。
+新增绝对目标调试函数`ops_nav_debug_y10cm()`：目标x=0、y=0.10m，保持当前航向；运行中写`g_ops_debug_y10cm_trigger=1`触发一次，须先烧录新版，实机运动UNVERIFIED。
 
 2027 智能搬运项目：Windows 开发与 Git，树莓派运行视觉与 UART，DJI C 板 STM32F407 执行实时控制。
 
