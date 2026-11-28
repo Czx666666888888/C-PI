@@ -1,7 +1,7 @@
 # OPS9 → C板位置与航向闭环（2026-11-28）
 
 
-## 当前已烧录：用户按KEY后自动执行一次
+## 当前已烧录：用户按KEY后前往目标并持续保持
 
 用户明确选择自己按KEY启动，当前`robot_control_config.h`中`CPI_OPS_KEY_Y10CM_TEST=1`。
 操作：保持车体静止、先给电机及两板上电并留出运动空间，再按C板KEY。
@@ -9,25 +9,37 @@
 - 复位后仍停在main原有PA0 KEY门控，不会通过远程写触发值自动开始。
 - 按KEY后启动任务，最多等待5秒；`g_chassis_ready=1`且OPS有效/新鲜持续200ms、
   至少新增两帧后，通过现有`ops_nav_debug_y10cm()`提交目标。
-- 目标是OPS绝对坐标X=0m、Y=0.10m，保持提交时航向，最大0.05m/s、运动超时10秒。
+- 目标是OPS绝对坐标X=0m、Y=0.10m，保持提交时航向，最大0.05m/s。首次到位与每轮纠偏超时各10秒；静止保持无总时限。
   C板复位不清除OPS原点；如果已在目标处，再测也不会额外前进10cm。
-- 一次复位只自动提交一次，到位/故障/等待超时后均不自动重试；再次按KEY不会重复启动。
+- 一次复位只自动提交一个保持目标。到位后仍监测并修正偏差；故障/等待超时后不自动重试，再次按KEY不会重新启动。
   想重测需复位C板，再按KEY。不要在运动时复位/归零OPS。
 - KEY等待期间若有明确的手动触发或新邮箱请求，会取消待执行的自动测试，避免两个目标竞争。
 - 等待条件检查底盘初始化与OPS新鲜度；电机供电需要用户事先接通。
 
 监视：`g_ops_debug_key_state`：0未启动、1等待、2已提交、3等待超时、4取消/拒绝；
-提交ID在`g_ops_debug_y10cm_request_id`，运动结果看`g_ops_nav.state`（2运行、3到位、其余故障/停止）。
+提交ID在`g_ops_debug_y10cm_request_id`，运动结果看`g_ops_nav.state`（2前往目标/纠偏、11保持中；3仅用于一次到位即结束的普通目标）。
 关闭此测试将宏设为0后重构建烧录，保留原Live Watch手动触发接口。
 **本轮已实机烧录校验，尚未替用户按KEY或验证实际10cm运动效果，仍UNVERIFIED。**
 
+### 持续保持的边界
+
+软件以位置误差5mm、航向误差2度为阈值；连续200ms并有新反馈才进入`OPS_NAV_HOLDING=11`。
+保持中目标与航向不随车体变化，轻推偏离后恢复`RUNNING=2`并修正，回到阈值内后再次保持。
+这些是软件阈值，不代表实物达到5mm/2度精度。每轮纠偏10秒仍不能回位会停止，避免长期顶住障碍。
+UART错误、位置超过150ms未更新、明显位姿跳变、底盘未就绪、显式停止均解除保持；
+线路恢复不会自动回位，需明确重新提交目标或复位后按KEY。
+
+邮箱新增C板本地字段`hold_position`，0为一次到位结束，1为持续保持，结构尺寸从44变为48字节；
+OPS9对外14字节串口协议及C8T6固件没有改变。`ops_nav_move_to`和`ops_nav_forward`仍为一次运动接口。
+保持期间API按忙处理，不隐式替换目标；要切换目标先明确停止，再提交。
+
 ## 绝对目标函数与手动触发（接口保留）
 
-本次新增`ops_nav_move_to(x_m,y_m,yaw_deg)`绝对目标接口，调试函数调用它：
+绝对目标接口`ops_nav_move_to(x_m,y_m,yaw_deg)`保持一次到位结束的语义；持续保持使用`ops_nav_hold_at`，当前调试函数调用后者：
 
 ```c
 uint32_t request_id = ops_nav_debug_y10cm();
-/* 内部调用 ops_nav_move_to(0.0f, 0.10f, g_ops_pose.yaw_deg) */
+/* 内部调用 ops_nav_hold_at(0.0f, 0.10f, g_ops_pose.yaw_deg) */
 ```
 
 目标使用OPS当前软件原点：X=0米、Y=0.10米，并保持提交时的航向。
@@ -38,16 +50,16 @@ uint32_t request_id = ops_nav_debug_y10cm();
 
 VS Code调试使用新变量，无需在GDB里强制执行带RTOS临界区的函数：
 
-1. 当前已烧录KEY自动单次测试版。若要只用手动触发，先设置`CPI_OPS_KEY_Y10CM_TEST=0`并重新构建烧录；HEX与AXF必须对应。
+1. 当前已烧录KEY自动提交一次目标并持续保持的测试版。若要只用手动触发，先设置`CPI_OPS_KEY_Y10CM_TEST=0`并重新构建烧录；HEX与AXF必须对应。
 2. 上电按KEY，等待`g_chassis_ready=1`、`g_ops_pose.valid=1`且帧数持续增长。
 3. CPU保持运行，在实时监视将`g_ops_debug_y10cm_trigger`写为1。
    StartTask04先更新定位，再调用`ops_nav_debug_poll()`消费触发，下一周期执行目标。
 4. 触发自动回0；`g_ops_debug_y10cm_request_id`非零为提交ID，0为拒绝。
    拒绝后不会自动重试，须排除原因后明确再次写1。不要暂停CPU后写触发并假设恢复时位置仍新鲜。
-5. 查看`g_ops_nav.target_x_m=0`、`target_y_m=0.10`及目标航向；`state=2`执行，`state=3`到位，
-   到位后速度归0。也可通过原邮箱`command=2`、最后递增`request_id`明确停止。
+5. 查看`g_ops_nav.target_x_m=0`、`target_y_m=0.10`及目标航向；`state=2`前往/修正，
+   当前调试目标到位后进入`state=11`，速度归0但保持目标，轻推后重新修正。通过原邮箱`command=2`、最后递增`request_id`明确停止并解除保持。
 
-此绝对接口最大平移速度0.05m/s、角速度0.3rad/s、运动超时10秒。
+此绝对接口最大平移速度0.05m/s、角速度0.3rad/s；首次到位和每轮纠偏各有10秒超时，已稳定的保持无总时限。
 沿用现有位置/航向闭环、5mm/2度到位阈值及至少200ms新鲜反馈稳定判定；阈值不代表实物精度。
 上电trigger=0，不自动运动；无效定位/忙时拒绝，断线/串口错误/跳变仍取消目标，恢复不续跑。
 新增接口不更改两板引脚、坐标换算、定位算法、电机参数或CubeMX配置。
@@ -448,3 +460,32 @@ ops_navigation.c/.h有界KEY等待与状态，freertos.c在同一StartTask04调�
 
 本轮没有替用户按KEY或写运动触发值，真实运动/方向/精度仍UNVERIFIED。
 原始Flash、日志、RAM与符号记录仅本机`.local/cboard-*key*`保留，不进Git。
+
+### 持续位置/航向保持实施及烧录（2026-11-28）
+
+用户要求将到位即结束改为持续保持。分支codex/ops9-position-hold。
+修改前源码、Keil工程及HEX/AXF保存在`.local/ops9-position-hold-baseline-20261128/`。
+修改ops_navigation.c/.h、导航主机测试、README、AGENTS及本文说明。
+新增hold_position字段、HOLDING状态与ops_nav_hold_at；KEY调试包装调用保持接口。
+到位后保持运行许可和固定目标，被推离再纠偏；首次到位/每轮纠偏均保留超时。
+普通一次到位接口与坐标变换、限速、阈值、电机参数和引脚保持原有语义/数值。
+
+实际验证：
+
+- `D:\anaconda\python.exe -m unittest discover -s tests/firmware -v`：40项通过。
+  包含保持超过20秒不退出、XY和yaw偏移后速度方向正确/再次保持、纠偏10秒超时，
+  显式停止、失联、RX错误、跳变、ready丢失后解除保持且数据恢复不续跑。
+  测试是主机合成反馈，不是实物推离试验。首次测试启动因自动权限审核超时未执行，重试后成功。
+- `./tools/build_firmware.ps1 -KeilPath D:\Keil_v5\UV4\UV4.exe`：最终构建0错误、14条既有警告。
+  Code48304、RO1368、RW1080、ZI29424。Keil用户工程设置归一化换行后与备份相同。
+- 烧录前C板ID=0x413、电压3.35V，GPIOA IDR=0xd791（PA0高）；整片Flash备份
+  `.local/cboard-before-position-hold-20261128.bin`，SHA256：
+  `e43d6e8485bc2e046726d6e8e0bd840793367e2d053bc7faf87d3b4c28a4544e`。
+- CubeProgrammer `-c port=SWD ... mode=NORMAL reset=SWrst -d "firmware/MDK-ARM/DJI C board/DJI C board.hex" -v -rst`，
+  返回`Download verified successfully`与`Software reset is performed`。
+  新HEX SHA256：`4a88eb7e0fa0d98597e92822d318dde93149bd4fd1b34296726d6a0c2131538f`。
+- 新AXF仅离线解析符号；HOTPLUG读取烧录后uwTick=11551、ready=0、key_state=0，
+  trigger/result=0、目标command/request=0、四轮目标0，确认仍等待用户按KEY。
+
+未替用户按KEY、未远程触发运动、未做实物推离或定位精度试验，仍 **UNVERIFIED**。
+烧录证据及RAM在本机`.local/cboard-*hold*`，不提交二进制/日志。

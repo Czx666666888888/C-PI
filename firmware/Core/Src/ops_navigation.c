@@ -18,11 +18,12 @@ static volatile uint32_t rx_fault_epoch;
 static uint32_t seen_fault_epoch, last_byte_tick;
 static uint8_t frame[14], used, have_pose, streak, settling, arming, relative_pending;
 static volatile uint8_t running;
+static uint8_t holding;
 static volatile uint32_t control_tick;
 static uint32_t goal_at, settle_at, settle_frame;
 static ops_nav_command_t goal;
 volatile ops_nav_pose_t g_ops_pose;
-volatile ops_nav_command_t g_ops_goal = {0,0,0,0.15f,0.4f,10000U,0,0,0.10f,0,0};
+volatile ops_nav_command_t g_ops_goal = {0,0,0,0.15f,0.4f,10000U,0,0,0.10f,0,0,0};
 volatile ops_nav_debug_t g_ops_nav;
 volatile uint32_t g_ops_debug_y10cm_trigger;
 volatile uint32_t g_ops_debug_y10cm_request_id;
@@ -44,7 +45,7 @@ static uint8_t crc8(const uint8_t *p, uint8_t n) {
     return crc;
 }
 static void stop(ops_nav_state_t state) {
-    running=0U; arming=0U; settling=0U; relative_pending=0U; g_ops_nav.state=(uint32_t)state;
+    running=0U; holding=0U; arming=0U; settling=0U; relative_pending=0U; g_ops_nav.state=(uint32_t)state;
 }
 static uint8_t valid_relative(float forward, float left, float yaw) {
     return (uint8_t)(finite_float(forward) && finite_float(left) && finite_float(yaw) &&
@@ -56,7 +57,7 @@ uint32_t ops_nav_move_relative(float forward, float left, float yaw) {
     taskENTER_CRITICAL();
     if(!running && !arming && g_ops_pose.valid && g_ops_goal.request_id==g_ops_nav.ack_id) {
         g_ops_goal.forward_m=forward; g_ops_goal.left_m=left; g_ops_goal.delta_yaw_deg=yaw;
-        g_ops_goal.command=4U;
+        g_ops_goal.command=4U; g_ops_goal.hold_position=0U;
         id=g_ops_goal.request_id+1U; if(!id) id=1U;
         __DMB(); g_ops_goal.request_id=id;
     }
@@ -64,7 +65,7 @@ uint32_t ops_nav_move_relative(float forward, float left, float yaw) {
     return id;
 }
 uint32_t ops_nav_forward(float distance) { return ops_nav_move_relative(distance,0.0f,0.0f); }
-uint32_t ops_nav_move_to(float x, float y, float yaw_deg) {
+static uint32_t submit_absolute(float x, float y, float yaw_deg, uint32_t hold) {
     uint32_t id=0U;
     if(!finite_float(x)||!finite_float(y)||!finite_float(yaw_deg)||
        fabsf(x)>100.0f||fabsf(y)>100.0f) return 0U;
@@ -72,15 +73,21 @@ uint32_t ops_nav_move_to(float x, float y, float yaw_deg) {
     if(!running && !arming && g_ops_pose.valid && g_ops_goal.request_id==g_ops_nav.ack_id) {
         g_ops_goal.x_m=x; g_ops_goal.y_m=y; g_ops_goal.yaw_deg=yaw_deg;
         g_ops_goal.max_speed_mps=0.05f; g_ops_goal.max_wz_radps=0.3f;
-        g_ops_goal.timeout_ms=10000U; g_ops_goal.command=1U;
+        g_ops_goal.timeout_ms=10000U; g_ops_goal.command=1U; g_ops_goal.hold_position=hold;
         id=g_ops_goal.request_id+1U; if(!id) id=1U;
         __DMB(); g_ops_goal.request_id=id;
     }
     taskEXIT_CRITICAL();
     return id;
 }
+uint32_t ops_nav_move_to(float x, float y, float yaw_deg) {
+    return submit_absolute(x,y,yaw_deg,0U);
+}
+uint32_t ops_nav_hold_at(float x, float y, float yaw_deg) {
+    return submit_absolute(x,y,yaw_deg,1U);
+}
 uint32_t ops_nav_debug_y10cm(void) {
-    return ops_nav_move_to(0.0f,0.10f,g_ops_pose.yaw_deg);
+    return ops_nav_hold_at(0.0f,0.10f,g_ops_pose.yaw_deg);
 }
 void ops_nav_debug_poll(void) {
     if(g_ops_debug_y10cm_trigger==1U) {
@@ -120,7 +127,7 @@ void ops_nav_debug_key_poll(uint32_t now, uint8_t ready) {
 static uint8_t valid_request(const ops_nav_command_t *r) {
     if(!finite_float(r->max_speed_mps)||!finite_float(r->max_wz_radps)||
        r->max_speed_mps<0.02f||r->max_speed_mps>0.25f||r->max_wz_radps<0.05f||r->max_wz_radps>0.8f||
-       r->timeout_ms<500U||r->timeout_ms>60000U) return 0U;
+       r->timeout_ms<500U||r->timeout_ms>60000U||r->hold_position>1U) return 0U;
     if(r->command==4U || r->command==5U)
         return valid_relative(r->forward_m,r->left_m,r->delta_yaw_deg);
     return (uint8_t)((r->command==1U || r->command==3U) &&
@@ -221,7 +228,7 @@ void ops_nav_step(uint32_t now, uint8_t ready, float *vx, float *vy, float *wz) 
             else if(!valid_request(&request)) stop(OPS_NAV_BAD_COMMAND);
             else if(!ready || ((request.command==1U || request.command==4U) && !g_ops_pose.valid)) stop(OPS_NAV_LINK_LOST);
             else {
-                goal=request; goal_at=now; settling=0U;
+                goal=request; goal_at=now; settling=0U; holding=0U;
                 relative_pending=(uint8_t)(request.command==4U || request.command==5U);
                 arming=(uint8_t)(request.command==3U || request.command==5U); running=(uint8_t)!arming;
                 if(!arming) resolve_goal();
@@ -243,15 +250,21 @@ void ops_nav_step(uint32_t now, uint8_t ready, float *vx, float *vy, float *wz) 
         if(g_ops_nav.state<=OPS_NAV_IDLE) g_ops_nav.state=g_ops_pose.valid?OPS_NAV_IDLE:OPS_NAV_WAIT_POSE;
         goto done;
     }
-    if((uint32_t)(now-goal_at)>=goal.timeout_ms) { stop(OPS_NAV_GOAL_TIMEOUT); goto done; }
+    if(!holding && (uint32_t)(now-goal_at)>=goal.timeout_ms) { stop(OPS_NAV_GOAL_TIMEOUT); goto done; }
     ex=goal.x_m-g_ops_pose.x_m; ey=goal.y_m-g_ops_pose.y_m;
     ea=wrap(goal.yaw_deg*(PI_F/180.0f)-g_ops_pose.yaw_rad);
     g_ops_nav.error_x_m=ex; g_ops_nav.error_y_m=ey; g_ops_nav.error_yaw_deg=ea*(180.0f/PI_F);
     if(ex*ex+ey*ey<=POSITION_TOLERANCE_M*POSITION_TOLERANCE_M && fabsf(ea)<=2.0f*(PI_F/180.0f)) {
         if(!settling) { settling=1U; settle_at=now; settle_frame=g_ops_pose.frames; }
-        if((uint32_t)(now-settle_at)>=200U && g_ops_pose.frames-settle_frame>=2U) stop(OPS_NAV_REACHED);
+        if((uint32_t)(now-settle_at)>=200U && g_ops_pose.frames-settle_frame>=2U) {
+            if(goal.hold_position) { holding=1U; g_ops_nav.state=OPS_NAV_HOLDING; }
+            else stop(OPS_NAV_REACHED);
+        }
         goto done;
     }
+    /* A disturbance starts one bounded correction, not a new target. */
+    if(holding) { holding=0U; goal_at=now; }
+    g_ops_nav.state=OPS_NAV_RUNNING;
     settling=0U;
     *wz=limit(2.0f*ea,goal.max_wz_radps);
     /* Large heading errors: align first; small errors: translate and correct yaw together. */

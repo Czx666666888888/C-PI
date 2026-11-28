@@ -20,7 +20,7 @@ class Pose(C.Structure):
 class Goal(C.Structure):
     _fields_ = [(n, C.c_float) for n in ('x', 'y', 'yaw_deg', 'speed', 'wz')] + [
         (n, C.c_uint32) for n in ('timeout', 'command', 'request')] + [
-        (n, C.c_float) for n in ('forward', 'left', 'delta_yaw')]
+        (n, C.c_float) for n in ('forward', 'left', 'delta_yaw')] + [('hold', C.c_uint32)]
 
 
 class Debug(C.Structure):
@@ -52,7 +52,7 @@ void test_reset(void) {
  g_ops_debug_key_state=0;
  g_ops_debug_y10cm_trigger=g_ops_debug_y10cm_request_id=0;
  head=tail=0;rx_fault_epoch=seen_fault_epoch=last_byte_tick=0;
- used=have_pose=streak=running=settling=arming=relative_pending=0;
+ used=have_pose=streak=running=settling=arming=relative_pending=holding=0;
  goal_at=settle_at=settle_frame=control_tick=0;
  memset((void*)&g_ops_pose,0,sizeof(g_ops_pose));
  memset((void*)&g_ops_nav,0,sizeof(g_ops_nav));
@@ -72,6 +72,8 @@ void test_reset(void) {
         cls.c.ops_nav_step.argtypes = [C.c_uint32, C.c_uint8] + [C.POINTER(C.c_float)]*3
         cls.c.ops_nav_move_to.argtypes = [C.c_float]*3
         cls.c.ops_nav_move_to.restype = C.c_uint32
+        cls.c.ops_nav_hold_at.argtypes = [C.c_float]*3
+        cls.c.ops_nav_hold_at.restype = C.c_uint32
         cls.c.ops_nav_debug_y10cm.restype = C.c_uint32
         cls.c.ops_nav_debug_key_start.argtypes = [C.c_uint32]
         cls.c.ops_nav_debug_key_poll.argtypes = [C.c_uint32,C.c_uint8]
@@ -149,7 +151,7 @@ void test_emit(int32_t x,int32_t y,float yaw,uint8_t out[14]){
         self.feed(packet(0,.10,math.radians(10)),240); self.step(240)
         self.feed(packet(0,.10,math.radians(10)),340)
         self.assertEqual(self.step(340), (0,0,0))
-        self.assertEqual(self.debug.state, 3)
+        self.assertEqual(self.debug.state, 11)
 
     def test_absolute_api_busy_invalid_and_rx_fault_stop(self):
         self.assertEqual(self.c.ops_nav_move_to(0,.1,0), 0)
@@ -220,6 +222,56 @@ void test_emit(int32_t x,int32_t y,float yaw,uint8_t out[14]){
         for t in (520,620):
             self.feed(packet(),t);self.step(t);self.c.ops_nav_debug_key_poll(t,1)
         self.assertGreater(self.goal.request,0)
+
+    def reach_hold(self):
+        self.prime(y=.1)
+        self.assertGreater(self.c.ops_nav_hold_at(0,.1,0),0)
+        self.step(10)
+        for t in (110,210):
+            self.feed(packet(y=.1),t);self.step(t)
+        self.assertEqual(self.debug.state,11)
+        self.assertTrue(self.c.ops_nav_motion_permitted(210))
+
+    def test_hold_indefinitely_and_corrects_displaced_xy_and_yaw(self):
+        self.reach_hold();req=self.goal.request
+        for t in range(310,20211,100):
+            self.feed(packet(y=.1),t)
+            self.assertEqual(self.step(t),(0,0,0))
+        self.assertEqual(self.debug.state,11)
+        self.feed(packet(.02,.08,math.radians(5)),20310)
+        vx,vy,wz=self.step(20310)
+        self.assertGreater(vx,0);self.assertLess(vy,0);self.assertLess(wz,0)
+        self.assertLessEqual(math.hypot(vx,vy),.050001)
+        self.assertEqual(self.debug.state,2)
+        self.assertEqual(self.goal.request,req)
+        self.assertAlmostEqual(self.debug.target_x,0);self.assertAlmostEqual(self.debug.target_y,.1)
+        for t in (20410,20510,20610):
+            self.feed(packet(y=.1),t);self.step(t)
+        self.assertEqual(self.debug.state,11)
+
+    def test_hold_explicit_stop_and_link_recovery_never_resume(self):
+        for failure in ('stop','gap','rx','jump','ready'):
+            self.c.test_reset();self.reach_hold()
+            if failure=='stop':self.goal.command=2;self.goal.request+=1
+            elif failure=='rx':self.c.ops_nav_rx_error_isr()
+            elif failure=='jump':self.feed(packet(1,.1),220)
+            t=400 if failure=='gap' else 220
+            self.assertEqual(self.step(t,0 if failure=='ready' else 1),(0,0,0))
+            self.assertFalse(self.c.ops_nav_motion_permitted(t))
+            for tick in (t+10,t+20,t+100):
+                self.feed(packet(.02,.08),tick)
+                self.assertEqual(self.step(tick),(0,0,0))
+            self.assertNotEqual(self.debug.state,11)
+
+    def test_hold_disturbance_correction_has_its_own_timeout(self):
+        self.reach_hold()
+        for t in range(310,12211,100):
+            self.feed(packet(y=.1),t);self.step(t)
+        self.feed(packet(y=.08),12310);self.assertGreater(self.step(12310)[0],0)
+        for t in range(12410,22311,100):
+            self.feed(packet(y=.08),t);result=self.step(t)
+        self.assertEqual(result,(0,0,0));self.assertEqual(self.debug.state,8)
+        self.feed(packet(y=.08),22410);self.assertEqual(self.step(22410),(0,0,0))
 
     def test_startup_and_complete_frames_required(self):
         self.assertEqual(self.step(0), (0, 0, 0))

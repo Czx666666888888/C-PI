@@ -5,7 +5,8 @@
 typedef enum {
     OPS_NAV_WAIT_POSE = 0, OPS_NAV_IDLE, OPS_NAV_RUNNING, OPS_NAV_REACHED,
     OPS_NAV_STOPPED, OPS_NAV_LINK_LOST, OPS_NAV_RX_FAULT,
-    OPS_NAV_POSE_JUMP, OPS_NAV_GOAL_TIMEOUT, OPS_NAV_BAD_COMMAND, OPS_NAV_ARMING
+    OPS_NAV_POSE_JUMP, OPS_NAV_GOAL_TIMEOUT, OPS_NAV_BAD_COMMAND, OPS_NAV_ARMING,
+    OPS_NAV_HOLDING
 } ops_nav_state_t;
 
 typedef struct {
@@ -26,6 +27,7 @@ typedef struct {
     float x_m, y_m, yaw_deg, max_speed_mps, max_wz_radps;
     uint32_t timeout_ms, command, request_id;
     float forward_m, left_m, delta_yaw_deg;
+    uint32_t hold_position; /* 0: finish at arrival, 1: keep target until explicit stop/fault */
 } ops_nav_command_t;
 
 typedef struct {
@@ -51,7 +53,11 @@ uint32_t ops_nav_forward(float distance_m); /* e.g. ops_nav_forward(0.10f) */
  * 0.3rad/s maximum and 10s timeout. Returns request ID, or 0 if invalid/busy/no pose.
  * Call once from task context; UART_RX_Task remains the only motion owner. */
 uint32_t ops_nav_move_to(float x_m, float y_m, float yaw_deg);
-/* Absolute (0,0.10m), holding yaw at submission; does not reset OPS origin. */
+/* Same absolute target, but keep correcting after arrival. Every correction has
+ * the same 10s timeout; settled holding has no overall time limit.
+ * Explicit stop/fault releases hold; fresh data alone never resumes it. */
+uint32_t ops_nav_hold_at(float x_m, float y_m, float yaw_deg);
+/* Hold absolute (0,0.10m) and submitted yaw until explicit stop/fault. */
 uint32_t ops_nav_debug_y10cm(void);
 /* Live Watch: write trigger=1 while running. Task consumes once, result=ID or 0.
  * No queued retry on invalid pose/busy; a new explicit trigger is required. */
