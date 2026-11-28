@@ -251,3 +251,29 @@ C8T6 product RAM（含预留栈/堆）5200字节，未超过20KB。
 
 建议先下载并静止推车核对两端数据，再在车轮架空条件检查闭环修正方向；
 之后再以低速小距离做地面前后/左右/航向保持测试，并主动断开定位线验证停车。
+
+## 2026-11-28 C板实际烧录与首次接收检查
+
+本轮按用户授权烧录C板，使用前述SHA256为`2881b9ee...112dbaef`的HEX；AXF仅作GDB符号，
+未执行GDB load，未修改代码、引脚、算法或电机参数，未下发运动目标，未烧录C8T6。
+
+- ST-Link识别目标为Device ID `0x413`（F405/407系列）、1MB Flash，电压3.22–3.23V。
+- 烧录前通过CubeProgrammer `-c port=SWD ... mode=HOTPLUG -u 0x08000000 0x100000 ...`
+  备份完整1MB Flash到本机`.local/cboard-before-ops-20261128.bin`。
+  备份SHA256：`30bab2ad8b0081618870263735bf486a0e831bf79eb2b70182bf1781c67cbfd3`。
+- 实际烧录命令：`STM32_Programmer_CLI.exe -c port=SWD sn=E1007200D0D2139393740544 freq=1000 mode=NORMAL reset=SWrst -d "firmware/MDK-ARM/DJI C board/DJI C board.hex" -v -rst`。
+  工具返回`Download verified successfully`、`Software reset is performed`。
+- 烧录后原有PA0 KEY门控仍保留；用户随后按下KEY。之后实测`g_chassis_ready=1`，
+  GDB采样在FreeRTOS idle task，任务已启动；不是仍停在启动按键等待阶段。
+- GDB读取USART1：115200、8N1，`RxState=HAL_UART_STATE_BUSY_RX`、`RxXferCount=1`、
+  `ErrorCode=0`；BRR=`0x2d9`、CR1=`0x202c`，PB7为AF7，接收中断开启。
+- 按键后RAM与GDB采样均为`g_ops_pose.frames=0`、`valid=0`、`age_ms=0xffffffff`，
+  RX head/tail均0，frame_errors/rx_errors均0；**尚未观测到OPS字节或有效位置/航向帧**。
+  这只能说明本次采样没有收到数据，不能据此认定发送板、接线或接口已经通过验证。
+- `g_ops_goal.command=0`、`request_id=0`，导航输出与四轮目标转速均0；检查后GDB已detach恢复运行。
+
+当前结论：C板HEX烧录及Flash校验已完成，启动按键后任务运行已确认。
+双板位置/航向接收仍为 **UNVERIFIED**，等待核对OPS9独立供电、运行状态、TX→RX/共地及
+C8T6所烧录的版本；闭环运动方向、精度及实物断线停车均未在本轮测试。
+原始烧录日志、GDB记录和RAM快照只保存在本机`.local/`，不提交Git。
+本轮没有改代码，未重复构建；烧录产物沿用上一轮已构建版本。
