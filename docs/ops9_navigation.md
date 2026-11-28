@@ -277,3 +277,24 @@ C8T6 product RAM（含预留栈/堆）5200字节，未超过20KB。
 C8T6所烧录的版本；闭环运动方向、精度及实物断线停车均未在本轮测试。
 原始烧录日志、GDB记录和RAM快照只保存在本机`.local/`，不提交Git。
 本轮没有改代码，未重复构建；烧录产物沿用上一轮已构建版本。
+
+### C8T6发送端实测与授权切换正式版（2026-11-28）
+
+用户随后确认接的是C板USART1，且C8T6已供电运行；再次读取C板RAM仍为0帧。
+将ST-Link移到C8T6后，识别为Device ID `0x410`、64KB Flash、Cortex-M3。
+只读备份64KB到`.local/ops9-current-flash-20261128.bin`，SHA256：
+`1eba057dd9ddcd1e9efa88b8994f63ea95afdd12bf9c9bdeea71e071da876d12`。
+按Intel HEX数据记录逐字节比较，实际Flash与当前debug HEX的14076个有效字节完全一致，
+与product不一致。使用对应debug AXF只读实测`text_mode=1`、`valid=1`、`app_fault=0`，
+IMU good=545/bad=0，snap故障、两串口错误、tx_drops均0。文字模式不能被C板解析为定位帧，
+但不能单凭这一点解释C板此前未观察到任何接收字节，物理链路仍须验证。
+
+用户明确回复“允许”后，使用CubeProgrammer对C8T6执行`-d .../build/product/ops9_product.hex -v -rst`，
+工具返回`Download verified successfully`、`Software reset is performed`。
+正式版HEX SHA256为`866fb3a68bc827e69238e40561dd0779ea799572790d727268cb5e6925588826`。
+仅下载HEX；product AXF仅用于符号，没有GDB load、代码修改或运动目标。
+烧录后只读实测：ops_ms=20441，text_mode=0、valid=1、app_fault=0，IMU good=204/bad=0，
+pose_imu_good=binary_imu_good=204，binary_at=20400；TX head=tail=808，缓冲区已排空。
+snap.faults/uart1_errors/uart2_errors/tx_drops均0，USART2 BRR=0x139、CR1=0x202c。
+这确认固件已进入二进制发送流程，不代替C板接收或线上电气波形验证。
+GDB已detach恢复运行，等待用户将ST-Link接回C板，继续验证实际接收。
