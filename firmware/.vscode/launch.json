@@ -1,0 +1,77 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "stlinkgdbtarget",
+      "request": "launch",
+      "origin": "snippet",
+      "cwd": "${workspaceFolder}",
+      "deviceName": "STM32F407IGHx",
+      "deviceCore": "Cortex-M4",
+      "gdb": "C:/Users/CZX666/AppData/Local/stm32cube/bundles/gnu-gdb-for-stm32/14.3.1+st.2/bin/arm-none-eabi-gdb.exe",
+      "serverExe": "ST-LINK_gdbserver.exe",
+      "serverCwd": "C:/Users/CZX666/AppData/Local/stm32cube/bundles/stlink-gdbserver/7.14.0+st.2/bin",
+      "serverCubeProgPath": "C:/Users/CZX666/AppData/Local/stm32cube/bundles/programmer/2.23.0/bin",
+      "serverInterface": "SWD",
+      "serverInterfaceFrequency": "1000",
+      "serverReset": "Software system reset",
+      "serverVerify": true,
+      "serverShared": false,
+      "preBuild": "",
+      "runEntry": "main",
+      "serverRtos": {
+        "enabled": false
+      },
+      "serverSemihosting": {
+        "enabled": false
+      },
+      "liveWatch": {
+        "enabled": true,
+        "samplesPerSecond": "4"
+      },
+      "name": "C板 OPS9：构建、下载并调试（会写Flash）",
+      "preLaunchTask": "C板: Keil构建",
+      "imagesAndSymbols": [
+        {
+          "imageFileName": "${workspaceFolder}/MDK-ARM/DJI C board/DJI C board.hex",
+          "symbolFileName": "${workspaceFolder}/MDK-ARM/DJI C board/DJI C board.axf"
+        }
+      ]
+    },
+    {
+      "type": "stlinkgdbtarget",
+      "request": "launch",
+      "origin": "snippet",
+      "cwd": "${workspaceFolder}",
+      "deviceName": "STM32F407IGHx",
+      "deviceCore": "Cortex-M4",
+      "gdb": "C:/Users/CZX666/AppData/Local/stm32cube/bundles/gnu-gdb-for-stm32/14.3.1+st.2/bin/arm-none-eabi-gdb.exe",
+      "serverExe": "ST-LINK_gdbserver.exe",
+      "serverCwd": "C:/Users/CZX666/AppData/Local/stm32cube/bundles/stlink-gdbserver/7.14.0+st.2/bin",
+      "serverCubeProgPath": "C:/Users/CZX666/AppData/Local/stm32cube/bundles/programmer/2.23.0/bin",
+      "serverInterface": "SWD",
+      "serverInterfaceFrequency": "1000",
+      "serverReset": "None",
+      "serverVerify": true,
+      "serverShared": false,
+      "preBuild": "",
+      "runEntry": "",
+      "serverRtos": {
+        "enabled": false
+      },
+      "serverSemihosting": {
+        "enabled": false
+      },
+      "liveWatch": {
+        "enabled": true,
+        "samplesPerSecond": "4"
+      },
+      "name": "C板 OPS9：连接匹配固件（不下载，可能暂停）",
+      "imagesAndSymbols": [
+        {
+          "symbolFileName": "${workspaceFolder}/MDK-ARM/DJI C board/DJI C board.axf"
+        }
+      ]
+    }
+  ]
+}

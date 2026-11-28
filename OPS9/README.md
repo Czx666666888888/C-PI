@@ -19,3 +19,7 @@ python tools/verify_vscode.py
 
 实时监视离线面板修复见 [修复记录](docs/live_watch_20261128.md)。
 原实机记录只证明记录中的观察结果；双轴高速、安装方向和定位精度仍待实测。
+
+2026-11-28 用户确认了现安装方向：X编码器横向、Y编码器前后；前进+Y、右移-X、
+逆时针yaw增大。当前默认配置已同步，C8T6 product向C板原遥控4P USART1发送定位。
+官方SDK接入、C板调试目标和验收边界见 [定位闭环接入](../docs/ops9_navigation.md)。

@@ -1,12 +1,29 @@
 #include "ops_core.h"
 #include <math.h>
 #include <string.h>
+#include "vendor/witmotion/wit_c_sdk.h"
+
+static OpsImuParser *sdk_parser;
+static void imu_register_update(uint32_t first,uint32_t count)
+{
+    if(sdk_parser && first<=Yaw && first+count>Yaw){
+        sdk_parser->yaw_raw=sReg[Yaw];
+        sdk_parser->good++;
+    }
+}
+void ops_imu_init(void)
+{
+    sdk_parser=0;
+    WitInit(WIT_PROTOCOL_NORMAL,0x50);
+    WitRegisterCallBack(imu_register_update);
+}
 
 void ops_geometry(OpsGeometry *g,float a,float b,float rx1,float ry1,float rx2,float ry2,float dia1,float dia2,uint32_t ppr1,uint32_t ppr2)
 {
     a*=OPS_PI/180.0f;b*=OPS_PI/180.0f;
     g->c1=cosf(a);g->s1=sinf(a);g->c2=cosf(b);g->s2=sinf(b);
     g->det=g->c1*g->s2-g->s1*g->c2;
+    g->yaw_xy_sign=1.0f; /* Generic mathematical XY; application selects measured convention. */
     g->lever1=-g->c1*ry1+g->s1*rx1;
     g->lever2=-g->c2*ry2+g->s2*rx2;
     g->mm1=ppr1?OPS_PI*dia1/(float)ppr1:0;
@@ -26,15 +43,16 @@ int32_t ops_mod_delta(uint32_t now,uint32_t previous)
 }
 int ops_integrate(OpsPose *p,const OpsGeometry *g,int32_t n1,int32_t n2,float dtheta)
 {
-    float q1,q2,dx,dy,half,gain,c,s;
+    float travel1,travel2,dx,dy,half,gain,c,s,dxy;
     if(fabsf(g->det)<0.1f || g->mm1<=0 || g->mm2<=0)return 0;
-    q1=(float)n1*g->mm1-g->lever1*dtheta;
-    q2=(float)n2*g->mm2-g->lever2*dtheta;
-    dx=(q1*g->s2-g->s1*q2)/g->det;
-    dy=(g->c1*q2-q1*g->c2)/g->det;
-    half=dtheta*.5f;
+    dxy=g->yaw_xy_sign*dtheta;
+    travel1=(float)n1*g->mm1-g->lever1*dxy;
+    travel2=(float)n2*g->mm2-g->lever2*dxy;
+    dx=(travel1*g->s2-g->s1*travel2)/g->det;
+    dy=(g->c1*travel2-travel1*g->c2)/g->det;
+    half=dxy*.5f;
     gain=fabsf(half)<0.0001f?1-half*half/6:sinf(half)/half;
-    c=cosf(p->yaw+half);s=sinf(p->yaw+half);
+    c=cosf(g->yaw_xy_sign*p->yaw+half);s=sinf(g->yaw_xy_sign*p->yaw+half);
     p->x_mm+=gain*(dx*c-dy*s);p->y_mm+=gain*(dx*s+dy*c);p->yaw+=dtheta;
     return 1;
 }
@@ -61,9 +79,16 @@ int ops_imu_byte(OpsImuParser *p,uint8_t b)
     if(sum==p->data[10] && p->data[0]==0x55){
         p->used=0;
         if(p->data[1]!=0x53)return 0;
-        { uint16_t v=(uint16_t)p->data[6]|((uint16_t)p->data[7]<<8);
-          p->yaw_raw=v<32768?(int16_t)v:(int16_t)((int32_t)v-65536); }
-        p->good++;return 1;
+        /* Keep the bounded framing/error diagnostics, but source yaw from the
+           actual vendor SDK register callback. Only validated angle frames enter
+           the SDK, avoiding its overlapping memcpy resync path on corrupt input. */
+        {
+            uint32_t before=p->good;
+            sdk_parser=p;
+            for(i=0;i<11;i++)WitSerialDataIn(p->data[i]);
+            sdk_parser=0;
+            return p->good!=before;
+        }
     }
     p->bad++;
     for(k=1;k<11 && p->data[k]!=0x55;k++){}

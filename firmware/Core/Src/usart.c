@@ -23,11 +23,14 @@
 /* USER CODE BEGIN 0 */
 #include "crsf.h"
 #include "pi_link.h"
+#include "robot_control_config.h"
+#include "ops_navigation.h"
 
-/* USART1 接收字节缓冲: 由中断逐字节接收, 喂给 CRSF 解析器 */
-static uint8_t s_crsf_rx_byte = 0U;
+/* USART1 byte RX: OPS9 in navigation mode; CRSF only in legacy build. */
+static uint8_t s_uart1_rx_byte = 0U;
 static uint8_t s_pi_rx_byte;
 static volatile uint8_t s_pi_rx_recover;
+static volatile uint8_t s_ops_rx_recover;
 /* USER CODE END 0 */
 
 UART_HandleTypeDef huart1;
@@ -49,7 +52,7 @@ void MX_USART1_UART_Init(void)
 
   /* USER CODE END USART1_Init 1 */
   huart1.Instance = USART1;
-  huart1.Init.BaudRate = 420000;
+  huart1.Init.BaudRate = CPI_OPS_NAV_ENABLE ? 115200U : 420000U;
   huart1.Init.WordLength = UART_WORDLENGTH_8B;
   huart1.Init.StopBits = UART_STOPBITS_1;
   huart1.Init.Parity = UART_PARITY_NONE;
@@ -61,9 +64,11 @@ void MX_USART1_UART_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN USART1_Init 2 */
-  /* 启动 CRSF 逐字节中断接收 (回调里重新使能) */
+  /* Start the selected USART1 owner; callback re-arms each byte. */
+#if !CPI_OPS_NAV_ENABLE
   crsf_init();
-  HAL_UART_Receive_IT(&huart1, &s_crsf_rx_byte, 1U);
+#endif
+  HAL_UART_Receive_IT(&huart1, &s_uart1_rx_byte, 1U);
   /* USER CODE END USART1_Init 2 */
 
 }
@@ -329,13 +334,21 @@ void HAL_UART_MspDeInit(UART_HandleTypeDef* uartHandle)
 }
 
 /* USER CODE BEGIN 1 */
-/* USART1 接收完成回调: 逐字节喂给 CRSF 解析器, 并重新使能接收 */
+/* USART1 RX callback routes to exactly one selected protocol. */
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 {
     if (huart->Instance == USART1)
     {
-        crsf_parse_byte(s_crsf_rx_byte);
-        HAL_UART_Receive_IT(&huart1, &s_crsf_rx_byte, 1U);
+#if CPI_OPS_NAV_ENABLE
+        ops_nav_rx_byte_isr(s_uart1_rx_byte, HAL_GetTick());
+        if (HAL_UART_Receive_IT(&huart1, &s_uart1_rx_byte, 1U) != HAL_OK) {
+            s_ops_rx_recover = 1U;
+            ops_nav_rx_error_isr();
+        }
+#else
+        crsf_parse_byte(s_uart1_rx_byte);
+        HAL_UART_Receive_IT(&huart1, &s_uart1_rx_byte, 1U);
+#endif
     }
     else if (huart->Instance == USART3)
     {
@@ -355,11 +368,17 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
     if (huart->Instance == USART1)
     {
+#if CPI_OPS_NAV_ENABLE
+        /* Re-arm in the task, after HAL has finished aborting the failed RX. */
+        s_ops_rx_recover = 1U;
+        ops_nav_rx_error_isr();
+#else
         __HAL_UART_CLEAR_OREFLAG(huart);
         __HAL_UART_CLEAR_NEFLAG(huart);
         __HAL_UART_CLEAR_FEFLAG(huart);
         __HAL_UART_CLEAR_PEFLAG(huart);
-        HAL_UART_Receive_IT(&huart1, &s_crsf_rx_byte, 1U);
+        HAL_UART_Receive_IT(&huart1, &s_uart1_rx_byte, 1U);
+#endif
     }
     else if (huart->Instance == USART3)
     {
@@ -367,6 +386,21 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
         s_pi_rx_recover = 1U;
         pi_link_rx_error_isr();
     }
+}
+void OPS_UART_ServiceReceive(void)
+{
+#if CPI_OPS_NAV_ENABLE
+    if (s_ops_rx_recover) {
+        if (HAL_UART_AbortReceive(&huart1) != HAL_OK) return;
+        __HAL_UART_CLEAR_OREFLAG(&huart1);
+        s_ops_rx_recover = 0U;
+    }
+    if (huart1.RxState == HAL_UART_STATE_READY &&
+        HAL_UART_Receive_IT(&huart1, &s_uart1_rx_byte, 1U) != HAL_OK) {
+        s_ops_rx_recover = 1U;
+        ops_nav_rx_error_isr();
+    }
+#endif
 }
 void PI_UART_ServiceReceive(void)
 {

@@ -24,6 +24,8 @@ void chassis_set_gyro_yaw_enable(bool enable);  /* 使能/关闭陀螺仪偏航�
 void chassis_set_heading_hold_gain(float kp);    /* 航向保持 P 增益 (rad/s per rad) */
 void chassis_set_rotation_hold_gain(float kp);   /* 自转中心保持 P 增益 (m/s per m) */
 void chassis_set_target(float vx_mps, float vy_mps, float wz_radps);
+/* OPS9 outer position/yaw loop owns pose corrections; keep wheel/rate loops. */
+void chassis_set_external_pose_control(bool enable);
 void chassis_set_max_motion(float max_vx_mps, float max_vy_mps, float max_wz_radps, float max_wheel_rpm);
 void chassis_set_pid_enable(bool enable);
 void chassis_set_pid_gains(const chassis_pid_gain_t *vx_gain, const chassis_pid_gain_t *vy_gain, const chassis_pid_gain_t *wz_gain);

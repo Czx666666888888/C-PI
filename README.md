@@ -1,6 +1,7 @@
 # C-PI 智能搬运机器人
 
 独立的 STM32F103C8T6 OPS9 定位固件见 [OPS9 开发入口](OPS9/README.md)，与下述 DJI C 板固件分别维护。
+当前OPS9通过原遥控4P USART1接入C板，遥控暂停；坐标、调试目标与验证结果见 [OPS9定位闭环](docs/ops9_navigation.md)。新版实机仍UNVERIFIED。
 
 2027 智能搬运项目：Windows 开发与 Git，树莓派运行视觉与 UART，DJI C 板 STM32F407 执行实时控制。
 

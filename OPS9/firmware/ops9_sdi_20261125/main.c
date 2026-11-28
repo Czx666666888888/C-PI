@@ -11,6 +11,7 @@ static HwSnapshot snap;
 static uint8_t text_mode=OPS_DEBUG,imu_seen,pose_started,valid;
 static uint32_t imu_at,imu_baud_index,imu_scan_at,report_at,binary_at,pose_at;
 static uint32_t base_count[2],app_fault;
+static uint32_t pose_imu_good,binary_imu_good;
 static float imu_previous_raw,heading,last_heading;
 static const uint32_t imu_bauds[]={115200,9600,38400,57600,19200,4800,230400};
 static char output[512],line[64];
@@ -23,6 +24,7 @@ static void make_geometry(float a,float b)
 {
     ops_geometry(&geometry,a,b,OPS_WHEEL_X_RX_MM,OPS_WHEEL_X_RY_MM,
         OPS_WHEEL_Y_RX_MM,OPS_WHEEL_Y_RY_MM,OPS_DIAMETER_X_MM,OPS_DIAMETER_Y_MM,OPS_PPR_X,OPS_PPR_Y);
+    geometry.yaw_xy_sign=OPS_YAW_TO_XY_SIGN;
 }
 static void zero_origin(void)
 {
@@ -192,7 +194,7 @@ static void positioning(void)
 #endif
     if(!pose_started){
         base_count[0]=snap.count[0];base_count[1]=snap.count[1];last_heading=heading;pose_started=1;
-        valid=1;return;
+        pose_imu_good=imu.good;valid=1;return;
     }
     /* Integrate only upon a fresh yaw observation. Accumulate all wheel pulses
        between IMU frames; do not assign a new yaw to an arbitrary 1 ms slice. */
@@ -204,12 +206,13 @@ static void positioning(void)
     dx=ops_mod_delta(snap.count[0],base_count[0]);dy=ops_mod_delta(snap.count[1],base_count[1]);
     dt=heading-last_heading;
     if(!ops_integrate(&pose,&geometry,dx,dy,dt)){app_fault|=F_GEOMETRY;valid=0;return;}
-    base_count[0]=snap.count[0];base_count[1]=snap.count[1];last_heading=heading;valid=1;
+    base_count[0]=snap.count[0];base_count[1]=snap.count[1];last_heading=heading;
+    pose_imu_good=imu.good;valid=1;
 }
 int main(void)
 {
     uint32_t sampled=0;uint8_t packet[14];
-    platform_init();make_geometry(OPS_AXIS_X_DEG,OPS_AXIS_Y_DEG);
+    platform_init();ops_imu_init();make_geometry(OPS_AXIS_X_DEG,OPS_AXIS_Y_DEG);
     say("OPS9 SDI DEBUG v1.0 20261125; PPR=1024 rising/x1; wheel=58mm; USART2=115200 8N1\r\n");
     say("All encoder signals are INPUTS. RAW/HW compare independent EXTI and timer counts. !HELP\r\n");
     while(1){
@@ -223,8 +226,9 @@ int main(void)
         }
         if(text_mode && ops_ms-report_at>=OPS_REPORT_PERIOD_MS){report_at=ops_ms;report();}
         hw_snapshot(&snap);
-        if(!text_mode && valid && !(snap.faults|app_fault) && imu_seen && ops_ms-imu_at<=OPS_IMU_TIMEOUT_MS && ops_ms-binary_at>=OPS_BINARY_PERIOD_MS){
-            binary_at=ops_ms;ops_packet(packet,&pose);serial_write(packet,14);
+        if(!text_mode && valid && pose_imu_good!=binary_imu_good && !(snap.faults|app_fault) && imu_seen && ops_ms-imu_at<=OPS_IMU_TIMEOUT_MS && ops_ms-binary_at>=OPS_BINARY_PERIOD_MS){
+            binary_at=ops_ms;ops_packet(packet,&pose);
+            if(serial_write(packet,14))binary_imu_good=pose_imu_good;
         }
         hw_led((uint8_t)((ops_ms/((valid && !(snap.faults|app_fault))?500:100))&1));
     }

@@ -6,6 +6,8 @@
 #include "chassis_can.h"
 #include "BMI088driver.h"
 #include "BMI088Middleware.h"
+#include "robot_control_config.h"
+#include "ops_navigation.h"
 
 /* 塔吊模式标志: 1=底盘任务不再占用 CAN 总线(由 TOWER_Task 独占总线) */
 extern volatile uint8_t g_tower_mode_active;
@@ -90,6 +92,7 @@ static float g_max_wz = 4.0f;
 static float g_max_wheel_rpm = CHASSIS_DEFAULT_MAX_WHEEL_RPM;  /* 底盘速度上限(单轮 RPM) */
 
 static bool g_pid_enable = true;
+static bool g_external_pose_control = false;
 static bool g_motor_enabled = false;
 
 /* 陀螺仪偏航闭环状态 */
@@ -418,6 +421,12 @@ void chassis_gyro_calibrate(void)
     g_gyro_wz_bias = sum / (float)samples;
 }
 
+void chassis_set_external_pose_control(bool enable)
+{
+    g_external_pose_control = enable;
+    g_heading_integral = 0.0f;
+}
+
 void chassis_set_gyro_yaw_enable(bool enable)
 {
     g_gyro_yaw_enable = enable;
@@ -544,6 +553,16 @@ void chassis_update(float dt_s)
 	float max_cmd_rpm;
 	uint8_t i;
 
+#if CPI_OPS_NAV_ENABLE
+	/* Fail closed even if the navigation task stalls or a UART error occurs.
+	   This is a zero-only guard inside the existing motor task, not a second planner. */
+	if (g_external_pose_control && !ops_nav_motion_permitted(HAL_GetTick()))
+	{
+		g_target_vx = g_target_vy = g_target_wz = 0.0f;
+		vx_cmd = vy_cmd = wz_cmd = 0.0f;
+	}
+#endif
+
 	if (g_tower_mode_active)
 	{
 		/* 塔吊模式: 底盘任务完全不碰 CAN(回包轮询+轮速指令), 让 TOWER_Task 独占总线 */
@@ -599,7 +618,7 @@ void chassis_update(float dt_s)
 
 	/* wz 目标: 直线/平移(wz≈0)时用航向保持(角度闭环), 旋转时用原始目标 */
 	wz_target = g_target_wz;
-	if (g_gyro_yaw_enable && absf(g_target_wz) < 0.01f)
+	if (!g_external_pose_control && g_gyro_yaw_enable && absf(g_target_wz) < 0.01f)
 	{
 		/* PI 航向保持: P 快速纠偏, I 消除横移稳态偏航角(把车拉回锁存航向, 不残留偏角)。
 		   wz 输出必须限幅(±g_heading_wz_limit): 麦轮横移时, wz 项在后轮上与 vy 项
@@ -641,7 +660,7 @@ void chassis_update(float dt_s)
 
 	/* 自转中心保持: 纯原地旋转时锁定世界坐标(起点在 set_target 锁存),
 	   用陀螺航向把位置误差转到机体系后补偿平移, 消除"打着转飘移" */
-	if (g_gyro_yaw_enable && feedback_ok && g_pure_rotate)
+	if (!g_external_pose_control && g_gyro_yaw_enable && feedback_ok && g_pure_rotate)
 	{
 		float ex = g_hold_x - g_pos_x;
 		float ey = g_hold_y - g_pos_y;
@@ -661,7 +680,7 @@ void chassis_update(float dt_s)
 	/* 平移态最终 wz 限幅: 航向保持的 wz_target 已限 0.05, 但 wz 环 PID 会再叠加
 	   (out_limit 1.2), 使 wz_cmd 仍可达 ~2.0 rad/s、又吃掉后轮横移目标。
 	   向左偏转更严重(质心偏移)时 wz 顶得更高, 故向左后轮仍不转; 这里平移时统一限幅。 */
-	if (g_gyro_yaw_enable && absf(g_target_wz) < 0.01f)
+	if (!g_external_pose_control && g_gyro_yaw_enable && absf(g_target_wz) < 0.01f)
 	{
 		wz_cmd = clampf(wz_cmd, -g_heading_wz_limit, g_heading_wz_limit);
 	}

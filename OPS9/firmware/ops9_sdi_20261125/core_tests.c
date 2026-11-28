@@ -1,5 +1,6 @@
 /* Only for ARM instruction emulation, never flash this target to the board. */
 #include "ops_core.h"
+#include "ops_config.h"
 #include "platform.h"
 #include <string.h>
 #include <math.h>
@@ -19,6 +20,7 @@ int core_run_tests(void)
     OpsGeometry g;OpsPose p;OpsImuParser parser;HwSnapshot s;
     uint8_t packet[14],b[11];uint32_t i;float turn=OPS_PI*58;int n;
     tests_total=tests_failed=tests_fail_mask=0;
+    ops_imu_init();
     CHECK(ops_mod_delta(10,5)==5);
     CHECK(ops_mod_delta(5,10)==-5);
     CHECK(ops_mod_delta(3,0xfffffffeu)==5);
@@ -58,6 +60,19 @@ int core_run_tests(void)
     hw_snapshot(&s);CHECK(s.count[0]==0 && s.count[1]==0 && s.raw[0]==200 && s.raw[1]==200);
     EXTI->PR=(1u<<14)|(1u<<15);EXTI15_10_IRQHandler();hw_snapshot(&s);
     CHECK(s.index[0]==1 && s.index[1]==1 && s.count[0]==0 && s.count[1]==0);
+    /* Competition axes: +Y forward, +X left; CCW yaw positive, reflected XY. */
+    memset(&p,0,sizeof(p));ops_geometry(&g,OPS_AXIS_X_DEG,OPS_AXIS_Y_DEG,0,0,0,0,58,58,1024,1024);
+    g.yaw_xy_sign=OPS_YAW_TO_XY_SIGN;
+    ops_integrate(&p,&g,0,1024,0);CHECK(near(p.y_mm,turn,.002f)&&near(p.x_mm,0,.002f));
+    memset(&p,0,sizeof(p));ops_integrate(&p,&g,-1024,0,0);
+    CHECK(near(p.x_mm,-turn,.002f)&&near(p.y_mm,0,.002f));
+    memset(&p,0,sizeof(p));p.yaw=OPS_PI/2;
+    ops_integrate(&p,&g,0,1024,0);CHECK(near(p.x_mm,turn,.002f)&&near(p.y_mm,0,.002f));
+    memset(&p,0,sizeof(p));ops_integrate(&p,&g,0,1024,OPS_PI/2);
+    CHECK(near(p.x_mm,2*turn/OPS_PI,.002f)&&near(p.y_mm,2*turn/OPS_PI,.002f));
+    memset(&p,0,sizeof(p));ops_geometry(&g,0,90,0,100,200,0,1024/OPS_PI,1024/OPS_PI,1024,1024);
+    g.yaw_xy_sign=-1.0f;ops_integrate(&p,&g,10,-20,.1f);
+    CHECK(near(p.x_mm,0,.001f)&&near(p.y_mm,0,.001f)&&near(p.yaw,.1f,.00001f));
     return (int)tests_failed;
 }
 int main(void){return core_run_tests();}

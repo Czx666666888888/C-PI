@@ -436,6 +436,11 @@
               <FilePath>../Core/Src/pi_link.c</FilePath>
             </File>
             <File>
+              <FileName>ops_navigation.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/Src/ops_navigation.c</FilePath>
+            </File>
+            <File>
               <FileName>startup_stm32f407xx.s</FileName>
               <FileType>2</FileType>
               <FilePath>startup_stm32f407xx.s</FilePath>

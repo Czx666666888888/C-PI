@@ -56,14 +56,14 @@ def prepare():
         misc=target.find('TargetOption/TargetArmAds/ArmAdsMisc')
         if misc.find('useUlib') is not None:misc.find('useUlib').text='1'
         group=target.find('Groups');group.clear();g=ET.SubElement(group,'Group');ET.SubElement(g,'GroupName').text='OPS9_SDI';files=ET.SubElement(g,'Files')
-        for name in ['main.c','platform.c','ops_core.c','system_stm32f1xx.c','startup_stm32f103xb.s']:
+        for name in ['main.c','platform.c','ops_core.c','vendor/witmotion/wit_c_sdk.c','system_stm32f1xx.c','startup_stm32f103xb.s']:
             f=ET.SubElement(files,'File');ET.SubElement(f,'FileName').text=name;ET.SubElement(f,'FileType').text='2' if name.endswith('.s') else '1';ET.SubElement(f,'FilePath').text='..\\'+name
     mdk=ROOT/'MDK-ARM';mdk.mkdir(exist_ok=True)
     # Preserve user ST-Link/Keil settings when building from VS Code.
     if not (mdk/'OPS9_SDI.uvprojx').exists():tree.write(mdk/'OPS9_SDI.uvprojx',encoding='utf-8',xml_declaration=True)
 def build(mode):
     out=ROOT/'build'/mode;out.mkdir(parents=True,exist_ok=True);log=out/'build.log';log.write_text('',encoding='utf-8')
-    sources=['ops_core.c','system_stm32f1xx.c']+(['core_tests.c','platform.c'] if mode=='tests' else ['platform.c','main.c'])
+    sources=['ops_core.c','vendor/witmotion/wit_c_sdk.c','system_stm32f1xx.c']+(['core_tests.c','platform.c'] if mode=='tests' else ['platform.c','main.c'])
     objs=[]
     for src in sources:
         obj=out/(Path(src).stem+'.o');objs.append(str(obj.relative_to(ROOT)))

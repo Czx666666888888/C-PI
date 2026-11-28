@@ -6,8 +6,8 @@ DJI C 板 STM32F407 是实时运动控制下位机；树莓派是负责视觉识
 ## 开发规则
 1. 阅读 README、docs/code_audit.md 和 docs/rules_summary.md 后才开始修改代码。
 2. 保留已可运行的底盘逻辑。未经授权不改电机参数、外设引脚、CubeMX 配置，不做大规模重构。
-3. USART1 已用于 CRSF 遥控，不可擅自作为上位机通信口；USART3 是候选，但需要核对实际接口。
-4. 当前遥控任务已调用 chassis_set_target(vx,vy,wz)；自主模式必须统一仲裁控制权，不能两个线程抢写。
+3. 当前用户已暂停遥控，授权原4P USART1接收OPS9（115200 8N1）；CRSF不得同时接入。Pi仍用USB CDC，USART3/DBUS不得当普通TTL串口。
+4. 当前StartTask04统一处理OPS9目标和chassis_set_target(vx,vy,wz)，不得另起线程抢写。历史CRSF/颜色底盘分支仅在CPI_OPS_NAV_ENABLE=0时启用。
 5. 通信应设计清楚长度、序号、单位、坐标系、CRC、超时。断线要让自主运动停止。
 6. 树莓派负责视觉与任务调度；C 板负责实时电机闭环。
 7. 只做当前任务必要的测试，避免无关审查；但通信帧检验和超时停车不可省。
@@ -27,7 +27,8 @@ DJI C 板 STM32F407 是实时运动控制下位机；树莓派是负责视觉识
 - tools/deploy_pi.ps1 和 pull_pi.ps1 默认预检查，-Apply 才写入；哈希冲突人工合并，不覆盖独立修改，不自动重启服务。
 - V1 以 docs/uart_v1.md 和 PI/communication/protocol.py 为准，本阶段不实现旧草案 HELLO/SET_VELOCITY。
 - 夹爪参考点 (290,260)，dx=cx-290、dy=260-cy；get_color_blocks_positions 已返回偏差，禁止再次计算。不擅改视觉算法。当前授权自动颜色动作仅限：红色夹爪闭合、绿色张开、蓝色固定0.25m/s前进最多1秒；目标失效/变色停车，手动优先，不用dx/dy导航。
-- USART1 保留 CRSF；USART3 回调不能破坏 USART1；StartTask04 已写底盘目标，后续须统一仲裁和失联停车。
+- 本轮USART1由OPS9独占，CRSF暂停；USART3回调独立保留。调试目标仅经g_ops_goal明确下发，上电静止、失联取消目标；恢复通信不自动续跑。
+- OPS9当前坐标：PCB X编码器横向、Y编码器前后；前进+Y、右移-X、逆时针yaw增大。两端统一，不能恢复旧默认交叉映射。
 
 ## 当前物理通信
 - 用户已选择树莓派USB-A主机口连接C板MicroUSB，默认USB CDC承载原V1。不要按旧USART3表把Pi接标准C板DBUS（其RX经过反相）。

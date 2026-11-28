@@ -1,0 +1,191 @@
+# OPS9 → C板位置与航向闭环（2026-11-28）
+
+## 当前连接与坐标
+
+用户已接线，并报告观察到：前进时Y增大，右移时X减小，逆时针yaw增大。
+后续明确安装为：PCB X轴编码器横向测左右，Y轴编码器纵向测前后。
+这是用户实测报告；本次代码变更后的两板收发和运动尚未实测。
+
+两端统一为：起始车头方向+Y，初始左侧+X，yaw逆时针为正。
+原默认 `X编码器→-Y、Y编码器→+X` 已取消，默认测量方向改为0°、90°。
+计数仍为1024 PPR、STEP上升沿x1，DIR符号保持现有+1；首次下载后先推车复核正负，
+不得通过交换STEP/DIR或更改电机方向来掩盖坐标错误。
+
+这套XY与物理CCW yaw的关系不同于数学标准XY：平面旋转使用 `R(-yaw)`。
+C板底盘速度接口仍为 `vx=前、vy=左、wz=逆时针`，不修改已运行的轮组参数。
+世界速度转到底盘速度：
+
+```text
+vx_forward = sin(yaw)*vx_world + cos(yaw)*vy_world
+vy_left    = cos(yaw)*vx_world - sin(yaw)*vy_world
+```
+
+例如yaw=0时世界+Y是前进；yaw=+90°时世界+X是前进。
+X/Y坐标单位在C8T6内部为mm，线上与C板为m；线上yaw为相对初始航向的累计弧度。
+目标调试变量的yaw单位特意使用度，字段名为yaw_deg。
+
+连接使用**原遥控的C板4P UART，MCU USART1**；不再接CRSF接收机。
+OPS9使用板载对外4P接口（标为STM32），不是IMU接口。
+
+| OPS9板载4P | C板原遥控4P UART |
+|---|---|
+| 3 TX，C8T6 PA2 | 1 RX，现有固件USART1 PB7 |
+| 2 GND | 3 GND |
+| 4 RX，C8T6 PA3，可选 | 2 TX，USART1 PA9，可选 |
+| 1 +5V | 不接；C板4 +5V也不接，两板各自供电 |
+
+按PCB/接口Pin1辨认，不能按线色或把4P直通线插上。
+HWT101继续通过C8T6重映射USART1 PB6/PB7输入，C8T6 USART2 PA2/PA3对外发送。
+两侧均115200、8N1、3.3V逻辑，共地。Pi保持USB CDC，USART3历史回调独立保留。
+
+## 两端程序职责
+
+**C8T6：**
+
+- `vendor/witmotion/`纳入本机原工程所带厂商C SDK，文件原样保留并记录SHA256。
+- 初始化 `WitInit(WIT_PROTOCOL_NORMAL,0x50)`、`WitRegisterCallBack`；向
+  `WitSerialDataIn`送入角度帧，回调读取 `sReg[Yaw]`。厂商不是另有一个
+  名为HWT101_GetAngle的函数。原始角度换算：raw×180/32768度。
+- 应用外层保留有界帧检验和good/bad诊断，仅将完整有效0x53角度帧送入SDK。
+  SDK原文件不改，避免其错误找帧路径中重叠memcpy；不向IMU写配置。
+- 软件初始航向和跨±180°解缠绕保留；不是磁北绝对航向。
+- 默认编码器对应各自同名坐标；几何结构增加yaw到XY旋转的符号，角度对外仍CCW正。
+- 按新IMU观测成批积分，扣轮位偏置后做弧段积分。正式版仅发送新的有效位姿，
+  不再每10ms重复旧观测；最大发送100Hz，实际受IMU输出频率限制。
+- `debug`默认文字诊断，`product`默认原14字节二进制。接C板应使用product；
+  调试版也可经串口 `!BIN`临时切二进制，复位后仍默认文字。
+
+厂商参考：
+https://wit-motion.gitbook.io/witmotion-sdk/wit-standard-protocol/sdk/arduino_sdk-quick-start
+
+**C板：**
+
+- `robot_control_config.h`中 `CPI_OPS_NAV_ENABLE=1`：USART1由CRSF 420000切为OPS9 115200。
+  此为用户明确授权，遥控接收机必须拔掉。
+- USART1中断只将带接收时间的字节放入缓冲，StartTask04有界解析并统一下发底盘目标。
+  没有新增竞争写底盘目标的任务；旧CRSF/颜色底盘分支保留在编译开关0下。
+- 当前定位调试模式不执行蓝色自动前进或红绿夹爪/塔吊动作；Pi协议处理与ACK仍保留。
+- 位置P环产生世界系速度，结合实时yaw转为前/左速度；yaw P环持续修正目标航向。
+  航向误差大于15°时先对齐，再平移；小误差时平移和修正同时进行。
+- 速度矢量上限默认0.15m/s，允许0.02～0.25；角速度默认0.4rad/s，允许0.05～0.8。
+  位置P=1/s，航向P=2/s，均是待实机调试的起始值，不是已经验证的最优参数。
+- 保留原电机速度环、单轮PI、转速/电流参数和BMI088角速度反馈；仅在OPS9外环模式
+  绕开旧的内部积分航向保持与自转位置保持，避免两个位置/角度环相互覆盖。
+
+## 原协议与失效处理
+
+保留14字节：`5C | float32 x(m) | float32 y(m) | float32 yaw(rad) | CRC8`，
+浮点均小端，CRC8初值FF、反射多项式8C、覆盖前13字节。
+此历史帧没有长度字段、发送序号、源时间戳或状态字段；固定长度和接收时间不等于源端序号。
+不偷偷改变兼容帧；源端重启/归零与线路重放不能全部仅凭该帧识别，运行时不得归零/复位。
+
+C板：半帧间隔超过30ms丢弃并重同步；CRC/非有限数/越界帧不刷新有效位姿，
+至少两个有效帧才允许正常开始。有效位姿超150ms取消正在执行的目标；
+UART错误、缓冲溢出、运行中的位姿大跳变也取消目标。恢复通信不自动续跑，必须新请求。
+电机任务额外检查导航控制心跳40ms及接收故障代次，导航任务停调度也会执行零目标。
+
+位姿大跳变保护是软件边界检查，不是运动精度证明。缺序号的旧帧无法完全解决
+重复帧/小幅原点改变问题；更严格的竞赛协议可在后续单独设计版本。
+
+## VS Code查看与下发首轮目标
+
+原D盘25物流车工程未覆盖。此次新代码与HEX位于本仓库：
+
+- C8T6工作区：`OPS9/OPS9_固件开发.code-workspace`。
+- C板工作区：`firmware/OPS9定位调试.code-workspace`。
+- C板配置生成工具：`python tools/configure_cboard_debug.py`，复用C8T6配置中本机ST工具路径。
+  换电脑先运行C8T6的configure_vscode.py，再生成C板配置。
+- 两块板都保持HEX下载、AXF符号；不允许GDB直接下载ARMCC AXF。
+- C板新增配置的schema和GDB符号离线通过，实际下载、断点与Live Watch为UNVERIFIED。
+  配置名明确区分下载与仅符号连接，生成配置本身不烧录。
+
+C板可观察 `g_ops_pose`、`g_ops_nav`、`g_ops_goal`：
+
+| 变量 | 含义 |
+|---|---|
+| g_ops_pose.x_m/y_m/yaw_deg | 当前位置和相对航向 |
+| g_ops_pose.valid/age_ms/frames | 数据有效性、接收年龄、有效帧累计 |
+| g_ops_nav.state/ack_id | 状态与已处理的调试请求号 |
+| g_ops_nav.frame_errors/rx_errors/rejected_jumps | CRC/帧异常、接收异常、大跳变次数 |
+| g_ops_nav.vx_forward_mps/vy_left_mps/wz_ccw_radps | 本拍外环速度输出 |
+
+**先静止确认valid=1、坐标正负和yaw响应，再下发目标。不要在车辆运动中暂停C板CPU。**
+C8T6若暂停则不要转轮；C板暂停可能使UART溢出，电机也可能保持最后速度，不能把暂停当停车。
+
+首轮示例：原点附近，保持初始车头方向，前进到 `(X=0m,Y=0.20m,yaw=0°)`。
+目标为相对OPS9原点的绝对坐标，不是每次在当前位置再加0.20m。
+只在准备执行这个动作时写下列变量；全部参数先写，request_id最后增加：
+
+```text
+g_ops_goal.x_m           = 0.0
+g_ops_goal.y_m           = 0.20
+g_ops_goal.yaw_deg       = 0.0
+g_ops_goal.max_speed_mps = 0.10
+g_ops_goal.max_wz_radps  = 0.30
+g_ops_goal.timeout_ms    = 10000
+g_ops_goal.command       = 3
+g_ops_goal.request_id    = 上次值 + 1
+```
+
+`command=3`用于调试器暂停后恢复：上电本身不动，只在新请求到达后进入ARMING；
+最多等待2秒，收到连续有效位置至少200ms且有新帧后才执行。如果2秒内没有恢复则取消。
+运动开始后再失联不走此重试路径，而是停车并取消；必须重新明确下发请求。
+因此可在**停车状态**暂停C板，填好参数及新request_id，再恢复运行。
+`ack_id`会等于新request_id，state先为10(ARMING)，随后为2(RUNNING)。
+
+`command=1`为已经有有效位姿时立即接受的目标接口，留给运行态调用。
+`command=2`并增加request_id为取消目标/停车；硬件急停仍应切断驱动使能或电源，不能依赖暂停调试器。
+到达条件为位置误差≤15mm、航向误差≤2°，连续200ms且有新帧后进入3(REACHED)，输出归零。
+默认动作超时10秒；允许500ms～60秒，超时不会继续尝试。
+
+状态：0等待位姿、1空闲、2运行、3到达、4主动停止、5失联/未就绪、6接收错误、
+7位姿跳变、8动作超时、9参数错误、10调试器恢复准备。
+
+## 本次验证与文件
+
+备份：`.local/ops9-navigation-baseline-20261128/`，包含修改前C8T6工程和C板相关文件。
+新增/修改文件包括：C8T6的ops_config、ops_core、main、build、core_tests、Keil源码注册和
+vendor/witmotion；C板的ops_navigation、robot_control_config、USART1路由、StartTask04/06、
+chassis外环开关与零目标保护、Keil源码注册；两端说明和C板VS Code配置；两组导航测试。
+未修改电机方向/电流/速度环参数、外设引脚、CubeMX、HAL或机械模型。
+
+运行的主要命令及结果：
+
+| 命令 | 实际结果 |
+|---|---|
+| C8T6目录：`D:\anaconda\python.exe build.py debug product tests` | 三个目标构建成功，0警告；product BIN 12632字节，debug BIN 14076字节 |
+| C8T6目录：`python tools/run_arm_tests.py` | 30项ARM机器码仿真，0失败 |
+| C8T6目录：`python tools/smoke_firmware.py` | 两版合成寄存器/串口/理想自检回路通过，产品超时停发通过 |
+| `D:\anaconda\python.exe -m unittest discover -s tests/firmware -v` | 25项通过，包括真实发送/接收C函数串接、导航任务与UART回调、失联及理想运动闭环 |
+| `./tools/build_firmware.ps1 -KeilPath D:\Keil_v5\UV4\UV4.exe` | C板0错误/14警告，沿用现有缺少换行和未使用项警告；Code47364、RO1368、RW1028、ZI29396字节 |
+| `python tools/check_firmware.py` | 74个源码条目，无缺失引用 |
+| C8T6目录：`python tools/verify_vscode.py` | 配置/两版GDB符号/补全语法通过，HEX+AXF约束通过 |
+| C板配置schema与GDB离线读取 | g_ops_pose/g_ops_goal/g_ops_nav类型和地址可解析 |
+
+ARM仿真需unicorn和pyelftools。本次复用本机已有
+`D:\25物流车\OPS9\design\firmware_20261125\test_deps`，通过PYTHONPATH加载；没有安装新依赖。
+首次构建暴露SDK寄存器宏q1/q2命名冲突及C板CMSIS屏障头文件遗漏，已修正后重建通过。
+
+C板Keil工程原有未提交的编译器路径/Pack3.0.0等本机设置保留，构建使用这些现有设置；
+本次仅提交新增ops_navigation.c源码注册，不把用户此前的Pack等修改混入提交。
+Git基线工程Pack声明仍是2.8.0，不声称本次另测了基线Pack。
+
+**UNVERIFIED：新版两板实际下载、USART1双板收发、车体闭环方向与稳定性、最高速度/丢脉冲、
+轮径与轮位偏置、旋转中心补偿精度。** 两轮位置偏置默认仍为0，输出参考点是测量线交点，
+不是已经标定的底盘中心。位置/航向闭环不能保证消除打滑、轮径误差或陀螺零漂。
+本次没有烧录或启动目标板调试；C板会驱动电机，烧录须用户另行确认。
+
+最终HEX SHA256：C8T6 product为
+`866fb3a68bc827e69238e40561dd0779ea799572790d727268cb5e6925588826`；
+C板为`32f3a437202d85228e56e5aae5e5c71f1a25abbe751a255b316f768b88abcfc9`。
+C8T6 product RAM（含预留栈/堆）5200字节，未超过20KB。
+
+## 待烧录产物（本机保留，不进Git）
+
+- C8T6正式：`OPS9/firmware/ops9_sdi_20261125/build/product/ops9_product.hex`。
+- C8T6调试：同目录`build/debug/ops9_debug.hex`，默认文字，不能直接当定位二进制流。
+- C板：`firmware/MDK-ARM/DJI C board/DJI C board.hex`。
+- 两端对应AXF仅供符号。不要烧录build/tests/ops9_tests.hex。
+
+建议先下载并静止推车核对两端数据，再在车轮架空条件检查闭环修正方向；
+之后再以低速小距离做地面前后/左右/航向保持测试，并主动断开定位线验证停车。

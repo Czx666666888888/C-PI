@@ -379,7 +379,7 @@
           </LDads>
         </TargetArmAds>
       </TargetOption>
-      <Groups><Group><GroupName>OPS9_SDI</GroupName><Files><File><FileName>main.c</FileName><FileType>1</FileType><FilePath>..\main.c</FilePath></File><File><FileName>platform.c</FileName><FileType>1</FileType><FilePath>..\platform.c</FilePath></File><File><FileName>ops_core.c</FileName><FileType>1</FileType><FilePath>..\ops_core.c</FilePath></File><File><FileName>system_stm32f1xx.c</FileName><FileType>1</FileType><FilePath>..\system_stm32f1xx.c</FilePath></File><File><FileName>startup_stm32f103xb.s</FileName><FileType>2</FileType><FilePath>..\startup_stm32f103xb.s</FilePath></File></Files></Group></Groups></Target><Target>
+      <Groups><Group><GroupName>OPS9_SDI</GroupName><Files><File><FileName>main.c</FileName><FileType>1</FileType><FilePath>..\main.c</FilePath></File><File><FileName>platform.c</FileName><FileType>1</FileType><FilePath>..\platform.c</FilePath></File><File><FileName>ops_core.c</FileName><FileType>1</FileType><FilePath>..\ops_core.c</FilePath></File><File><FileName>wit_c_sdk.c</FileName><FileType>1</FileType><FilePath>..\vendor\witmotion\wit_c_sdk.c</FilePath></File><File><FileName>system_stm32f1xx.c</FileName><FileType>1</FileType><FilePath>..\system_stm32f1xx.c</FilePath></File><File><FileName>startup_stm32f103xb.s</FileName><FileType>2</FileType><FilePath>..\startup_stm32f103xb.s</FilePath></File></Files></Group></Groups></Target><Target>
       <TargetName>OPS9_product</TargetName>
       <ToolsetNumber>0x4</ToolsetNumber>
       <ToolsetName>ARM-ADS</ToolsetName>
@@ -753,7 +753,7 @@
           </LDads>
         </TargetArmAds>
       </TargetOption>
-      <Groups><Group><GroupName>OPS9_SDI</GroupName><Files><File><FileName>main.c</FileName><FileType>1</FileType><FilePath>..\main.c</FilePath></File><File><FileName>platform.c</FileName><FileType>1</FileType><FilePath>..\platform.c</FilePath></File><File><FileName>ops_core.c</FileName><FileType>1</FileType><FilePath>..\ops_core.c</FilePath></File><File><FileName>system_stm32f1xx.c</FileName><FileType>1</FileType><FilePath>..\system_stm32f1xx.c</FilePath></File><File><FileName>startup_stm32f103xb.s</FileName><FileType>2</FileType><FilePath>..\startup_stm32f103xb.s</FilePath></File></Files></Group></Groups></Target></Targets><RTE>
+      <Groups><Group><GroupName>OPS9_SDI</GroupName><Files><File><FileName>main.c</FileName><FileType>1</FileType><FilePath>..\main.c</FilePath></File><File><FileName>platform.c</FileName><FileType>1</FileType><FilePath>..\platform.c</FilePath></File><File><FileName>ops_core.c</FileName><FileType>1</FileType><FilePath>..\ops_core.c</FilePath></File><File><FileName>wit_c_sdk.c</FileName><FileType>1</FileType><FilePath>..\vendor\witmotion\wit_c_sdk.c</FilePath></File><File><FileName>system_stm32f1xx.c</FileName><FileType>1</FileType><FilePath>..\system_stm32f1xx.c</FilePath></File><File><FileName>startup_stm32f103xb.s</FileName><FileType>2</FileType><FilePath>..\startup_stm32f103xb.s</FilePath></File></Files></Group></Groups></Target></Targets><RTE>
     <apis />
     <components>
       <component Cclass="CMSIS" Cgroup="CORE" Cvendor="ARM" Cversion="4.3.0" condition="CMSIS Core">

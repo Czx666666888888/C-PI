@@ -39,6 +39,8 @@
 #include "crsf.h"
 #include "SG90.h"
 #include "pi_link.h"
+#include "robot_control_config.h"
+#include "ops_navigation.h"
 #include "usart.h"
 /* USER CODE END Includes */
 
@@ -528,6 +530,21 @@ void StartTask03(void const * argument)
 void StartTask04(void const * argument)
 {
   /* USER CODE BEGIN StartTask04 */
+#if CPI_OPS_NAV_ENABLE
+  float vx, vy, wz;
+  g_control_mode = CONTROL_MODE_AUTO;
+  g_tower_mode_active = 0U;
+  chassis_set_external_pose_control(true);
+  for (;;)
+  {
+    OPS_UART_ServiceReceive();
+    ops_nav_step(HAL_GetTick(), g_chassis_ready, &vx, &vy, &wz);
+    taskENTER_CRITICAL();
+    chassis_set_target(vx, vy, wz);
+    taskEXIT_CRITICAL();
+    osDelay(10);
+  }
+#else
   /* --- 遥控接收(CRSF)任务: 解析 ELRS 接收机数据 → 底盘速度指令 ---
    * 数据流: 遥控器 → ELRS 接收机(CRSF) → USART1(PA9=TX, PB7=RX) → crsf.c 解析
    * 本任务周期读取通道值并映射为 chassis_set_target(vx, vy, wz)。
@@ -646,6 +663,7 @@ void StartTask04(void const * argument)
 
     osDelay(10);
   }
+#endif
   /* USER CODE END StartTask04 */
 }
 
@@ -679,6 +697,16 @@ void StartTask05(void const * argument)
 void StartTask06(void const * argument)
 {
   /* USER CODE BEGIN StartTask06 */
+#if CPI_OPS_NAV_ENABLE
+  /* Commissioning: CRSF and colour-triggered actuator actions are disabled.
+     No competing chassis writer; keep tower rotation commanded off. */
+  for (;;)
+  {
+    g_tower_mode_active = 0U;
+    set_GM6020_motor_voltage(&hcan1, 0);
+    osDelay(20);
+  }
+#else
   /* ── 塔吊遥控任务 ──
    * CH7 开关拨动 → 进入塔吊模式(此时底盘由 StartTask04 完全停止)。
    *   升降: 前进/后退摇杆(CH2 回中 992) → 电机 #5 速度控制(前进=升, 后退=降, 回中=停)。
@@ -860,6 +888,7 @@ void StartTask06(void const * argument)
 
     osDelay(10);
   }
+#endif
   /* USER CODE END StartTask06 */
 }
 

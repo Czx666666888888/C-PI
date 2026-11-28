@@ -8,10 +8,14 @@
 #define OPS_SIGN_X 1
 #define OPS_SIGN_Y 1
 #define OPS_IMU_SIGN 1
-/* Preserve original OPS9 installation mode 2: encoder1 -> -body Y,
-   encoder2 -> +body X. For encoder1 -> +X, encoder2 -> +Y use 0,90. */
-#define OPS_AXIS_X_DEG (-90.0f)
-#define OPS_AXIS_Y_DEG 0.0f
+/* User bench/vehicle observation 2026-11-28: +Y forward, +X left,
+   physical CCW yaw positive. XY mathematical rotation therefore uses -yaw.
+   Preserve measured encoder signs/axis assignment at zero heading. */
+#define OPS_YAW_TO_XY_SIGN (-1.0f)
+/* Current installation: PCB X encoder measures lateral +X (left);
+   PCB Y encoder measures longitudinal +Y (forward). Supersedes old mode 2. */
+#define OPS_AXIS_X_DEG 0.0f
+#define OPS_AXIS_Y_DEG 90.0f
 /* Wheel contact coordinates relative to the chosen robot reference, mm.
    Defaults describe the intersection of the two rolling-direction lines,
    NOT a measured chassis centre. Set these for rotation about chassis centre. */

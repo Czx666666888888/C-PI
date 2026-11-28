@@ -1,0 +1,172 @@
+#include "ops_navigation.h"
+#include "stm32f4xx.h"
+#include "FreeRTOS.h"
+#include "task.h"
+#include <math.h>
+#include <string.h>
+
+#define PI_F 3.14159265358979323846f
+#define RX_SIZE 256U
+#define POSE_TIMEOUT_MS 150U
+#define PARTIAL_TIMEOUT_MS 30U
+typedef struct { uint8_t byte; uint32_t tick; } rx_item_t;
+static rx_item_t rx[RX_SIZE];
+static volatile uint16_t head, tail;
+static volatile uint32_t rx_fault_epoch;
+static uint32_t seen_fault_epoch, last_byte_tick;
+static uint8_t frame[14], used, have_pose, streak, settling, arming;
+static volatile uint8_t running;
+static volatile uint32_t control_tick;
+static uint32_t goal_at, settle_at, settle_frame;
+static ops_nav_command_t goal;
+volatile ops_nav_pose_t g_ops_pose;
+volatile ops_nav_command_t g_ops_goal = {0,0,0,0.15f,0.4f,10000U,0,0};
+volatile ops_nav_debug_t g_ops_nav;
+
+static uint8_t finite_float(float x) { return x == x && fabsf(x) <= 1.0e6f; }
+static float limit(float x, float max) { return x > max ? max : x < -max ? -max : x; }
+static float wrap(float x) {
+    x = fmodf(x, 2.0f*PI_F);
+    if (x > PI_F) x -= 2.0f*PI_F;
+    if (x < -PI_F) x += 2.0f*PI_F;
+    return x;
+}
+static uint8_t crc8(const uint8_t *p, uint8_t n) {
+    uint8_t crc=0xffU, i;
+    while(n--) { crc^=*p++; for(i=0;i<8;i++) crc=(uint8_t)((crc>>1)^((crc&1U)?0x8cU:0U)); }
+    return crc;
+}
+static void stop(ops_nav_state_t state) {
+    running=0U; arming=0U; settling=0U; g_ops_nav.state=(uint32_t)state;
+}
+void ops_nav_rx_error_isr(void) { ++rx_fault_epoch; }
+uint8_t ops_nav_motion_permitted(uint32_t now) {
+    return (uint8_t)(running && g_ops_pose.valid && seen_fault_epoch==rx_fault_epoch &&
+        (uint32_t)(now-g_ops_pose.rx_tick)<=POSE_TIMEOUT_MS &&
+        (uint32_t)(now-control_tick)<=40U);
+}
+void ops_nav_rx_byte_isr(uint8_t byte, uint32_t tick) {
+    uint16_t next=(uint16_t)((head+1U)&(RX_SIZE-1U));
+    if(next==tail) { ops_nav_rx_error_isr(); return; }
+    rx[head].byte=byte; rx[head].tick=tick; __DMB(); head=next;
+}
+static uint8_t pop(rx_item_t *item) {
+    if(tail==head) return 0U;
+    __DMB(); *item=rx[tail]; __DMB(); tail=(uint16_t)((tail+1U)&(RX_SIZE-1U)); return 1U;
+}
+static void accept(uint32_t tick) {
+    float x,y,yaw;
+    memcpy(&x,frame+1,4); memcpy(&y,frame+5,4); memcpy(&yaw,frame+9,4);
+    if(!finite_float(x)||!finite_float(y)||!finite_float(yaw)||fabsf(x)>100.0f||fabsf(y)>100.0f) {
+        ++g_ops_nav.frame_errors; streak=0U; return;
+    }
+    /* A fresh frame after a gap must not silently resume an old motion goal. */
+    if(running && have_pose && (uint32_t)(tick-g_ops_pose.rx_tick)>POSE_TIMEOUT_MS)
+        stop(OPS_NAV_LINK_LOST);
+    if(running && have_pose) {
+        float dt=(float)(uint32_t)(tick-g_ops_pose.rx_tick)*0.001f;
+        float dx=x-g_ops_pose.x_m, dy=y-g_ops_pose.y_m;
+        /* Reject reset/jump while moving; bounds are guards, not measured accuracy. */
+        if(dx*dx+dy*dy > (0.05f+3.0f*dt)*(0.05f+3.0f*dt) ||
+           fabsf(yaw-g_ops_pose.yaw_rad)>0.15f+8.0f*dt) {
+            ++g_ops_nav.rejected_jumps; streak=0U; have_pose=0U;
+            g_ops_pose.valid=0U; stop(OPS_NAV_POSE_JUMP); return;
+        }
+    }
+    if(!have_pose || (uint32_t)(tick-g_ops_pose.rx_tick)>POSE_TIMEOUT_MS) streak=0U;
+    if(streak<2U) ++streak;
+    g_ops_pose.x_m=x; g_ops_pose.y_m=y; g_ops_pose.yaw_rad=yaw;
+    g_ops_pose.yaw_deg=yaw*(180.0f/PI_F); g_ops_pose.rx_tick=tick;
+    ++g_ops_pose.frames; have_pose=1U;
+}
+static void parse(rx_item_t item) {
+    if(used && (uint32_t)(item.tick-last_byte_tick)>PARTIAL_TIMEOUT_MS) {
+        used=0U; ++g_ops_nav.frame_errors; streak=0U;
+    }
+    last_byte_tick=item.tick;
+    if(!used && item.byte!=0x5cU) return;
+    frame[used++]=item.byte;
+    if(used<sizeof(frame)) return;
+    if(crc8(frame,13U)==frame[13]) { accept(item.tick); used=0U; }
+    else {
+        ++g_ops_nav.frame_errors; streak=0U;
+        do { --used; memmove(frame,frame+1,used); } while(used && frame[0]!=0x5cU);
+    }
+}
+void ops_nav_step(uint32_t now, uint8_t ready, float *vx, float *vy, float *wz) {
+    uint16_t budget=RX_SIZE;
+    rx_item_t item;
+    ops_nav_command_t request;
+    float ex,ey,ea,s,c,vx_world,vy_world,speed;
+    uint32_t id;
+    control_tick=now;
+    *vx=*vy=*wz=0.0f;
+    if(seen_fault_epoch!=rx_fault_epoch) {
+        taskENTER_CRITICAL();
+        g_ops_nav.rx_errors+=rx_fault_epoch-seen_fault_epoch;
+        seen_fault_epoch=rx_fault_epoch; tail=head;
+        taskEXIT_CRITICAL();
+        used=have_pose=streak=0U; g_ops_pose.valid=0U;
+        if(arming) settling=0U; else stop(OPS_NAV_RX_FAULT);
+    }
+    while(budget-- && pop(&item)) parse(item);
+    g_ops_pose.age_ms=have_pose ? (uint32_t)(now-g_ops_pose.rx_tick) : 0xffffffffU;
+    g_ops_pose.valid=(uint8_t)(have_pose && streak>=2U && g_ops_pose.age_ms<=POSE_TIMEOUT_MS);
+    if(running && (!g_ops_pose.valid || !ready)) stop(OPS_NAV_LINK_LOST);
+    id=g_ops_goal.request_id;
+    if(id!=g_ops_nav.ack_id) {
+        __DMB(); request=g_ops_goal; __DMB();
+        if(id==g_ops_goal.request_id) {
+            g_ops_nav.ack_id=id;
+            if(request.command==2U) stop(OPS_NAV_STOPPED);
+            else if((request.command!=1U && request.command!=3U) || !finite_float(request.x_m)||!finite_float(request.y_m)||
+                !finite_float(request.yaw_deg)||!finite_float(request.max_speed_mps)||
+                !finite_float(request.max_wz_radps)||fabsf(request.x_m)>100.0f||fabsf(request.y_m)>100.0f||
+                request.max_speed_mps<0.02f||request.max_speed_mps>0.25f||
+                request.max_wz_radps<0.05f||request.max_wz_radps>0.8f||
+                request.timeout_ms<500U||request.timeout_ms>60000U) stop(OPS_NAV_BAD_COMMAND);
+            else if(!ready || (request.command==1U && !g_ops_pose.valid)) stop(OPS_NAV_LINK_LOST);
+            else {
+                goal=request; goal_at=now; settling=0U;
+                arming=(uint8_t)(request.command==3U); running=(uint8_t)!arming;
+                g_ops_nav.state=arming?OPS_NAV_ARMING:OPS_NAV_RUNNING;
+            }
+        }
+    }
+    if(arming) {
+        if(!ready || (uint32_t)(now-goal_at)>=2000U) { stop(OPS_NAV_LINK_LOST); goto done; }
+        if(!g_ops_pose.valid) settling=0U;
+        else if(!settling) { settling=1U; settle_at=now; settle_frame=g_ops_pose.frames; }
+        else if((uint32_t)(now-settle_at)>=200U && g_ops_pose.frames-settle_frame>=2U) {
+            arming=0U; running=1U; settling=0U; goal_at=now; g_ops_nav.state=OPS_NAV_RUNNING;
+        }
+        if(arming) goto done;
+    }
+    if(!running) {
+        if(g_ops_nav.state<=OPS_NAV_IDLE) g_ops_nav.state=g_ops_pose.valid?OPS_NAV_IDLE:OPS_NAV_WAIT_POSE;
+        goto done;
+    }
+    if((uint32_t)(now-goal_at)>=goal.timeout_ms) { stop(OPS_NAV_GOAL_TIMEOUT); goto done; }
+    ex=goal.x_m-g_ops_pose.x_m; ey=goal.y_m-g_ops_pose.y_m;
+    ea=wrap(goal.yaw_deg*(PI_F/180.0f)-g_ops_pose.yaw_rad);
+    g_ops_nav.error_x_m=ex; g_ops_nav.error_y_m=ey; g_ops_nav.error_yaw_deg=ea*(180.0f/PI_F);
+    if(ex*ex+ey*ey<=0.015f*0.015f && fabsf(ea)<=2.0f*(PI_F/180.0f)) {
+        if(!settling) { settling=1U; settle_at=now; settle_frame=g_ops_pose.frames; }
+        if((uint32_t)(now-settle_at)>=200U && g_ops_pose.frames-settle_frame>=2U) stop(OPS_NAV_REACHED);
+        goto done;
+    }
+    settling=0U;
+    *wz=limit(2.0f*ea,goal.max_wz_radps);
+    /* Large heading errors: align first; small errors: translate and correct yaw together. */
+    if(fabsf(ea)>15.0f*(PI_F/180.0f)) goto done;
+    vx_world=ex; vy_world=ey; /* position P gain: 1 / s */
+    speed=sqrtf(vx_world*vx_world+vy_world*vy_world);
+    if(speed>goal.max_speed_mps) { vx_world*=goal.max_speed_mps/speed; vy_world*=goal.max_speed_mps/speed; }
+    /* Reported frame is +X left, +Y forward, physical yaw CCW positive.
+     * C-board body command is vx forward, vy left. Do not use R(+yaw) XY here. */
+    s=sinf(g_ops_pose.yaw_rad); c=cosf(g_ops_pose.yaw_rad);
+    *vx=s*vx_world+c*vy_world;
+    *vy=c*vx_world-s*vy_world;
+done:
+    g_ops_nav.vx_forward_mps=*vx; g_ops_nav.vy_left_mps=*vy; g_ops_nav.wz_ccw_radps=*wz;
+}

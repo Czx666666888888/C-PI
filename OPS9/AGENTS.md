@@ -4,6 +4,7 @@
 - 首先阅读 README.md、docs/live_watch_20261128.md 和固件内的实机调试记录。
 - 保持 debug/product 两套程序和原 OPS9 14 字节协议。
 - 编码器为 STEP/DIR/INDEX，上升沿 x1，1024 计数/圈；不是 AB 四倍频。
+- 当前安装：X编码器测左右、Y编码器测前后；前进+Y、右移-X、逆时针yaw增大。旧mode2不再是默认配置。
 - 保持 USART1 PB6/PB7 IMU 和 USART2 PA2/PA3 对外串口的分工。
 - HEX 下载、AXF 符号；不得回退为 GDB 直接下载 ARMCC AXF。
 - 调整工具或监视项不得顺带修改定位算法、引脚或机械模型。
