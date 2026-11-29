@@ -8,7 +8,9 @@
       "args": [
         "-NoProfile",
         "-File",
-        "${workspaceFolder}/../tools/build_firmware.ps1"
+        "${workspaceFolder}/../tools/build_firmware.ps1",
+        "-KeilPath",
+        "D:/Keil_v5/UV4/UV4.exe"
       ],
       "group": {
         "kind": "build",

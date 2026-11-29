@@ -29,7 +29,7 @@
         "enabled": true,
         "samplesPerSecond": "4"
       },
-      "name": "C板 OPS9：构建、下载并调试（会写Flash）",
+      "name": "C板：F5 编译、烧录并调试",
       "preLaunchTask": "C板: Keil构建",
       "imagesAndSymbols": [
         {
@@ -66,7 +66,7 @@
         "enabled": true,
         "samplesPerSecond": "4"
       },
-      "name": "C板 OPS9：连接匹配固件（不下载，可能暂停）",
+      "name": "C板：仅连接当前固件（不烧录）",
       "imagesAndSymbols": [
         {
           "symbolFileName": "${workspaceFolder}/MDK-ARM/DJI C board/DJI C board.axf"
