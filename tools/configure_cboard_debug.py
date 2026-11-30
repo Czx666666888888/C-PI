@@ -8,7 +8,7 @@ def main():
     source=ROOT/'OPS9/firmware/ops9_sdi_20261125/.vscode/launch.json'
     template=json.loads(source.read_text(encoding='utf-8'))['configurations'][0]
     base={k:v for k,v in template.items() if k not in ('name','preLaunchTask','imagesAndSymbols','svdPath')}
-    base.update(deviceName='STM32F407IGHx',deviceCore='Cortex-M4',serverExe='ST-LINK_gdbserver.exe',runEntry='main')
+    base.update(deviceName='STM32F407IGH6',deviceCore='Cortex-M4',serverExe='ST-LINK_gdbserver.exe',runEntry='main')
     for folder,prefix,script in ((ROOT,'firmware/','tools/build_firmware.ps1'),(ROOT/'firmware','','../tools/build_firmware.ps1')):
         image='${workspaceFolder}/'+prefix+'MDK-ARM/DJI C board/DJI C board'
         launch=copy.deepcopy(base)

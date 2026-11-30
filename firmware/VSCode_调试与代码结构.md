@@ -45,3 +45,5 @@
 
 2026-11-29：只修改VSCode入口和F5冲突配置，不修改运动算法，不构建、不跑离线测试、不连接或烧录硬件。
 未验证本次VSCode实机F5会话；轨迹偏斜与误差问题仍待诊断。
+
+2026-11-30 F5器件匹配修正：ST官方stm32f4xx_dfp 1.2.0中Dname=STM32F407IG，Dvariant=STM32F407IGH6；STM32F407IGHx仅为PPN属性，不能直接用于当前扩展的deviceName匹配。根目录/C板launch及生成脚本已改为完整variant名称。仅修改配置，未构建、未跑离线测试、未烧录；实际F5会话仍UNVERIFIED。
