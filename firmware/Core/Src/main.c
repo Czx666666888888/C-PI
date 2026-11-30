@@ -18,6 +18,8 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
+#include "ops_navigation.h"
+#include "robot_control_config.h"
 #include "cmsis_os.h"
 #include "adc.h"
 #include "can.h"
@@ -180,6 +182,14 @@ int main(void)
   ist8310_init_status = ist8310_init();                     /* IST8310 磁力计初始化 (I2C3, DRDY PG3), 保存返回值 */
   bmi088_init_status = BMI088_init();                       /* BMI088 陀螺仪+加速度计初始化 (SPI1, CS=PA4/PB0), 保存返回值 */
   /* USER CODE END 2 */
+
+#if CPI_OPS_NAV_ENABLE && CPI_OPS_KEY_Y10CM_TEST
+  /* +Y gyro heading-closed-loop test: 0.05m/s for 3s, then stop.
+     Nonblocking boot request; existing UART_RX_Task runs it after KEY/ready.
+     To test +X instead, replace this one call with the X call below. */
+  ops_nav_gyro_straight_y(0.05f, 3000U);
+  /* ops_nav_gyro_straight_x(0.05f, 3000U); */
+#endif
 
   /* Call init function for freertos objects (in cmsis_os2.c) */
   MX_FREERTOS_Init();

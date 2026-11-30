@@ -41,6 +41,13 @@ extern volatile ops_nav_pose_t g_ops_pose;
 extern volatile ops_nav_command_t g_ops_goal;
 extern volatile ops_nav_debug_t g_ops_nav;
 
+/* Configure ONE boot test from main before starting the scheduler.
+ * Nonblocking: after physical KEY + ready/fresh pose, task drives for duration_ms.
+ * World +Y=initial forward, +X=initial left; signed m/s. Yaw locked at start.
+ * No XY position hold. 500..60000ms, 0.02..0.25m/s. Returns 1 if configured.
+ * Do not call repeatedly or concurrently from tasks/ISRs; last boot selection wins. */
+uint8_t ops_nav_gyro_straight_y(float speed_mps, uint32_t duration_ms);
+uint8_t ops_nav_gyro_straight_x(float speed_mps, uint32_t duration_ms);
 void ops_nav_rx_byte_isr(uint8_t byte, uint32_t tick);
 void ops_nav_rx_error_isr(void);
 uint8_t ops_nav_motion_permitted(uint32_t now);
