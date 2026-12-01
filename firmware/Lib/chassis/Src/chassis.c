@@ -592,11 +592,15 @@ void chassis_update(float dt_s)
 	feedback_ok = read_feedback_body_velocity(&vx_meas, &vy_meas, &wz_meas);
 
 	/* 陀螺仪偏航角积分(逆时针为正) */
-	gyro_wz = CHASSIS_GYRO_WZ_SIGN * (g_imu_gyro[2] - g_gyro_wz_bias);
-	g_heading = wrap_pi(g_heading + gyro_wz * dt_s);
+	gyro_wz = 0.0f;
+	if (!g_external_pose_control && g_gyro_yaw_enable)
+	{
+		gyro_wz = CHASSIS_GYRO_WZ_SIGN * (g_imu_gyro[2] - g_gyro_wz_bias);
+		g_heading = wrap_pi(g_heading + gyro_wz * dt_s);
+	}
 
 	/* 里程计: 用陀螺航向 + 编码器机体系速度积分世界坐标, 供自转中心保持使用 */
-	if (feedback_ok)
+	if (!g_external_pose_control && feedback_ok)
 	{
 		float cos_t = cosf(g_heading);
 		float sin_t = sinf(g_heading);
@@ -649,7 +653,7 @@ void chassis_update(float dt_s)
 		vx_cmd += pid_step(&g_pid_vx, g_target_vx, vx_meas, dt_s);
 		vy_cmd += pid_step(&g_pid_vy, g_target_vy, vy_meas, dt_s);
 		/* wz 反馈: 陀螺仪测真实角速度(能感知打滑导致的偏航), 否则退回编码器 */
-		if (g_gyro_yaw_enable)
+		if (!g_external_pose_control && g_gyro_yaw_enable)
 		{
 			wz_cmd = wz_target + pid_step(&g_pid_wz, wz_target, gyro_wz, dt_s);
 		}

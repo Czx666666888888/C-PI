@@ -407,6 +407,10 @@ void StartTask02(void const * argument)
 
   chassis_init();
 
+#if CPI_OPS_NAV_ENABLE
+  /* OPS yaw owns heading correction; do not sample/calibrate BMI088 for motion. */
+  chassis_set_gyro_yaw_enable(false);
+#else
   /* 陀螺仪零偏标定(车辆静止时) + 使能陀螺仪偏航闭环 */
   chassis_gyro_calibrate();
   chassis_set_gyro_yaw_enable(true);
@@ -416,6 +420,7 @@ void StartTask02(void const * argument)
    *   自转中心保持 —— 原地旋转时锁定空间位置, 修正"打着转飘移"。 */
   chassis_set_heading_hold_gain(3.0f);
   chassis_set_rotation_hold_gain(1.5f);
+#endif
 
   /* PH10=LED3 再亮一下表示初始化完成 */
   HAL_GPIO_WritePin(LED3_GPIO_Port, LED3_Pin, GPIO_PIN_SET);
@@ -471,7 +476,9 @@ void StartTask02(void const * argument)
     /* ── CAN 状态检测结束 ─────────────────────── */
 
     /* 单读源: 每循环读陀螺仪(供偏航闭环控制用) */
+#if !CPI_OPS_NAV_ENABLE
     BMI088_gyro_read(g_imu_gyro);
+#endif
 
     chassis_update(loop_dt_s);
 
