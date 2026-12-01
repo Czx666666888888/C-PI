@@ -411,8 +411,7 @@ void StartTask02(void const * argument)
   /* OPS yaw owns heading correction; do not sample/calibrate BMI088 for motion. */
   chassis_set_gyro_yaw_enable(false);
 #else
-  /* 陀螺仪零偏标定(车辆静止时) + 使能陀螺仪偏航闭环 */
-  chassis_gyro_calibrate();
+  /* Legacy non-OPS mode: enable gyro feedback without startup calibration. */
   chassis_set_gyro_yaw_enable(true);
 
   /* 陀螺仪修正增益(实地可调):

@@ -101,7 +101,6 @@ static bool g_motor_enabled = false;
 
 /* 陀螺仪偏航闭环状态 */
 static bool  g_gyro_yaw_enable = false;   /* 使能后 wz 反馈改由陀螺仪测量真实角速度 */
-static float g_gyro_wz_bias = 0.0f;       /* 陀螺仪 Z 轴零偏(静止时标定) */
 
 /* 航向保持(角度闭环): 直线/平移时保持偏航角恒定, 消除重心偏移导致的累计偏航。
  * 纯 P 控制有稳态偏航角残留(横移四轮速度差产生的 wz 扰动 → 车停在一个平衡偏角上
@@ -409,23 +408,6 @@ void chassis_init(void)
 	g_motor_enabled = true;
 }
 
-void chassis_gyro_calibrate(void)
-{
-    fp32 gyro[3];
-    float sum = 0.0f;
-    const int samples = 200;
-    int i;
-
-    /* 车辆静止时多次采样求平均, 得到陀螺仪 Z 轴零偏 */
-    for (i = 0; i < samples; i++)
-    {
-        BMI088_gyro_read(gyro);
-        sum += gyro[2];
-        BMI088_delay_ms(1);
-    }
-    g_gyro_wz_bias = sum / (float)samples;
-}
-
 void chassis_set_external_pose_control(bool enable)
 {
     g_external_pose_control = enable;
@@ -595,7 +577,7 @@ void chassis_update(float dt_s)
 	gyro_wz = 0.0f;
 	if (!g_external_pose_control && g_gyro_yaw_enable)
 	{
-		gyro_wz = CHASSIS_GYRO_WZ_SIGN * (g_imu_gyro[2] - g_gyro_wz_bias);
+		gyro_wz = CHASSIS_GYRO_WZ_SIGN * g_imu_gyro[2];
 		g_heading = wrap_pi(g_heading + gyro_wz * dt_s);
 	}
 

@@ -11,7 +11,7 @@ is available. Encoder body-speed feedback and per-wheel PI remain active.
 
 chassis_update also excludes BMI088 rate feedback, heading integration and the
 unused local odometry integration whenever external pose control is enabled.
-Historical non-OPS mode retains its existing gyro initialization and sampling.
+Historical non-OPS mode retains gyro sampling without startup calibration.
 BMI088 device initialization in main is retained; its measurements do not
 participate in OPS motion correction. No pins, motor parameters or CubeMX changes.
 
@@ -40,3 +40,15 @@ The build used the current workspace, including pre-existing local main/project
 edits. Those unrelated edits are not included in this task commit. Host tests
 use synthetic data and do not establish physical heading direction, latency,
 traction or correction accuracy. These remain UNVERIFIED.
+
+Follow-up: removed the BMI088 gyro calibration implementation, public declaration,
+startup call and calibration-only bias storage.
+Legacy gyro feedback now uses the raw gyro rate; OPS motion remains independent
+of BMI088. Physical motion remains UNVERIFIED.
+
+Follow-up validation: reran test_ops_navigation.py (23 passed) and
+test_ops_wiring.py (4 passed) using the unittest discover commands above.
+Keil rebuild via ../tools/build_firmware.ps1: 0 Errors / 14 Warnings,
+Code 48628, RO-data 1368, RW-data 1084, ZI-data 29428 bytes.
+Log: ../.local/keil-20261201-223918-495.log.
+Source search for chassis_gyro_calibrate and g_gyro_wz_bias in Core/Lib: no matches.

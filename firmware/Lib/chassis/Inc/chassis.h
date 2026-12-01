@@ -19,7 +19,6 @@ typedef struct
 
 /* 速度控制接口（原有） */
 void chassis_init(void);
-void chassis_gyro_calibrate(void);   /* 陀螺仪零偏标定(需在车辆静止时调用一次) */
 void chassis_set_gyro_yaw_enable(bool enable);  /* 使能/关闭陀螺仪偏航闭环 */
 void chassis_set_heading_hold_gain(float kp);    /* 航向保持 P 增益 (rad/s per rad) */
 void chassis_set_rotation_hold_gain(float kp);   /* 自转中心保持 P 增益 (m/s per m) */
