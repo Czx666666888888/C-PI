@@ -1,0 +1,80 @@
+{
+  "version": 4,
+  "configurations": [
+    {
+      "name": "C板 STM32F407 (Keil源码索引)",
+      "compilerPath": "C:/Users/CZX666/AppData/Local/stm32cube/bundles/gnu-tools-for-stm32/14.3.1+st.2/bin/arm-none-eabi-gcc.exe",
+      "compilerArgs": [
+        "-mcpu=cortex-m4",
+        "-mthumb",
+        "-mfpu=fpv4-sp-d16",
+        "-mfloat-abi=hard"
+      ],
+      "intelliSenseMode": "gcc-arm",
+      "cStandard": "c99",
+      "cppStandard": "c++17",
+      "defines": [
+        "USE_HAL_DRIVER",
+        "STM32F407xx",
+        "__CC_ARM=1"
+      ],
+      "includePath": [
+        "${workspaceFolder}/USB_DEVICE/App",
+        "${workspaceFolder}/USB_DEVICE/Target",
+        "${workspaceFolder}/Middlewares/ST/STM32_USB_Device_Library/Core/Inc",
+        "${workspaceFolder}/Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Inc",
+        "${workspaceFolder}/Core/Inc",
+        "${workspaceFolder}/Drivers/STM32F4xx_HAL_Driver/Inc",
+        "${workspaceFolder}/Drivers/STM32F4xx_HAL_Driver/Inc/Legacy",
+        "${workspaceFolder}/Drivers/CMSIS/Device/ST/STM32F4xx/Include",
+        "${workspaceFolder}/Drivers/CMSIS/Include",
+        "${workspaceFolder}/Middlewares/Third_Party/FreeRTOS/Source/include",
+        "${workspaceFolder}/Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS",
+        "${workspaceFolder}/Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F",
+        "${workspaceFolder}/Lib",
+        "${workspaceFolder}/Lib/6020/Inc",
+        "${workspaceFolder}/Lib/6020_pid/Inc",
+        "${workspaceFolder}/Lib/chassis/Inc",
+        "${workspaceFolder}/Lib/chassis_can/Inc",
+        "${workspaceFolder}/Lib/Lift/Inc",
+        "${workspaceFolder}/Lib/oled/Inc",
+        "${workspaceFolder}/Lib/SG90/Inc",
+        "${workspaceFolder}/Lib/X_V2/Inc",
+        "${workspaceFolder}/Lib/bsp_adc/Inc",
+        "${workspaceFolder}/Lib/ist8310/Inc",
+        "${workspaceFolder}/Lib/bmi088/Inc",
+        "${workspaceFolder}/Lib/crsf/Inc"
+      ],
+      "browse": {
+        "path": [
+          "${workspaceFolder}/USB_DEVICE/App",
+          "${workspaceFolder}/USB_DEVICE/Target",
+          "${workspaceFolder}/Middlewares/ST/STM32_USB_Device_Library/Core/Inc",
+          "${workspaceFolder}/Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Inc",
+          "${workspaceFolder}/Core/Inc",
+          "${workspaceFolder}/Drivers/STM32F4xx_HAL_Driver/Inc",
+          "${workspaceFolder}/Drivers/STM32F4xx_HAL_Driver/Inc/Legacy",
+          "${workspaceFolder}/Drivers/CMSIS/Device/ST/STM32F4xx/Include",
+          "${workspaceFolder}/Drivers/CMSIS/Include",
+          "${workspaceFolder}/Middlewares/Third_Party/FreeRTOS/Source/include",
+          "${workspaceFolder}/Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS",
+          "${workspaceFolder}/Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F",
+          "${workspaceFolder}/Lib",
+          "${workspaceFolder}/Lib/6020/Inc",
+          "${workspaceFolder}/Lib/6020_pid/Inc",
+          "${workspaceFolder}/Lib/chassis/Inc",
+          "${workspaceFolder}/Lib/chassis_can/Inc",
+          "${workspaceFolder}/Lib/Lift/Inc",
+          "${workspaceFolder}/Lib/oled/Inc",
+          "${workspaceFolder}/Lib/SG90/Inc",
+          "${workspaceFolder}/Lib/X_V2/Inc",
+          "${workspaceFolder}/Lib/bsp_adc/Inc",
+          "${workspaceFolder}/Lib/ist8310/Inc",
+          "${workspaceFolder}/Lib/bmi088/Inc",
+          "${workspaceFolder}/Lib/crsf/Inc"
+        ],
+        "limitSymbolsToIncludedHeaders": false
+      }
+    }
+  ]
+}

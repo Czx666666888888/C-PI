@@ -47,3 +47,5 @@
 未验证本次VSCode实机F5会话；轨迹偏斜与误差问题仍待诊断。
 
 2026-11-30 F5器件匹配修正：ST官方stm32f4xx_dfp 1.2.0中Dname=STM32F407IG，Dvariant=STM32F407IGH6；STM32F407IGHx仅为PPN属性，不能直接用于当前扩展的deviceName匹配。根目录/C板launch及生成脚本已改为完整variant名称。仅修改配置，未构建、未跑离线测试、未烧录；实际F5会话仍UNVERIFIED。
+
+2026-12-01 代码跳转修复：日志确认全局C_Cpp.intelliSenseEngine被禁用，STM32 clangd因无活动CMake项目无法启动。仓库根目录和firmware目录新增工程内settings.json覆盖启用C/C++，c_cpp_properties.json采用现有Keil工程的includePath/宏并指定ARM解析目标。GNU编译器仅供编辑器解析，F5仍用ARMCC/Keil，未迁移编译器。未构建或硬件测试。打开工作区后执行Developer: Reload Window，等待索引完成，用F12转到定义、Shift+F12查引用；无需烧录。C8T6请使用其独立OPS9工作区，不使用C板宏。
