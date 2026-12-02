@@ -1,8 +1,9 @@
 /* ===== 实际可调参数区：修改下面的值即可生效；保持现有初值 ===== */
+#define BOOT_STRAIGHT_SPEED_MPS 0.2f /* 世界+Y前进测试速度，m/s；负值反向 */
+#define BOOT_STRAIGHT_DURATION_MS 3000U /* 直行持续时间，ms；到时停车 */
+/* 以下BOOT_HOLD_X/Y为位置保持备用值，本轮定时直行不使用。 */
 #define BOOT_HOLD_X_M 0.0f /* KEY保持目标X，m，世界+X向左 */
 #define BOOT_HOLD_Y_M 1.0f /* KEY保持目标Y，m，世界+Y前进 */
-#define BOOT_STRAIGHT_SPEED_MPS 0.05f /* 定时直行有符号速度，m/s */
-#define BOOT_STRAIGHT_DURATION_MS 3000U /* 定时直行持续时间，ms */
 #define BOOT_KEY_DEBOUNCE_MS 20 /* 启动按键消抖，ms */
 #define BOOT_SETTLE_MS 300 /* 启动等待，ms */
 #define CHASSIS_LOOP_DT_S      0.002f /* 底盘更新dt，s；与底盘任务周期同步 */
@@ -109,6 +110,18 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
   * @brief  The application entry point.
   * @retval int
   */
+/* 3秒直行测试：main只登记一次请求，实际控制仍由StartTask04统一执行。
+ * 原PA0 KEY门控之后，等待底盘ready及OPS新鲜稳定，再沿世界+Y行驶。
+ * 复用原底盘轮速闭环和HWT101航向保持；不启用绝对XY到点或持续位置保持。
+ * 起动时锁定航向，到时停车；OPS失联/故障按现有逻辑提前停止，不自动续跑。
+ */
+#if CPI_OPS_NAV_ENABLE && CPI_OPS_KEY_Y10CM_TEST
+static void chassis_straight_test_init(void)
+{
+  (void)ops_nav_gyro_straight_y(BOOT_STRAIGHT_SPEED_MPS, BOOT_STRAIGHT_DURATION_MS);
+}
+#endif
+
 int main(void)
 {
 
@@ -193,15 +206,7 @@ int main(void)
   /* USER CODE END 2 */
 
 #if CPI_OPS_NAV_ENABLE && CPI_OPS_KEY_Y10CM_TEST
-  /* +Y gyro heading-closed-loop test: 0.05m/s for 3s, then stop.
-     Nonblocking boot request; existing UART_RX_Task runs it after KEY/ready.
-     To test +X instead, replace this one call with the X call below. */
-  ops_nav_gyro_straight_y(BOOT_STRAIGHT_SPEED_MPS, BOOT_STRAIGHT_DURATION_MS);
-  /* ops_nav_gyro_straight_x(0.05f, 3000U); */
-#endif
-
-#if CPI_OPS_NAV_ENABLE && CPI_OPS_KEY_Y10CM_TEST
-  ops_nav_configure_hold_test(BOOT_HOLD_X_M, BOOT_HOLD_Y_M); /* KEY后到世界Y=1m并保持，速度上限见ops_navigation.c顶部NAV_DEFAULT_SPEED_MPS */
+  chassis_straight_test_init();
 #endif
 
   /* Call init function for freertos objects (in cmsis_os2.c) */
