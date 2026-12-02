@@ -44,8 +44,9 @@ extern volatile ops_nav_debug_t g_ops_nav;
 /* Configure ONE boot test from main before starting the scheduler.
  * Nonblocking: after physical KEY + ready/fresh pose, task drives for duration_ms.
  * World +Y=initial forward, +X=initial left; signed m/s. Yaw locked at start.
- * No XY position hold. 500..60000ms, 0.02..0.25m/s. Returns 1 if configured.
+ * No XY position hold. 500..60000ms, 0.02..2.0m/s. Returns 1 if configured.
  * Do not call repeatedly or concurrently from tasks/ISRs; last boot selection wins. */
+uint8_t ops_nav_configure_hold_test(float x_m, float y_m);
 uint8_t ops_nav_gyro_straight_y(float speed_mps, uint32_t duration_ms);
 uint8_t ops_nav_gyro_straight_x(float speed_mps, uint32_t duration_ms);
 void ops_nav_rx_byte_isr(uint8_t byte, uint32_t tick);
@@ -56,8 +57,8 @@ uint8_t ops_nav_motion_permitted(uint32_t now);
  * Distances are metres, +forward/+left; yaw delta is CCW degrees in [-180,180]. */
 uint32_t ops_nav_move_relative(float forward_m, float left_m, float delta_yaw_deg);
 uint32_t ops_nav_forward(float distance_m); /* e.g. ops_nav_forward(0.10f) */
-/* Absolute OPS coordinates in metres, yaw in degrees. Uses 0.05m/s maximum,
- * 0.3rad/s maximum and 10s timeout. Returns request ID, or 0 if invalid/busy/no pose.
+/* Absolute OPS coordinates in metres, yaw in degrees. Uses 1.0m/s maximum,
+ * 1.0rad/s maximum and 10s timeout. Returns request ID, or 0 if invalid/busy/no pose.
  * Call once from task context; UART_RX_Task remains the only motion owner. */
 uint32_t ops_nav_move_to(float x_m, float y_m, float yaw_deg);
 /* Same absolute target, but keep correcting after arrival. Every correction has

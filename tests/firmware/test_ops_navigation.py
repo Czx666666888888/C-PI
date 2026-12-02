@@ -48,6 +48,7 @@ class OpsNavigationTests(unittest.TestCase):
         source = out / 'harness.c'
         source.write_text('''#include "ops_navigation.c"
 void test_reset(void) {
+ key_hold_x=0;key_hold_y=.10f;straight_axis=0;
  key_waiting=key_stable=0; key_at=key_stable_at=key_frames=key_request=key_rx_errors=0;
  g_ops_debug_key_state=0;
  g_ops_debug_y10cm_trigger=g_ops_debug_y10cm_request_id=0;
@@ -139,7 +140,7 @@ void test_emit(int32_t x,int32_t y,float yaw,uint8_t out[14]){
         self.assertAlmostEqual(self.goal.x, 0)
         self.assertAlmostEqual(self.goal.y, .10)
         self.assertAlmostEqual(self.goal.yaw_deg, 10, places=4)
-        self.assertAlmostEqual(self.goal.speed, .05)
+        self.assertAlmostEqual(self.goal.speed, 1.0)
         self.assertEqual(self.goal.timeout, 10000)
         req=self.goal.request
         self.c.ops_nav_debug_poll(); self.assertEqual(self.goal.request, req)
@@ -241,7 +242,7 @@ void test_emit(int32_t x,int32_t y,float yaw,uint8_t out[14]){
         self.feed(packet(.02,.08,math.radians(5)),20310)
         vx,vy,wz=self.step(20310)
         self.assertGreater(vx,0);self.assertLess(vy,0);self.assertLess(wz,0)
-        self.assertLessEqual(math.hypot(vx,vy),.050001)
+        self.assertLessEqual(math.hypot(vx,vy),1.000001)
         self.assertEqual(self.debug.state,2)
         self.assertEqual(self.goal.request,req)
         self.assertAlmostEqual(self.debug.target_x,0);self.assertAlmostEqual(self.debug.target_y,.1)
@@ -272,6 +273,22 @@ void test_emit(int32_t x,int32_t y,float yaw,uint8_t out[14]){
             self.feed(packet(y=.08),t);result=self.step(t)
         self.assertEqual(result,(0,0,0));self.assertEqual(self.debug.state,8)
         self.feed(packet(y=.08),22410);self.assertEqual(self.step(22410),(0,0,0))
+
+    def test_hold_one_metre_with_one_mps_and_new_limits(self):
+        self.prime()
+        req=self.c.ops_nav_hold_at(0,1,0)
+        self.assertGreater(req,0)
+        vx,vy,wz=self.step(10)
+        self.assertEqual(self.debug.state,2)
+        self.assertAlmostEqual(vx,1.0);self.assertAlmostEqual(vy,0)
+        self.assertEqual(self.goal.hold,1)
+        self.assertAlmostEqual(self.goal.speed,1);self.assertAlmostEqual(self.goal.wz,1)
+        self.goal.speed=2.;self.goal.wz=1.;self.goal.request+=1
+        self.step(20);self.assertNotEqual(self.debug.state,9)
+        self.goal.speed=2.01;self.goal.request+=1
+        self.step(30);self.assertEqual(self.debug.state,9)
+        self.goal.speed=2.;self.goal.wz=1.01;self.goal.request+=1
+        self.step(40);self.assertEqual(self.debug.state,9)
 
     def test_startup_and_complete_frames_required(self):
         self.assertEqual(self.step(0), (0, 0, 0))

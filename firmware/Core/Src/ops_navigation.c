@@ -32,11 +32,17 @@ static uint32_t key_at,key_stable_at,key_frames,key_request,key_rx_errors;
 static uint8_t key_waiting,key_stable;
 /* Boot configuration from main; consumed once after KEY and fresh OPS. */
 static uint8_t straight_axis;
+static float key_hold_x=0.0f,key_hold_y=0.10f;
+/* main启动时配置KEY保持测试目标，单位米；不在此处启动电机。 */
+uint8_t ops_nav_configure_hold_test(float x, float y) {
+    if(x!=x || y!=y || fabsf(x)>100.0f || fabsf(y)>100.0f) return 0U;
+    key_hold_x=x; key_hold_y=y; straight_axis=0U; return 1U;
+}
 static float straight_speed;
 static uint32_t straight_duration;
 /* 配置沿OPS世界Y轴的定时直行；只登记启动请求，实际运动由KEY后的任务执行，不含横向位置纠偏。 */
 uint8_t ops_nav_gyro_straight_y(float speed, uint32_t duration_ms) {
-    if((speed!=speed) || fabsf(speed)<0.02f || fabsf(speed)>0.25f ||
+    if((speed!=speed) || fabsf(speed)<0.02f || fabsf(speed)>2.0f ||
        duration_ms<500U || duration_ms>60000U) return 0U;
     straight_speed=speed; straight_duration=duration_ms; straight_axis=1U; return 1U;
 }
@@ -89,7 +95,7 @@ static uint32_t submit_absolute(float x, float y, float yaw_deg, uint32_t hold) 
     taskENTER_CRITICAL();
     if(!running && !arming && g_ops_pose.valid && g_ops_goal.request_id==g_ops_nav.ack_id) {
         g_ops_goal.x_m=x; g_ops_goal.y_m=y; g_ops_goal.yaw_deg=yaw_deg;
-        g_ops_goal.max_speed_mps=0.05f; g_ops_goal.max_wz_radps=0.3f;
+        g_ops_goal.max_speed_mps=1.0f; g_ops_goal.max_wz_radps=1.0f;
         g_ops_goal.timeout_ms=10000U; g_ops_goal.command=1U; g_ops_goal.hold_position=hold;
         id=g_ops_goal.request_id+1U; if(!id) id=1U;
         __DMB(); g_ops_goal.request_id=id;
@@ -152,13 +158,13 @@ void ops_nav_debug_key_poll(uint32_t now, uint8_t ready) {
             if(!g_ops_debug_y10cm_request_id) g_ops_debug_y10cm_request_id=1U;
             straight_axis=0U;
             __DMB(); g_ops_goal.request_id=g_ops_debug_y10cm_request_id;
-        } else g_ops_debug_y10cm_request_id=ops_nav_debug_y10cm();
+        } else g_ops_debug_y10cm_request_id=ops_nav_hold_at(key_hold_x,key_hold_y,g_ops_pose.yaw_deg);
         g_ops_debug_key_state=g_ops_debug_y10cm_request_id?2U:4U;
     }
 }
 static uint8_t valid_request(const ops_nav_command_t *r) {
     if(!finite_float(r->max_speed_mps)||!finite_float(r->max_wz_radps)||
-       r->max_speed_mps<0.02f||r->max_speed_mps>0.25f||r->max_wz_radps<0.05f||r->max_wz_radps>0.8f||
+       r->max_speed_mps<0.02f||r->max_speed_mps>2.0f||r->max_wz_radps<0.05f||r->max_wz_radps>1.0f||
        r->timeout_ms<500U||r->timeout_ms>60000U||r->hold_position>1U) return 0U;
     if(r->command==6U)
         return (uint8_t)(finite_float(r->forward_m)&&finite_float(r->left_m)&&finite_float(r->yaw_deg)&&

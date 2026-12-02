@@ -191,6 +191,10 @@ int main(void)
   /* ops_nav_gyro_straight_x(0.05f, 3000U); */
 #endif
 
+#if CPI_OPS_NAV_ENABLE && CPI_OPS_KEY_Y10CM_TEST
+  ops_nav_configure_hold_test(0.0f, 1.0f); /* KEY后到世界Y=1m并保持，导航速度上限1m/s */
+#endif
+
   /* Call init function for freertos objects (in cmsis_os2.c) */
   MX_FREERTOS_Init();
 

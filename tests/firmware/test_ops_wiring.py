@@ -86,7 +86,7 @@ static void osDelay(int ms){
    case 1: if(g_ops_goal.request_id)failed++;tick+=90;feed_pose();break;
    case 2: if(g_ops_goal.request_id)failed++;tick+=90;feed_pose();break;
    case 3: if(last_x||last_y||last_z||!g_ops_debug_y10cm_request_id)failed++;break;
-   case 4: if(last_x<=0||last_x>.0501f||last_y||last_z||g_ops_nav.target_x_m||fabsf(g_ops_nav.target_y_m-.1f)>1e-6f)failed++;ops_nav_rx_error_isr();break;
+   case 4: if(last_x<=0||last_x>.1001f||last_y||last_z||g_ops_nav.target_x_m||fabsf(g_ops_nav.target_y_m-.1f)>1e-6f)failed++;ops_nav_rx_error_isr();break;
    case 5: if(last_x||last_y||last_z)failed++;feed_pose();feed_pose();break;
    default: if(last_x||last_y||last_z||g_ops_goal.request_id!=1||g_ops_debug_key_state!=2)failed++;longjmp(escape,1);
   }
