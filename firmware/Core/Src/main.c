@@ -1,5 +1,5 @@
 /* ===== 实际可调参数区：修改下面的值即可生效；保持现有初值 ===== */
-#define BOOT_STRAIGHT_SPEED_MPS 0.2f /* 世界+Y前进测试速度，m/s；负值反向 */
+#define BOOT_STRAIGHT_SPEED_MPS 0.2f /* 车体前进测试速度，m/s；负值反向 */
 #define BOOT_STRAIGHT_DURATION_MS 3000U /* 直行持续时间，ms；到时停车 */
 /* 以下BOOT_HOLD_X/Y为位置保持备用值，本轮定时直行不使用。 */
 #define BOOT_HOLD_X_M 0.0f /* KEY保持目标X，m，世界+X向左 */
@@ -110,15 +110,40 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
   * @brief  The application entry point.
   * @retval int
   */
-/* 3秒直行测试：main只登记一次请求，实际控制仍由StartTask04统一执行。
- * 原PA0 KEY门控之后，等待底盘ready及OPS新鲜稳定，再沿世界+Y行驶。
- * 复用原底盘轮速闭环和HWT101航向保持；不启用绝对XY到点或持续位置保持。
- * 起动时锁定航向，到时停车；OPS失联/故障按现有逻辑提前停止，不自动续跑。
+/* 直接底盘测试：main登记一次，StartTask04在底盘ready后周期调用下面函数。
+ * 只用chassis.c的chassis_forward：车体前进0.2m/s，持续3000ms后发0停车。
+ * 使用现有车体/轮速闭环，不用OPS位姿、HWT101纠偏或XY位置保持。
+ * 不在main中阻塞等待3秒：CAN及chassis_update要等FreeRTOS任务启动后运行。
  */
-#if CPI_OPS_NAV_ENABLE && CPI_OPS_KEY_Y10CM_TEST
+#if CPI_CHASSIS_STRAIGHT_TEST
+volatile uint32_t g_chassis_straight_test_state; /* 0等ready、1运行、2结束、3中止 */
+static uint32_t chassis_straight_started_at;
+
 static void chassis_straight_test_init(void)
 {
-  (void)ops_nav_gyro_straight_y(BOOT_STRAIGHT_SPEED_MPS, BOOT_STRAIGHT_DURATION_MS);
+  g_chassis_straight_test_state = 0U;
+  chassis_straight_started_at = 0U;
+}
+
+/* 仅StartTask04调用，避免多个任务同时改底盘目标。 */
+void chassis_straight_test_poll(uint32_t now, uint8_t ready)
+{
+  if (!ready)
+  {
+    chassis_forward(0.0f);
+    if (g_chassis_straight_test_state == 1U) g_chassis_straight_test_state = 3U;
+    return;
+  }
+  if (g_chassis_straight_test_state == 0U)
+  {
+    chassis_straight_started_at = now;
+    g_chassis_straight_test_state = 1U;
+  }
+  if (g_chassis_straight_test_state == 1U &&
+      (uint32_t)(now - chassis_straight_started_at) >= BOOT_STRAIGHT_DURATION_MS)
+    g_chassis_straight_test_state = 2U;
+
+  chassis_forward(g_chassis_straight_test_state == 1U ? BOOT_STRAIGHT_SPEED_MPS : 0.0f);
 }
 #endif
 
@@ -205,7 +230,7 @@ int main(void)
   bmi088_init_status = BMI088_init();                       /* BMI088 陀螺仪+加速度计初始化 (SPI1, CS=PA4/PB0), 保存返回值 */
   /* USER CODE END 2 */
 
-#if CPI_OPS_NAV_ENABLE && CPI_OPS_KEY_Y10CM_TEST
+#if CPI_CHASSIS_STRAIGHT_TEST
   chassis_straight_test_init();
 #endif
 

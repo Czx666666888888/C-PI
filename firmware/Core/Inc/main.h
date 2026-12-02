@@ -51,6 +51,9 @@ extern "C" {
 /* USER CODE END EM */
 
 /* Exported functions prototypes ---------------------------------------------*/
+/* main.c中的直接底盘测试，由StartTask04单独调用；状态可在调试器查看。 */
+void chassis_straight_test_poll(uint32_t now, uint8_t ready);
+extern volatile uint32_t g_chassis_straight_test_state;
 void Error_Handler(void);
 
 /* USER CODE BEGIN EFP */

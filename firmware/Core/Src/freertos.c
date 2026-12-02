@@ -446,7 +446,10 @@ void StartTask02(void const * argument)
 
   chassis_init();
 
-#if CPI_OPS_NAV_ENABLE
+#if CPI_CHASSIS_STRAIGHT_TEST
+  /* 直接底盘测试仅使用轮速反馈，禁用陀螺/OPS航向纠偏。 */
+  chassis_set_gyro_yaw_enable(false);
+#elif CPI_OPS_NAV_ENABLE
   /* OPS yaw owns heading correction; do not sample/calibrate BMI088 for motion. */
   chassis_set_gyro_yaw_enable(false);
 #else
@@ -575,7 +578,19 @@ void StartTask03(void const * argument)
 void StartTask04(void const * argument)
 {
   /* USER CODE BEGIN StartTask04 */
-#if CPI_OPS_NAV_ENABLE
+#if CPI_CHASSIS_STRAIGHT_TEST
+  /* 独占目标写入：本分支不调用ops_nav_*，也不执行历史遥控/颜色底盘动作。 */
+  g_control_mode = CONTROL_MODE_AUTO;
+  g_tower_mode_active = 0U;
+  chassis_set_external_pose_control(false);
+  for (;;)
+  {
+    taskENTER_CRITICAL();
+    chassis_straight_test_poll(HAL_GetTick(), g_chassis_ready);
+    taskEXIT_CRITICAL();
+    osDelay(TASK_NAV_PERIOD_MS);
+  }
+#elif CPI_OPS_NAV_ENABLE
   float vx, vy, wz;
   g_control_mode = CONTROL_MODE_AUTO;
   g_tower_mode_active = 0U;
