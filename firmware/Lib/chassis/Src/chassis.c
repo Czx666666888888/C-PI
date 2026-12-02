@@ -1,4 +1,6 @@
 /* ===== 实际可调参数区：修改下面的值即可生效；保持现有初值 ===== */
+#define CHASSIS_TIMED_MAX_DURATION_MS 60000U /* 单次定时平移最大时间，ms；0时间非法 */
+#define CHASSIS_TIMED_HEADING_WZ_LIMIT_RADPS 0.1f /* 四向动作的航向纠偏角速上限，rad/s */
 #define CHASSIS_HEADING_TIMEOUT_MS 150U /* 外部航向过期时间，ms；与OPS接收超时同步 */
 #ifndef CHASSIS_REVERSE_REAR_MOTORS
 #define CHASSIS_REVERSE_REAR_MOTORS (1) /* 选择现有电机命令/反馈方向表，1或0 */
@@ -103,6 +105,13 @@ static float g_target_wz = 0.0f;
 
 static bool g_external_heading_enable, g_external_heading_valid;
 static uint32_t g_external_heading_tick;
+/* 定时动作请求和状态；不在调用者线程直接写入速度目标。 */
+typedef enum { TIMED_FORWARD, TIMED_BACKWARD, TIMED_LEFT, TIMED_RIGHT } timed_direction_t;
+volatile chassis_timed_state_t g_chassis_timed_state = CHASSIS_TIMED_IDLE;
+static timed_direction_t timed_direction;
+static float timed_speed_mps;
+static uint32_t timed_duration_ms, timed_started_at;
+static volatile bool timed_stop_pending;
 static bool g_external_pose_control = false;
 static bool g_motor_enabled = false;
 
@@ -572,6 +581,27 @@ void chassis_update(float dt_s)
 		vx_cmd = vy_cmd = wz_cmd = 0.0f;
 	}
 
+	/* 即使目标任务延迟，电机更新服务也在到时/撤销后归零；不在此产生非零目标。 */
+	if (g_chassis_timed_state == CHASSIS_TIMED_RUNNING &&
+	    (!g_external_heading_valid || !g_external_heading_enable ||
+	     (uint32_t)(HAL_GetTick() - g_external_heading_tick) > CHASSIS_HEADING_TIMEOUT_MS))
+	{
+		g_chassis_timed_state = CHASSIS_TIMED_ABORTED;
+		timed_stop_pending = true;
+	}
+	if (g_chassis_timed_state == CHASSIS_TIMED_RUNNING &&
+	    (uint32_t)(HAL_GetTick() - timed_started_at) >= timed_duration_ms)
+	{
+		g_chassis_timed_state = CHASSIS_TIMED_DONE;
+		timed_stop_pending = true;
+	}
+	if (timed_stop_pending)
+	{
+		timed_stop_pending = false;
+		g_target_vx = g_target_vy = g_target_wz = 0.0f;
+		vx_cmd = vy_cmd = wz_cmd = 0.0f;
+	}
+
 	if (g_tower_mode_active)
 	{
 		/* 塔吊模式: 底盘任务完全不碰 CAN(回包轮询+轮速指令), 让 TOWER_Task 独占总线 */
@@ -749,6 +779,100 @@ void chassis_move_left(float speed_mps)
 void chassis_move_right(float speed_mps)
 {
 	chassis_set_target(0.0f, -speed_mps, 0.0f);
+}
+
+/* 提交一次四向动作；IRQ短临界区也支持main在调度器启动前登记。 */
+static bool chassis_submit_timed(timed_direction_t direction, float speed, uint32_t duration_ms)
+{
+    uint32_t irq;
+    bool accepted = false;
+    float max_speed = (direction == TIMED_FORWARD || direction == TIMED_BACKWARD) ? g_max_vx : g_max_vy;
+    if (!(speed > 0.0f) || speed > max_speed || duration_ms == 0U ||
+        duration_ms > CHASSIS_TIMED_MAX_DURATION_MS) return false;
+    irq = __get_PRIMASK();
+    __disable_irq();
+    if (g_chassis_timed_state != CHASSIS_TIMED_WAITING && g_chassis_timed_state != CHASSIS_TIMED_RUNNING)
+    {
+        timed_direction = direction;
+        timed_speed_mps = speed;
+        timed_duration_ms = duration_ms;
+        __DMB();
+        g_chassis_timed_state = CHASSIS_TIMED_WAITING;
+        accepted = true;
+    }
+    __set_PRIMASK(irq);
+    return accepted;
+}
+
+bool chassis_forward_for(float speed_mps, uint32_t duration_ms)
+{
+    return chassis_submit_timed(TIMED_FORWARD, speed_mps, duration_ms);
+}
+bool chassis_backward_for(float speed_mps, uint32_t duration_ms)
+{
+    return chassis_submit_timed(TIMED_BACKWARD, speed_mps, duration_ms);
+}
+bool chassis_left_for(float speed_mps, uint32_t duration_ms)
+{
+    return chassis_submit_timed(TIMED_LEFT, speed_mps, duration_ms);
+}
+bool chassis_right_for(float speed_mps, uint32_t duration_ms)
+{
+    return chassis_submit_timed(TIMED_RIGHT, speed_mps, duration_ms);
+}
+
+void chassis_timed_cancel(void)
+{
+    uint32_t irq = __get_PRIMASK();
+    __disable_irq();
+    if (g_chassis_timed_state == CHASSIS_TIMED_WAITING || g_chassis_timed_state == CHASSIS_TIMED_RUNNING)
+    {
+        g_chassis_timed_state = CHASSIS_TIMED_ABORTED;
+        timed_stop_pending = true;
+    }
+    __set_PRIMASK(irq);
+}
+
+/* 单任务周期服务：等ready/新鲜航向、起步锁定航向、维持方向、到时或失联归零。 */
+void chassis_timed_poll(uint32_t now, uint8_t ready)
+{
+    bool heading_fresh;
+    if (g_chassis_timed_state == CHASSIS_TIMED_IDLE) return;
+    heading_fresh = g_external_heading_enable && g_external_heading_valid &&
+        (uint32_t)(now - g_external_heading_tick) <= CHASSIS_HEADING_TIMEOUT_MS;
+    if (!ready || !heading_fresh)
+    {
+        if (g_chassis_timed_state == CHASSIS_TIMED_RUNNING) g_chassis_timed_state = CHASSIS_TIMED_ABORTED;
+        chassis_set_target(0.0f, 0.0f, 0.0f);
+        return;
+    }
+    if (g_chassis_timed_state == CHASSIS_TIMED_WAITING)
+    {
+        /* 先清平移边沿，确保连续两次提交也只锁定本次起步航向。 */
+        chassis_set_target(0.0f, 0.0f, 0.0f);
+        timed_stop_pending = false;
+        chassis_set_external_pose_control(false);
+        chassis_set_gyro_yaw_enable(false);
+        chassis_set_heading_hold_limit(CHASSIS_TIMED_HEADING_WZ_LIMIT_RADPS);
+        timed_started_at = now;
+        g_chassis_timed_state = CHASSIS_TIMED_RUNNING;
+    }
+    if (g_chassis_timed_state == CHASSIS_TIMED_RUNNING &&
+        (uint32_t)(now - timed_started_at) >= timed_duration_ms)
+        g_chassis_timed_state = CHASSIS_TIMED_DONE;
+    if (g_chassis_timed_state != CHASSIS_TIMED_RUNNING)
+    {
+        chassis_set_target(0.0f, 0.0f, 0.0f);
+        return;
+    }
+    switch (timed_direction)
+    {
+        case TIMED_FORWARD: chassis_forward(timed_speed_mps); break;
+        case TIMED_BACKWARD: chassis_backward(timed_speed_mps); break;
+        case TIMED_LEFT: chassis_move_left(timed_speed_mps); break;
+        case TIMED_RIGHT: chassis_move_right(timed_speed_mps); break;
+        default: chassis_set_target(0.0f, 0.0f, 0.0f); g_chassis_timed_state = CHASSIS_TIMED_ABORTED; break;
+    }
 }
 
 void chassis_turn(float radps)

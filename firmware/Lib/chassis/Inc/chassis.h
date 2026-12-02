@@ -48,6 +48,26 @@ void chassis_move_left(float speed_mps);  /* 左移 */
 void chassis_move_right(float speed_mps); /* 右移 */
 void chassis_turn(float radps);           /* 原地旋转 */
 
+/* 四向定时平移：速度大小m/s(必须>0，且不超过该轴底盘限速)，时间ms。
+ * 非阻塞；返回true表示接受，false表示参数无效/已有等待或运行中的动作。
+ * main在RTOS启动前或任务中调用一次提交，不能在循环里重复提交。
+ * 需StartTask04持续送入OPS航向并调用chassis_timed_poll；不用OPS到点导航。
+ * 就绪后锁定起步航向，计时结束停车；运行中OPS失效/底盘不ready则中止，不自动恢复。
+ * 方向为车体系前/后/左/右，不是OPS世界XY坐标。 */
+typedef enum {
+    CHASSIS_TIMED_WAITING = 0, CHASSIS_TIMED_RUNNING = 1,
+    CHASSIS_TIMED_DONE = 2, CHASSIS_TIMED_ABORTED = 3, CHASSIS_TIMED_IDLE = 4
+} chassis_timed_state_t;
+extern volatile chassis_timed_state_t g_chassis_timed_state;
+bool chassis_forward_for(float speed_mps, uint32_t duration_ms);
+bool chassis_backward_for(float speed_mps, uint32_t duration_ms);
+bool chassis_left_for(float speed_mps, uint32_t duration_ms);
+bool chassis_right_for(float speed_mps, uint32_t duration_ms);
+/* 唯一目标任务StartTask04周期调用；未提交时不干涉其他控制，完成/中止后保持零目标。 */
+void chassis_timed_poll(uint32_t now, uint8_t chassis_ready);
+/* 撤销等待/运行请求；由poll或底盘更新服务归零，不从调用线程直接发送CAN。 */
+void chassis_timed_cancel(void);
+
 /* 位置控制接口 */
 void chassis_move_to(float x_m, float y_m, float theta_rad);
 void chassis_position_reset(float x_m, float y_m, float theta_rad);
