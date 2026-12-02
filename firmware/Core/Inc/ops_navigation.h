@@ -63,6 +63,7 @@ uint32_t ops_nav_move_to(float x_m, float y_m, float yaw_deg);
 /* Same absolute target, but keep correcting after arrival. Every correction has
  * the same 10s timeout; settled holding has no overall time limit.
  * Explicit stop/fault releases hold; fresh data alone never resumes it. */
+/* 绝对坐标持续保持接口：位置单位米、角度单位度；停止/故障后不自动恢复。 */
 uint32_t ops_nav_hold_at(float x_m, float y_m, float yaw_deg);
 /* Hold absolute (0,0.10m) and submitted yaw until explicit stop/fault. */
 uint32_t ops_nav_debug_y10cm(void);
@@ -79,6 +80,7 @@ extern volatile uint32_t g_ops_debug_key_state;
 void ops_nav_debug_key_start(uint32_t now);
 void ops_nav_debug_key_poll(uint32_t now, uint8_t chassis_ready);
 /* Single owner: UART_RX_Task. Outputs zero on idle/fault, recovery needs NEW goal. */
+/* 由唯一导航任务调用，生成底盘速度；输出接原chassis_set_target，避免与遥控任务同时争写。 */
 void ops_nav_step(uint32_t now, uint8_t chassis_ready,
                   float *vx_forward, float *vy_left, float *wz_ccw);
 #endif

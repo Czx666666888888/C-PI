@@ -22,8 +22,10 @@ void chassis_init(void);
 void chassis_set_gyro_yaw_enable(bool enable);  /* 使能/关闭陀螺仪偏航闭环 */
 void chassis_set_heading_hold_gain(float kp);    /* 航向保持 P 增益 (rad/s per rad) */
 void chassis_set_rotation_hold_gain(float kp);   /* 自转中心保持 P 增益 (m/s per m) */
+/* 统一速度目标接口：前进vx、左移vy、逆时针wz；遥控与OPS复用，禁止两个任务同时抢写。 */
 void chassis_set_target(float vx_mps, float vy_mps, float wz_radps);
 /* OPS9 outer position/yaw loop owns pose corrections; keep wheel/rate loops. */
+/* OPS外环模式开关，具体偏航分支选择由实现决定，本次注释不改变行为。 */
 void chassis_set_external_pose_control(bool enable);
 void chassis_set_max_motion(float max_vx_mps, float max_vy_mps, float max_wz_radps, float max_wheel_rpm);
 void chassis_set_pid_enable(bool enable);
@@ -31,6 +33,7 @@ void chassis_set_pid_gains(const chassis_pid_gain_t *vx_gain, const chassis_pid_
 void chassis_set_wheel_pid_gains(const chassis_pid_gain_t *gain);   /* 单轮速度闭环 PID 增益(四个轮共用) */
 void chassis_get_wheel_rpm(float wheel_rpm[4]);   /* 读取四轮实测转速(RPM, 底盘坐标系带符号, 轮序: 前左/前右/后左/后右) */
 void chassis_get_wheel_cmd_rpm(float wheel_rpm[4]); /* 读取最近下发的四轮目标转速(同坐标系, 诊断用) */
+/* 周期执行已有底盘闭环和电机发送；设置目标本身不会阻塞等待运动完成。 */
 void chassis_update(float dt_s);
 void chassis_stop(void);
 

@@ -210,6 +210,7 @@ static float pid_step(chassis_pid_t *pid, float target, float measure, float dt)
 	return clampf(out, -pid->out_limit, pid->out_limit);
 }
 
+/* 把四轮CAN反馈经方向符号和逆解换算为车体速度；反馈符号、轮序必须与实物一致。 */
 static bool read_feedback_body_velocity(float *vx, float *vy, float *wz)
 {
 	float w[4];
@@ -237,6 +238,7 @@ static bool read_feedback_body_velocity(float *vx, float *vy, float *wz)
 	return true;
 }
 
+/* 将车体前进/左移/逆时针速度转换为前左、前右、后左、后右轮角速度；内部沿用纵向符号修正。 */
 static void body_to_wheel_omega(float vx, float vy, float wz, float wheel_omega[4])
 {
 	float k = CHASSIS_HALF_LENGTH_M + CHASSIS_HALF_WIDTH_M;
@@ -280,6 +282,7 @@ void chassis_get_wheel_cmd_rpm(float wheel_rpm[4])
 	}
 }
 
+/* 逐轮速度PI：在解算轮速上叠加反馈修正；这不是OPS位置环，输出可能大于原轮速目标。 */
 static void apply_wheel_speed_closed_loop(float wheel_omega[4], float dt_s)
 {
 	uint8_t i;
@@ -330,6 +333,7 @@ static void apply_wheel_speed_outlier_correction(float wheel_omega[4])
 	}
 }
 
+/* 将轮角速度换成RPM并套用电机ID/安装符号，统一通过原X_V2广播协议发送。 */
 static void send_wheel_rpm_broadcast(const float wheel_omega[4])
 {
 	uint8_t i;
@@ -408,6 +412,7 @@ void chassis_init(void)
 	g_motor_enabled = true;
 }
 
+/* 选择外部定位控制：OPS负责位置及航向修正，绕开旧航向保持/自转中心保持分支；不更换底层轮速控制。 */
 void chassis_set_external_pose_control(bool enable)
 {
     g_external_pose_control = enable;
@@ -429,6 +434,8 @@ void chassis_set_rotation_hold_gain(float kp)
     g_pos_hold_kp = absf(kp);
 }
 
+/* 遥控和OPS共用的速度入口：vx为当前车头前方，vy为当前车体左方(m/s)，wz为逆时针(rad/s)。
+ * 这里只记录目标及控制状态，需由底盘任务周期调用chassis_update才会下发电机。 */
 void chassis_set_target(float vx_mps, float vy_mps, float wz_radps)
 {
 	bool translating;
@@ -525,6 +532,8 @@ void chassis_set_wheel_pid_gains(const chassis_pid_gain_t *gain)
 	}
 }
 
+/* 底盘周期执行入口：读取反馈、按当前模式做速度修正，再做麦轮解算、单轮PI及CAN发送。
+ * OPS模式还检查导航运行许可；保留现有偏航处理和控制参数。 */
 void chassis_update(float dt_s)
 {
 	float vx_meas = 0.0f;
@@ -714,6 +723,7 @@ void chassis_stop(void)
 }
 
 /* ── 便捷运动控制 ────────────────────────────────── */
+/* 便捷前进入口：封装chassis_set_target，不自带定时、位置到位判断或独立导航任务。 */
 void chassis_forward(float speed_mps)
 {
 	chassis_set_target(speed_mps, 0.0f, 0.0f);
@@ -724,6 +734,7 @@ void chassis_backward(float speed_mps)
 	chassis_set_target(-speed_mps, 0.0f, 0.0f);
 }
 
+/* 便捷左移入口：封装车体系vy，不等同于OPS世界X轴；转向后两者需坐标转换。 */
 void chassis_move_left(float speed_mps)
 {
 	chassis_set_target(0.0f, speed_mps, 0.0f);
@@ -788,6 +799,7 @@ void chassis_set_position_gains(float kp_xy, float kp_theta)
  *   while (!chassis_position_reached(0.03f, 0.05f))
  *       chassis_position_update(0.002f);
  */
+/* 旧的底盘内部里程计位置环；与基于g_ops_pose的OPS导航是两条不同的位置控制路径。 */
 void chassis_position_update(float dt_s)
 {
 	float vx_meas = 0.0f;

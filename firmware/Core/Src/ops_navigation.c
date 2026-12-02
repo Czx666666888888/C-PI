@@ -34,11 +34,13 @@ static uint8_t key_waiting,key_stable;
 static uint8_t straight_axis;
 static float straight_speed;
 static uint32_t straight_duration;
+/* 配置沿OPS世界Y轴的定时直行；只登记启动请求，实际运动由KEY后的任务执行，不含横向位置纠偏。 */
 uint8_t ops_nav_gyro_straight_y(float speed, uint32_t duration_ms) {
     if((speed!=speed) || fabsf(speed)<0.02f || fabsf(speed)>0.25f ||
        duration_ms<500U || duration_ms>60000U) return 0U;
     straight_speed=speed; straight_duration=duration_ms; straight_axis=1U; return 1U;
 }
+/* 配置沿OPS世界X轴的定时直行；正速度沿初始左方，负速度反向，不是随车头变化的横移轴。 */
 uint8_t ops_nav_gyro_straight_x(float speed, uint32_t duration_ms) {
     if(!ops_nav_gyro_straight_y(speed,duration_ms)) return 0U;
     straight_axis=2U; return 1U;
@@ -64,6 +66,7 @@ static uint8_t valid_relative(float forward, float left, float yaw) {
     return (uint8_t)(finite_float(forward) && finite_float(left) && finite_float(yaw) &&
         forward*forward+left*left<=25.0f && fabsf(yaw)<=180.0f);
 }
+/* 提交相对车体的距离/转角目标；距离单位米，角度单位度，返回请求ID，0表示未接受提交。 */
 uint32_t ops_nav_move_relative(float forward, float left, float yaw) {
     uint32_t id=0U;
     if(!valid_relative(forward,left,yaw)) return 0U;
@@ -78,6 +81,7 @@ uint32_t ops_nav_move_relative(float forward, float left, float yaw) {
     return id;
 }
 uint32_t ops_nav_forward(float distance) { return ops_nav_move_relative(distance,0.0f,0.0f); }
+/* 向目标邮箱提交绝对OPS坐标及航向；只发布请求，不在本函数直接发电机命令。 */
 static uint32_t submit_absolute(float x, float y, float yaw_deg, uint32_t hold) {
     uint32_t id=0U;
     if(!finite_float(x)||!finite_float(y)||!finite_float(yaw_deg)||
@@ -93,9 +97,11 @@ static uint32_t submit_absolute(float x, float y, float yaw_deg, uint32_t hold) 
     taskEXIT_CRITICAL();
     return id;
 }
+/* 一次到位接口：目标为世界坐标米和航向度，到位后结束本次导航。 */
 uint32_t ops_nav_move_to(float x, float y, float yaw_deg) {
     return submit_absolute(x,y,yaw_deg,0U);
 }
+/* 持续保持接口：到位后保留固定目标，偏离后再次修正；故障或明确停止会解除保持。 */
 uint32_t ops_nav_hold_at(float x, float y, float yaw_deg) {
     return submit_absolute(x,y,yaw_deg,1U);
 }
@@ -113,6 +119,7 @@ void ops_nav_debug_key_start(uint32_t now) {
     key_request=g_ops_goal.request_id; key_rx_errors=g_ops_nav.rx_errors;
     g_ops_debug_key_state=1U;
 }
+/* 原KEY门控后的单次启动服务：等待底盘就绪和新鲜定位，再提交已配置的调试目标。 */
 void ops_nav_debug_key_poll(uint32_t now, uint8_t ready) {
     if(!key_waiting) return;
     /* An explicit mailbox/manual request cancels the pending automatic test. */
@@ -162,6 +169,7 @@ static uint8_t valid_request(const ops_nav_command_t *r) {
         finite_float(r->x_m)&&finite_float(r->y_m)&&finite_float(r->yaw_deg)&&
         fabsf(r->x_m)<=100.0f&&fabsf(r->y_m)<=100.0f);
 }
+/* 将相对距离目标换算为固定世界坐标；只在目标启动时锁定，避免目标追随当前位置。 */
 static void resolve_goal(void) {
     if(relative_pending) {
         float s=sinf(g_ops_pose.yaw_rad), c=cosf(g_ops_pose.yaw_rad);
@@ -174,11 +182,13 @@ static void resolve_goal(void) {
     g_ops_nav.target_yaw_deg=goal.yaw_deg;
 }
 void ops_nav_rx_error_isr(void) { ++rx_fault_epoch; }
+/* 供底盘任务检查运行许可：定位新鲜、接收无新故障且导航任务心跳正常才允许运动。 */
 uint8_t ops_nav_motion_permitted(uint32_t now) {
     return (uint8_t)(running && g_ops_pose.valid && seen_fault_epoch==rx_fault_epoch &&
         (uint32_t)(now-g_ops_pose.rx_tick)<=POSE_TIMEOUT_MS &&
         (uint32_t)(now-control_tick)<=40U);
 }
+/* 串口中断入口：仅把字节和接收时刻入队，不解析整帧、不控制电机。 */
 void ops_nav_rx_byte_isr(uint8_t byte, uint32_t tick) {
     uint16_t next=(uint16_t)((head+1U)&(RX_SIZE-1U));
     if(next==tail) { ops_nav_rx_error_isr(); return; }
@@ -188,6 +198,7 @@ static uint8_t pop(rx_item_t *item) {
     if(tail==head) return 0U;
     __DMB(); *item=rx[tail]; __DMB(); tail=(uint16_t)((tail+1U)&(RX_SIZE-1U)); return 1U;
 }
+/* 校验完整帧的数值和位姿连续性，再更新g_ops_pose；接收单位为米、弧度。 */
 static void accept(uint32_t tick) {
     float x,y,yaw;
     memcpy(&x,frame+1,4); memcpy(&y,frame+5,4); memcpy(&yaw,frame+9,4);
@@ -213,6 +224,7 @@ static void accept(uint32_t tick) {
     g_ops_pose.yaw_deg=yaw*(180.0f/PI_F); g_ops_pose.rx_tick=tick;
     ++g_ops_pose.frames; have_pose=1U;
 }
+/* 按原14字节OPS协议找帧、检查CRC；坏帧不刷新有效定位。 */
 static void parse(rx_item_t item) {
     if(used && (uint32_t)(item.tick-last_byte_tick)>PARTIAL_TIMEOUT_MS) {
         used=0U; ++g_ops_nav.frame_errors; streak=0U;
@@ -227,6 +239,8 @@ static void parse(rx_item_t item) {
         do { --used; memmove(frame,frame+1,used); } while(used && frame[0]!=0x5cU);
     }
 }
+/* 导航唯一计算入口：先收帧及处理请求，再算位置/航向纠偏，输出车体系vx前进、vy左移(m/s)、wz逆时针(rad/s)。
+ * 调用者StartTask04将输出交给原chassis_set_target；本函数不直接发送CAN。 */
 void ops_nav_step(uint32_t now, uint8_t ready, float *vx, float *vy, float *wz) {
     uint16_t budget=RX_SIZE;
     rx_item_t item;
