@@ -29,7 +29,7 @@ static int8_t cdc_init(void)
 }
 static int8_t cdc_deinit(void)
 {
-    pi_link_rx_error_isr();
+    pi_link_disconnect_isr();
     return USBD_OK;
 }
 static int8_t cdc_control(uint8_t cmd, uint8_t *buf, uint16_t length)
@@ -64,28 +64,39 @@ void USB_CPI_Init(void)
         USBD_Start(&hUsbDeviceFS) != USBD_OK) Error_Handler();
 }
 
+uint8_t USB_CPI_IsConfigured(void)
+{
+    return hUsbDeviceFS.dev_state == USBD_STATE_CONFIGURED && hUsbDeviceFS.pClassData != NULL;
+}
+
+int USB_CPI_TrySend(const uint8_t *data, uint16_t length)
+{
+    USBD_CDC_HandleTypeDef *cdc;
+    uint8_t result;
+    if (length > sizeof(tx_memory)) return 1;
+    taskENTER_CRITICAL();
+    cdc = (USBD_CDC_HandleTypeDef *)hUsbDeviceFS.pClassData;
+    if (hUsbDeviceFS.dev_state != USBD_STATE_CONFIGURED || cdc == NULL) {
+        taskEXIT_CRITICAL();
+        return 1;
+    }
+    if (cdc->TxState != 0U) {
+        taskEXIT_CRITICAL();
+        return 2;
+    }
+    memcpy(tx_memory, data, length);
+    USBD_CDC_SetTxBuffer(&hUsbDeviceFS, (uint8_t *)tx_memory, length);
+    result = USBD_CDC_TransmitPacket(&hUsbDeviceFS);
+    taskEXIT_CRITICAL();
+    return result == USBD_OK ? 0 : 1;
+}
+
 int USB_CPI_Send(const uint8_t *data, uint16_t length)
 {
     uint32_t start = HAL_GetTick();
-    if (length > sizeof(tx_memory)) return 1;
     for (;;) {
-        USBD_CDC_HandleTypeDef *cdc;
-        uint8_t result;
-        taskENTER_CRITICAL();
-        cdc = (USBD_CDC_HandleTypeDef *)hUsbDeviceFS.pClassData;
-        if (hUsbDeviceFS.dev_state != USBD_STATE_CONFIGURED || cdc == NULL) {
-            taskEXIT_CRITICAL();
-            return 1;
-        }
-        if (cdc->TxState == 0U) {
-            /* 独立持久TX缓冲，异步USB完成前不会引用调用者的栈内帧。 */
-            memcpy(tx_memory, data, length);
-            USBD_CDC_SetTxBuffer(&hUsbDeviceFS, (uint8_t *)tx_memory, length);
-            result = USBD_CDC_TransmitPacket(&hUsbDeviceFS);
-            taskEXIT_CRITICAL();
-            return result == USBD_OK ? 0 : 1;
-        }
-        taskEXIT_CRITICAL();
+        int result = USB_CPI_TrySend(data, length);
+        if (result != 2) return result;
         if ((uint32_t)(HAL_GetTick() - start) >= 10U) return 1;
         osDelay(1); /* 仅MAIN_Task等待，不在USB中断发送或等待。 */
     }

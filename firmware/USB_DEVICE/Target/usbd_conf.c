@@ -136,7 +136,7 @@ void HAL_PCD_ResetCallback(PCD_HandleTypeDef *hpcd)
   USBD_LL_SetSpeed(hpcd->pData, speed);  
   
   /* Reset Device */
-  pi_link_rx_error_isr();
+  pi_link_disconnect_isr();
   USBD_LL_Reset(hpcd->pData);
 }
 
@@ -147,7 +147,7 @@ void HAL_PCD_ResetCallback(PCD_HandleTypeDef *hpcd)
   */
 void HAL_PCD_SuspendCallback(PCD_HandleTypeDef *hpcd)
 {
-  pi_link_rx_error_isr();
+  pi_link_disconnect_isr();
   USBD_LL_Suspend(hpcd->pData);
 }
 
@@ -200,7 +200,7 @@ void HAL_PCD_ConnectCallback(PCD_HandleTypeDef *hpcd)
   */
 void HAL_PCD_DisconnectCallback(PCD_HandleTypeDef *hpcd)
 {
-  pi_link_rx_error_isr();
+  pi_link_disconnect_isr();
   USBD_LL_DevDisconnected(hpcd->pData);
 }
 

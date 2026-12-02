@@ -280,10 +280,19 @@ void StartDefaultTask(void const * argument)
   char     line[22];
   uint8_t  i;
 
+  char pi_rows[8][22];
+
   OLED_Clear();
 
   for(;;)
   {
+    if (g_pi_online) {
+      pi_link_format_oled(pi_rows, HAL_GetTick());
+      for (i = 0U; i < 8U; ++i)
+        OLED_ShowString_6x8((uint8_t)(i + 1U), 1U, pi_rows[i]);
+      osDelay(50);
+      continue;
+    }
     chassis_get_wheel_rpm(wrpm);
     chassis_get_wheel_cmd_rpm(wcmd);
 
@@ -690,12 +699,19 @@ void StartTask04(void const * argument)
 void StartTask05(void const * argument)
 {
   /* USER CODE BEGIN StartTask05 */
+  const pi_filter_config_t filter = {
+    CPI_PI_IMAGE_WIDTH / 2U, CPI_PI_IMAGE_HEIGHT / 2U, CPI_PI_CLUSTER_RADIUS_PX
+  };
+  pi_link_configure_filter(&filter);
+  pi_link_enable_auto_qr();
+  pi_link_key_init(HAL_GPIO_ReadPin(KEY_GPIO_Port, KEY_Pin) == GPIO_PIN_RESET, HAL_GetTick());
   /* 复用空闲任务：DMA字节缓冲在这里解析，ACK/STATUS只在任务中发送。 */
   for (;;)
   {
     /* USB CDC中断已缓冲字节；不启动USART3接收，避免两个输入源混帧。 */
     pi_link_process();
-    osDelay(10);
+    (void)pi_link_key_poll(HAL_GPIO_ReadPin(KEY_GPIO_Port, KEY_Pin) == GPIO_PIN_RESET, HAL_GetTick());
+    osDelay(2);
   }
   /* USER CODE END StartTask05 */
 }

@@ -1,13 +1,26 @@
 #include "pi_link.h"
+#include "robot_control_config.h"
 #include "usb_cpi.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include <string.h>
+#include <stdio.h>
 
-#define RX_SIZE 256U
+#define RX_SIZE 1024U
 #define TARGET_TIMEOUT_MS 500U
 #define HEARTBEAT_TIMEOUT_MS 1500U
 #define STATUS_INTERVAL_MS 500U
+#define CONTROL_TIMEOUT_MS 150U
+#define FILTER_WINDOW_MS 100U
+#define FILTER_SAMPLE_MS 10U
+#define FILTER_SIZE 5U
+#define ACK_SIZE 64U
+#define QR_TIMEOUT_MS 2500U /* QR repeats once per second */
+#define TASK_ACK_TIMEOUT_MS 1500U
+#define KEY_DEBOUNCE_MS 30U
+#define KEY_DOUBLE_CLICK_MS 450U
+#define KEY_SHORT_PRESS_MS 500U
+#define MAX_FRAME_SIZE (9U + 3U + PI_QR_TEXT_MAX)
 
 typedef struct {
     uint32_t tick;
@@ -18,14 +31,305 @@ typedef struct {
 static volatile rx_byte_t rx[RX_SIZE];
 static volatile uint16_t rx_head, rx_tail;
 static volatile uint8_t rx_fault;
-static uint8_t frame[17];
-static uint8_t used;
+static uint8_t frame[MAX_FRAME_SIZE];
+static uint16_t used;
+static volatile uint8_t disconnect_pending;
+static uint8_t auto_qr_enabled, was_connected, task_managed;
+static volatile uint8_t task_mailbox = 0xFFU;
+static uint32_t task_sent_tick, task_queued_tick;
+static uint8_t key_initialized, key_raw, key_stable, key_armed, key_first_click;
+static uint32_t key_raw_at, key_pressed_at, key_first_release_at;
+static volatile pi_qr_result_t qr_result;
+static volatile pi_localization_t localization;
+/* Parsing scratch is static to avoid consuming the 1KiB MAIN_Task stack. */
+static pi_qr_result_t qr_scratch;
+static pi_localization_t loc_scratch;
+/* Last structurally valid 0x07, including duplicates/rejected sequences. */
+static volatile uint32_t loc_rx_count, loc_rx_tick;
+static volatile uint16_t loc_rx_age, loc_rx_seq;
+typedef struct { uint16_t seq; uint32_t tick; uint8_t seen; } sequence_gate_t;
+static sequence_gate_t qr_gate, loc_gate;
+volatile pi_task_info_t g_pi_task_info;
+volatile uint8_t g_pi_task_request = 0xFFU, g_pi_task_request_accepted;
 static uint32_t frame_tick, heartbeat_tick, status_tick;
 static uint8_t heartbeat_seen;
 static uint16_t tx_seq;
+static uint16_t ack_seq[ACK_SIZE];
+static uint8_t ack_head, ack_tail;
+static uint8_t status_pending;
+static uint8_t status_payload[5];
+static uint8_t tx_packet[64];
+static uint8_t sequence_seen;
+static uint16_t last_target_seq;
+static uint32_t last_target_tick;
+static pi_filter_config_t filter_config;
+static pi_target_t samples[FILTER_SIZE];
+static uint8_t sample_count;
+static uint32_t sample_bucket_tick;
 volatile pi_target_t g_pi_target;
+volatile pi_rx_info_t g_pi_rx_info;
+volatile pi_target_t g_pi_control_target;
+volatile pi_filter_info_t g_pi_filter_info;
 volatile uint8_t g_pi_online;
 volatile uint32_t g_pi_frame_errors, g_pi_rx_errors, g_pi_tx_errors;
+
+static uint8_t fresh(const pi_target_t *target, uint32_t now, uint32_t timeout)
+{
+    return target->valid == 1U && target->age_ms <= timeout &&
+        (uint32_t)(now - target->last_rx_tick) <= timeout - target->age_ms;
+}
+
+static uint32_t control_timeout(const pi_target_t *target)
+{
+    return target->source_type==7U ? CPI_PI_LOC_CONTROL_TIMEOUT_MS : CONTROL_TIMEOUT_MS;
+}
+
+static void reset_filter(void)
+{
+    sample_count = 0U;
+    taskENTER_CRITICAL();
+    g_pi_control_target.valid = 0U;
+    g_pi_filter_info.support = 0U;
+    taskEXIT_CRITICAL();
+}
+
+void pi_link_configure_filter(const pi_filter_config_t *config)
+{
+    reset_filter();
+    g_pi_filter_info.configured = 0U;
+    if (config == NULL || config->max_abs_dx == 0U || config->max_abs_dx > 32767U ||
+        config->max_abs_dy == 0U || config->max_abs_dy > 32767U ||
+        config->cluster_radius == 0U || config->cluster_radius > 32767U) return;
+    filter_config = *config;
+    g_pi_filter_info.configured = 1U;
+}
+
+static uint32_t distance(int16_t a, int16_t b)
+{
+    int32_t d = (int32_t)a - (int32_t)b;
+    return (uint32_t)(d < 0 ? -d : d);
+}
+
+static void filter_target(const pi_target_t *target)
+{
+    uint8_t i, j, mask, best_mask = 0U, best_count = 0U, selected = 0U;
+    uint32_t now = HAL_GetTick(), best_cost = 0xFFFFFFFFU;
+    uint32_t timeout=control_timeout(target);
+    uint32_t window=target->source_type==7U ? CPI_PI_LOC_FILTER_WINDOW_MS : FILTER_WINDOW_MS;
+    uint16_t radius=target->source_type==7U ? CPI_PI_LOC_CLUSTER_RADIUS_PX : filter_config.cluster_radius;
+    if (!g_pi_filter_info.configured) return;
+    if (!target->valid) { reset_filter(); return; }
+    if (!fresh(target, now, timeout)) {
+        ++g_pi_filter_info.stale_rejects;
+        return;
+    }
+    if (distance(target->dx, 0) > filter_config.max_abs_dx ||
+        distance(target->dy, 0) > filter_config.max_abs_dy) {
+        ++g_pi_filter_info.range_rejects;
+        reset_filter();
+        return;
+    }
+    if (sample_count && (samples[sample_count - 1U].color != target->color ||
+        samples[sample_count - 1U].source_type != target->source_type ||
+        samples[sample_count - 1U].task != target->task ||
+        samples[sample_count - 1U].task_generation != target->task_generation)) reset_filter();
+    /* Keep only recent observations, independent of task/USB packet boundaries. */
+    for (i = 0U, j = 0U; i < sample_count; ++i) {
+        if ((uint32_t)(target->last_rx_tick - samples[i].last_rx_tick) <= window &&
+            fresh(&samples[i], samples[i].last_rx_tick, timeout)) samples[j++] = samples[i];
+    }
+    sample_count = j;
+    if (!sample_count || (uint32_t)(target->last_rx_tick - sample_bucket_tick) >= FILTER_SAMPLE_MS) {
+        if (sample_count == FILTER_SIZE) {
+            memmove(samples, samples + 1, sizeof(samples[0]) * (FILTER_SIZE - 1U));
+            --sample_count;
+        }
+        sample_bucket_tick = target->last_rx_tick;
+        samples[sample_count++] = *target;
+    } else {
+        samples[sample_count - 1U] = *target;
+    }
+    /* Exhaustively choose the largest mutually consistent subset (at most 31).
+     * Pairwise gating avoids joining two separate clusters through a middle point. */
+    for (mask = 1U; mask < (1U << sample_count); ++mask) {
+        uint8_t count = 0U, ok = 1U;
+        for (i = 0U; i < sample_count && ok; ++i) {
+            if (!(mask & (1U << i))) continue;
+            ++count;
+            for (j = 0U; j < i; ++j) {
+                if ((mask & (1U << j)) &&
+                    (distance(samples[i].dx, samples[j].dx) > radius ||
+                     distance(samples[i].dy, samples[j].dy) > radius)) {
+                    ok = 0U; break;
+                }
+            }
+        }
+        if (ok && count >= best_count) { best_count = count; best_mask = mask; }
+    }
+    g_pi_filter_info.support = best_count;
+    if (best_count < 3U || best_count * 2U <= sample_count) {
+        ++g_pi_filter_info.consensus_rejects;
+        taskENTER_CRITICAL();
+        g_pi_control_target.valid = 0U;
+        taskEXIT_CRITICAL();
+        return;
+    }
+    /* An isolated newest outlier must not refresh an old target's lifetime. */
+    if (!(best_mask & (1U << (sample_count - 1U)))) {
+        ++g_pi_filter_info.consensus_rejects;
+        return;
+    }
+    for (i = 0U; i < sample_count; ++i) {
+        uint32_t cost = 0U;
+        if (!(best_mask & (1U << i))) continue;
+        /* Historical samples may support consensus after ageing out, but only
+         * a still-fresh real observation may become the control command. */
+        if (!fresh(&samples[i], now, timeout)) continue;
+        for (j = 0U; j < sample_count; ++j) {
+            if (best_mask & (1U << j)) cost += distance(samples[i].dx, samples[j].dx) +
+                                                    distance(samples[i].dy, samples[j].dy);
+        }
+        if (cost <= best_cost) { best_cost = cost; selected = i; }
+    }
+    taskENTER_CRITICAL();
+    /* Preserve one real observation's coordinate pair AND its original age. */
+    g_pi_control_target = samples[selected];
+    ++g_pi_filter_info.published;
+    taskEXIT_CRITICAL();
+}
+
+void pi_link_get_control_target(pi_target_t *target)
+{
+    uint8_t fault;
+    taskENTER_CRITICAL();
+    *target = g_pi_control_target;
+    fault = rx_fault;
+    taskEXIT_CRITICAL();
+    if (fault || task_mailbox != 0xFFU || (task_managed &&
+        (g_pi_task_info.state != PI_TASK_ACTIVE || !g_pi_task_info.active_known ||
+         (g_pi_task_info.active_task != PI_TASK_BLOCK && g_pi_task_info.active_task != PI_TASK_RING) ||
+         target->source_type != 7U || target->task != g_pi_task_info.active_task ||
+         target->task_generation != g_pi_task_info.generation)) ||
+        !fresh(target, HAL_GetTick(), control_timeout(target))) target->valid = 0U;
+}
+
+void pi_link_enable_auto_qr(void) { auto_qr_enabled = 1U; }
+
+uint8_t pi_link_request_task(pi_task_code_t task)
+{
+    uint8_t accepted = 0U;
+    if ((unsigned)task > PI_TASK_RING) return 0U;
+    taskENTER_CRITICAL();
+    if (task == PI_TASK_STOP || (task_mailbox == 0xFFU &&
+        g_pi_task_info.state != PI_TASK_QUEUED && g_pi_task_info.state != PI_TASK_WAIT_ACK)) {
+        task_mailbox = (uint8_t)task;
+        task_managed = 1U;
+        accepted = 1U;
+    }
+    taskEXIT_CRITICAL();
+    return accepted;
+}
+
+void pi_link_get_task_info(pi_task_info_t *info)
+{
+    taskENTER_CRITICAL(); *info = g_pi_task_info; taskEXIT_CRITICAL();
+}
+
+void pi_link_key_init(uint8_t pressed, uint32_t now)
+{
+    key_initialized=1U;
+    key_raw=key_stable=pressed?1U:0U;
+    key_raw_at=key_pressed_at=key_first_release_at=now;
+    key_armed=key_first_click=0U; /* require a debounced release before first click */
+}
+
+uint8_t pi_link_key_poll(uint8_t pressed, uint32_t now)
+{
+    pi_task_info_t info;
+    uint8_t base;
+    pressed=pressed?1U:0U;
+    if (!key_initialized) { pi_link_key_init(pressed,now); return 0U; }
+    if (pressed!=key_raw) { key_raw=pressed; key_raw_at=now; }
+    pi_link_get_task_info(&info);
+    /* Do not defer gestures across reconnects or across a pending task switch. */
+    if (!USB_CPI_IsConfigured() || rx_fault || task_mailbox!=0xFFU ||
+        info.state==PI_TASK_QUEUED || info.state==PI_TASK_WAIT_ACK || info.state==PI_TASK_DISCONNECTED) {
+        key_stable=key_raw;
+        key_armed=key_first_click=0U;
+        return 0U;
+    }
+    if ((uint32_t)(now-key_raw_at)<KEY_DEBOUNCE_MS) return 0U;
+    if (!key_armed) {
+        key_stable=key_raw;
+        if (!key_stable) key_armed=1U;
+        return 0U;
+    }
+    if (key_first_click && (uint32_t)(now-key_first_release_at)>KEY_DOUBLE_CLICK_MS)
+        key_first_click=0U;
+    if (key_stable==key_raw) return 0U;
+    key_stable=key_raw;
+    if (key_stable) { key_pressed_at=now; return 0U; }
+    if ((uint32_t)(now-key_pressed_at)>KEY_SHORT_PRESS_MS) {
+        key_first_click=0U;
+        return 0U;
+    }
+    if (!key_first_click) {
+        key_first_click=1U; key_first_release_at=now;
+        return 0U;
+    }
+    key_first_click=0U;
+    key_armed=0U;
+    /* After failure/timeout, continue from the requested task so a disabled
+     * task cannot trap the key cycle. An ACTIVE task uses the confirmed value. */
+    base=(info.state==PI_TASK_ACTIVE && info.active_known)?info.active_task:info.requested_task;
+    return pi_link_request_task((pi_task_code_t)((base+1U)%4U));
+}
+
+static void clear_results(uint8_t clear_qr)
+{
+    reset_filter();
+    taskENTER_CRITICAL();
+    memset((void *)&localization, 0, sizeof(localization));
+    memset((void *)&g_pi_target, 0, sizeof(g_pi_target));
+    if (clear_qr) memset((void *)&qr_result, 0, sizeof(qr_result));
+    taskEXIT_CRITICAL();
+}
+
+static uint8_t result_allowed(uint8_t type)
+{
+    if (!task_managed) return 1U; /* passive protocol diagnostics before first command */
+    if (task_mailbox != 0xFFU || g_pi_task_info.state != PI_TASK_ACTIVE ||
+        !g_pi_task_info.active_known) return 0U;
+    if (type == 6U) return g_pi_task_info.active_task == PI_TASK_QR;
+    if (type == 2U) return g_pi_task_info.active_task == PI_TASK_BLOCK;
+    return g_pi_task_info.active_task == PI_TASK_BLOCK || g_pi_task_info.active_task == PI_TASK_RING;
+}
+
+void pi_link_get_qr(pi_qr_result_t *result)
+{
+    uint8_t fault;
+    taskENTER_CRITICAL(); *result = qr_result; fault = rx_fault; taskEXIT_CRITICAL();
+    if (fault || (!result->saved && (result->age_ms > QR_TIMEOUT_MS ||
+        (uint32_t)(HAL_GetTick() - result->last_rx_tick) > QR_TIMEOUT_MS - result->age_ms))) {
+        result->valid = 0U;
+    }
+    if (!result->valid) { result->length = 0U; memset(result->text, 0, sizeof(result->text)); }
+}
+
+void pi_link_get_localization(pi_localization_t *result)
+{
+    uint8_t fault;
+    taskENTER_CRITICAL(); *result = localization; fault = rx_fault; taskEXIT_CRITICAL();
+    if (fault || !result_allowed(7U) || result->age_ms > TARGET_TIMEOUT_MS ||
+        (uint32_t)(HAL_GetTick() - result->last_rx_tick) > TARGET_TIMEOUT_MS - result->age_ms) {
+        result->valid = 0U;
+    }
+    if (!result->valid) {
+        result->block_count = result->ring_count = 0U;
+        memset(result->blocks, 0, sizeof(result->blocks));
+        memset(result->rings, 0, sizeof(result->rings));
+    }
+}
 
 static uint16_t get16(const uint8_t *p)
 {
@@ -38,10 +342,11 @@ static void put16(uint8_t *p, uint16_t value)
     p[1] = (uint8_t)(value >> 8);
 }
 
-static uint16_t crc16(const uint8_t *data, uint8_t length)
+static uint16_t crc16(const uint8_t *data, uint16_t length)
 {
     uint16_t crc = 0xFFFFU;
-    uint8_t i, bit;
+    uint16_t i;
+    uint8_t bit;
     for (i = 0U; i < length; ++i) {
         crc ^= (uint16_t)data[i] << 8;
         for (bit = 0U; bit < 8U; ++bit) {
@@ -70,6 +375,12 @@ void pi_link_rx_error_isr(void)
     ++g_pi_rx_errors;
 }
 
+void pi_link_disconnect_isr(void)
+{
+    disconnect_pending = 1U;
+    pi_link_rx_error_isr();
+}
+
 static uint8_t pop_byte(rx_byte_t *item)
 {
     uint8_t ok = 0U;
@@ -80,6 +391,23 @@ static uint8_t pop_byte(rx_byte_t *item)
         rx_fault = 0U;
         used = 0U;
         g_pi_target.valid = 0U;
+        g_pi_control_target.valid = 0U;
+        g_pi_filter_info.support = 0U;
+        sample_count = 0U;
+        sequence_seen = 0U;
+        ack_tail = ack_head;
+        status_pending = 0U;
+        memset((void *)&localization, 0, sizeof(localization));
+        memset((void *)&qr_result, 0, sizeof(qr_result));
+        qr_gate.seen = loc_gate.seen = 0U;
+        if (disconnect_pending) {
+            disconnect_pending = 0U;
+            task_mailbox = 0xFFU;
+            g_pi_task_request = 0xFFU;
+            g_pi_task_info.state = PI_TASK_DISCONNECTED;
+            g_pi_task_info.active_known = 0U;
+            was_connected = 0U;
+        }
     }
     if (rx_tail != rx_head) {
         item->byte = rx[rx_tail].byte;
@@ -106,33 +434,284 @@ void pi_link_get_target(pi_target_t *target)
     }
 }
 
+void pi_link_get_rx_info(pi_rx_info_t *info)
+{
+    taskENTER_CRITICAL();
+    *info = g_pi_rx_info;
+    taskEXIT_CRITICAL();
+}
+
 uint8_t pi_link_heartbeat_online(void)
 {
     return heartbeat_seen && (uint32_t)(HAL_GetTick() - heartbeat_tick) < HEARTBEAT_TIMEOUT_MS;
 }
 
-static void send_frame(uint8_t type, const uint8_t *payload, uint8_t length)
+static uint8_t build_frame(uint8_t *data, uint8_t type, const uint8_t *payload,
+                           uint8_t length, uint16_t seq)
 {
-    uint8_t data[14]; /* ACK 12字节，STATUS 14字节。仅本任务发送。 */
     data[0] = 0xA5U; data[1] = 0x5AU; data[2] = 1U; data[3] = type;
-    put16(&data[4], tx_seq++);
+    put16(&data[4], seq);
     data[6] = length;
     memcpy(&data[7], payload, length);
     put16(&data[7U + length], crc16(data, (uint8_t)(7U + length)));
-    if (USB_CPI_Send(data, (uint16_t)(9U + length)) != 0) {
+    return (uint8_t)(9U + length);
+}
+
+static void queue_ack(uint16_t seq)
+{
+    uint8_t next = (uint8_t)((ack_head + 1U) % ACK_SIZE);
+    if (next == ack_tail) { ++g_pi_filter_info.ack_drops; ++g_pi_tx_errors; return; }
+    ack_seq[ack_head] = seq;
+    ack_head = next;
+}
+
+static void flush_tx(void)
+{
+    uint8_t tail = ack_tail, length = 0U, ack[3];
+    uint16_t seq = tx_seq;
+    int result;
+    uint8_t send_task = g_pi_task_info.state == PI_TASK_QUEUED;
+    uint8_t task_code = g_pi_task_info.requested_task;
+    if (send_task) length = build_frame(tx_packet, 5U, &task_code, 1U, seq++);
+    if (status_pending) length += build_frame(tx_packet + length, 4U, status_payload, 5U, seq++);
+    while (tail != ack_head && length + 12U <= sizeof(tx_packet)) {
+        put16(ack, ack_seq[tail]); ack[2] = 0U; /* receipt ACK, not motion approval */
+        length += build_frame(tx_packet + length, 3U, ack, 3U, seq++);
+        tail = (uint8_t)((tail + 1U) % ACK_SIZE);
+    }
+    if (!length) return;
+    result = USB_CPI_TrySend(tx_packet, length);
+    if (result == 0) {
+        if (send_task) {
+            g_pi_task_info.request_seq = tx_seq; /* task is the first frame in this packet */
+            task_sent_tick = HAL_GetTick();
+            g_pi_task_info.state = PI_TASK_WAIT_ACK;
+        }
+        ack_tail = tail; tx_seq = seq; status_pending = 0U;
+    }
+    else if (result != 2) {
         ++g_pi_tx_errors;
+        g_pi_filter_info.ack_drops += (uint8_t)((ack_head + ACK_SIZE - ack_tail) % ACK_SIZE);
+        ack_tail = ack_head;
+        status_pending = 0U;
+    }
+}
+
+static void service_tasks(void)
+{
+    uint8_t connected = USB_CPI_IsConfigured(), requested;
+    uint32_t now = HAL_GetTick();
+    if (!connected) {
+        if (was_connected) {
+            clear_results(1U);
+            g_pi_task_info.state = PI_TASK_DISCONNECTED;
+            g_pi_task_info.active_known = 0U;
+            task_mailbox = 0xFFU;
+        }
+        was_connected = 0U;
+        return;
+    }
+    if (!was_connected) {
+        was_connected = 1U;
+        if (auto_qr_enabled && task_mailbox == 0xFFU) (void)pi_link_request_task(PI_TASK_QR);
+    }
+    if (g_pi_task_request != 0xFFU) {
+        requested = g_pi_task_request;
+        g_pi_task_request = 0xFFU;
+        g_pi_task_request_accepted = pi_link_request_task((pi_task_code_t)requested);
+    }
+    taskENTER_CRITICAL(); requested = task_mailbox; task_mailbox = 0xFFU; taskEXIT_CRITICAL();
+    if (requested != 0xFFU) {
+        clear_results(requested == PI_TASK_QR);
+        g_pi_task_info.requested_task = requested;
+        g_pi_task_info.active_known = 0U;
+        g_pi_task_info.ack_status = 0xFFU;
+        g_pi_task_info.state = PI_TASK_QUEUED;
+        ++g_pi_task_info.generation;
+        if (!g_pi_task_info.generation) ++g_pi_task_info.generation;
+        task_queued_tick = now;
+    }
+    if ((g_pi_task_info.state == PI_TASK_WAIT_ACK && (uint32_t)(now - task_sent_tick) >= TASK_ACK_TIMEOUT_MS) ||
+        (g_pi_task_info.state == PI_TASK_QUEUED && (uint32_t)(now - task_queued_tick) >= TASK_ACK_TIMEOUT_MS)) {
+        g_pi_task_info.state = PI_TASK_TIMEOUT;
+        g_pi_task_info.active_known = 0U;
+        clear_results(1U);
+    }
+}
+
+static void mark_rx(uint8_t type, uint16_t seq)
+{
+    taskENTER_CRITICAL();
+    g_pi_rx_info.last_type = type; g_pi_rx_info.last_seq = seq; ++g_pi_rx_info.frame_count;
+    taskEXIT_CRITICAL();
+}
+
+static uint8_t sequence_ok(sequence_gate_t *gate, uint16_t seq)
+{
+    uint16_t delta = (uint16_t)(seq - gate->seq);
+    if (gate->seen && (uint32_t)(frame_tick - gate->tick) < HEARTBEAT_TIMEOUT_MS &&
+        (delta == 0U || delta >= 0x8000U)) {
+        gate->tick = frame_tick; ++g_pi_filter_info.sequence_rejects; return 0U;
+    }
+    gate->seq = seq; gate->tick = frame_tick; gate->seen = 1U;
+    return 1U;
+}
+
+/* Validate complete UTF-8, including overlong encodings/surrogates. */
+static uint8_t utf8_next(const uint8_t *text, uint16_t length, uint16_t *at, uint32_t *cp)
+{
+    uint8_t first, n, i;
+    uint32_t minimum;
+    if (*at >= length) return 0U;
+    first = text[(*at)++];
+    if (first < 0x80U) { *cp = first; return 1U; }
+    if (first >= 0xC2U && first <= 0xDFU) { n=1U; *cp=first & 0x1FU; minimum=0x80U; }
+    else if (first >= 0xE0U && first <= 0xEFU) { n=2U; *cp=first & 0x0FU; minimum=0x800U; }
+    else if (first >= 0xF0U && first <= 0xF4U) { n=3U; *cp=first & 7U; minimum=0x10000U; }
+    else return 0U;
+    if ((uint16_t)(*at+n) > length) return 0U;
+    for (i=0U; i<n; ++i) {
+        uint8_t byte=text[(*at)++];
+        if ((byte & 0xC0U) != 0x80U) return 0U;
+        *cp=(*cp << 6) | (byte & 0x3FU);
+    }
+    return *cp>=minimum && *cp<=0x10FFFFU && !(*cp>=0xD800U && *cp<=0xDFFFU);
+}
+
+static void select_localization_target(void)
+{
+    pi_target_t target;
+    uint8_t i, count, best=0U, task=g_pi_task_info.active_task;
+    uint32_t best_distance=0xFFFFFFFFU;
+    if (!task_managed || !result_allowed(7U)) return;
+    memset(&target,0,sizeof(target));
+    target.received=1U; target.source_type=7U; target.task=task;
+    target.task_generation=g_pi_task_info.generation;
+    target.seq=loc_scratch.seq; target.age_ms=loc_scratch.age_ms; target.last_rx_tick=loc_scratch.last_rx_tick;
+    count=task==PI_TASK_BLOCK ? loc_scratch.block_count : loc_scratch.ring_count;
+    if (loc_scratch.valid && count) {
+        for (i=0U; i<count; ++i) {
+            int32_t dx=task==PI_TASK_BLOCK?loc_scratch.blocks[i].dx:loc_scratch.rings[i].dx;
+            int32_t dy=task==PI_TASK_BLOCK?loc_scratch.blocks[i].dy:loc_scratch.rings[i].dy;
+            uint32_t d=(uint32_t)(dx*dx+dy*dy);
+            if (d<best_distance) { best_distance=d; best=i; }
+        }
+        target.valid=1U;
+        if (task==PI_TASK_BLOCK) {
+            target.color=loc_scratch.blocks[best].color;
+            target.dx=loc_scratch.blocks[best].dx; target.dy=loc_scratch.blocks[best].dy;
+        } else {
+            target.dx=loc_scratch.rings[best].dx; target.dy=loc_scratch.rings[best].dy;
+        }
+    }
+    /* Never fabricate a ring color/ID or merge legacy TARGET into this stream. */
+    filter_target(&target);
+}
+
+static void accept_extended(uint16_t seq)
+{
+    uint8_t type=frame[3], length=frame[6], i;
+    const uint8_t *payload=frame+7;
+    if (type==8U) {
+        uint16_t request=get16(payload);
+        if (payload[3]>3U || payload[4]>2U || (payload[4]==0U &&
+            (payload[2]>3U || payload[3]!=payload[2]))) { ++g_pi_frame_errors; return; }
+        mark_rx(type,seq);
+        if (g_pi_task_info.state!=PI_TASK_WAIT_ACK || request!=g_pi_task_info.request_seq ||
+            payload[2]!=g_pi_task_info.requested_task || task_mailbox!=0xFFU ||
+            (uint32_t)(frame_tick-task_sent_tick)>=TASK_ACK_TIMEOUT_MS ||
+            (uint32_t)(HAL_GetTick()-task_sent_tick)>=TASK_ACK_TIMEOUT_MS) {
+            ++g_pi_task_info.mismatched_acks; return;
+        }
+        g_pi_task_info.ack_status=payload[4];
+        g_pi_task_info.active_task=payload[3];
+        g_pi_task_info.active_known=1U;
+        g_pi_task_info.state=payload[4]==0U ? PI_TASK_ACTIVE : PI_TASK_FAILED;
+        if (payload[4]==0U && payload[3]!=PI_TASK_QR && qr_result.valid) qr_result.saved=1U;
+        return;
+    }
+    if (type==6U) {
+        uint16_t at=0U;
+        uint32_t cp;
+        if (payload[0]>1U || (payload[0]==0U && length!=3U) ||
+            (payload[0]==1U && length<4U)) { ++g_pi_frame_errors; return; }
+        while (at<(uint16_t)(length-3U)) {
+            if (!utf8_next(payload+3,(uint16_t)(length-3U),&at,&cp)) { ++g_pi_frame_errors; return; }
+        }
+        mark_rx(type,seq);
+        if (!sequence_ok(&qr_gate,seq) || !result_allowed(type)) return;
+        memset(&qr_scratch,0,sizeof(qr_scratch));
+        qr_scratch.received=1U; qr_scratch.valid=payload[0]; qr_scratch.age_ms=get16(payload+1);
+        qr_scratch.seq=seq; qr_scratch.last_rx_tick=frame_tick;
+        if (qr_scratch.valid && qr_scratch.age_ms<=QR_TIMEOUT_MS &&
+            (uint32_t)(HAL_GetTick()-frame_tick)<=QR_TIMEOUT_MS-qr_scratch.age_ms) {
+            qr_scratch.length=(uint8_t)(length-3U);
+            memcpy(qr_scratch.text,payload+3,qr_scratch.length);
+        } else qr_scratch.valid=0U;
+        taskENTER_CRITICAL(); qr_result=qr_scratch; taskEXIT_CRITICAL();
+        return;
+    }
+    if (type==7U) {
+        uint16_t offset=4U;
+        uint8_t blocks=payload[2], rings=payload[3];
+        if (blocks>PI_OBJECT_MAX || rings>PI_OBJECT_MAX || length!=4U+5U*blocks+4U*rings) {
+            ++g_pi_frame_errors; return;
+        }
+        memset(&loc_scratch,0,sizeof(loc_scratch));
+        loc_scratch.received=loc_scratch.valid=1U;
+        loc_scratch.age_ms=get16(payload); loc_scratch.seq=seq; loc_scratch.last_rx_tick=frame_tick;
+        loc_scratch.block_count=blocks; loc_scratch.ring_count=rings;
+        for (i=0U; i<blocks; ++i,offset+=5U) {
+            pi_block_t *b=&loc_scratch.blocks[i];
+            b->color=payload[offset]; b->dx=(int16_t)get16(payload+offset+1U); b->dy=(int16_t)get16(payload+offset+3U);
+            if (b->color<1U || b->color>6U || distance(b->dx,0)>320U || distance(b->dy,0)>240U) {
+                ++g_pi_frame_errors; return;
+            }
+        }
+        for (i=0U; i<rings; ++i,offset+=4U) {
+            pi_ring_t *r=&loc_scratch.rings[i];
+            r->dx=(int16_t)get16(payload+offset); r->dy=(int16_t)get16(payload+offset+2U);
+            if (distance(r->dx,0)>320U || distance(r->dy,0)>240U) { ++g_pi_frame_errors; return; }
+        }
+        mark_rx(type,seq);
+        taskENTER_CRITICAL();
+        ++loc_rx_count; loc_rx_tick=frame_tick; loc_rx_age=loc_scratch.age_ms; loc_rx_seq=seq;
+        taskEXIT_CRITICAL();
+        if (!sequence_ok(&loc_gate,seq) || !result_allowed(type)) return;
+        if (task_managed && ((g_pi_task_info.active_task==PI_TASK_BLOCK && rings!=0U) ||
+                             (g_pi_task_info.active_task==PI_TASK_RING && blocks!=0U))) return;
+        if (loc_scratch.age_ms>TARGET_TIMEOUT_MS ||
+            (uint32_t)(HAL_GetTick()-frame_tick)>TARGET_TIMEOUT_MS-loc_scratch.age_ms) {
+            loc_scratch.valid=0U; loc_scratch.block_count=loc_scratch.ring_count=0U;
+            memset(loc_scratch.blocks,0,sizeof(loc_scratch.blocks));
+            memset(loc_scratch.rings,0,sizeof(loc_scratch.rings));
+        }
+        taskENTER_CRITICAL(); localization=loc_scratch; taskEXIT_CRITICAL();
+        select_localization_target();
+        if (task_managed && g_pi_task_info.active_task==PI_TASK_BLOCK && !blocks) {
+            reset_filter();
+            g_pi_target.valid=0U;
+        }
     }
 }
 
 static void accept_frame(void)
 {
     uint16_t seq = get16(&frame[4]);
-    uint8_t ack[3];
+    if (frame[3]>=6U) { accept_extended(seq); return; }
     if (frame[3] == 1U) {
         heartbeat_tick = frame_tick;
         heartbeat_seen = 1U;
+        taskENTER_CRITICAL();
+        g_pi_rx_info.last_type = 1U;
+        g_pi_rx_info.last_seq = seq;
+        ++g_pi_rx_info.frame_count;
+        taskEXIT_CRITICAL();
     } else {
         pi_target_t target;
+        memset(&target,0,sizeof(target));
+        target.source_type=2U; target.task=PI_TASK_BLOCK;
+        target.task_generation=g_pi_task_info.generation;
         /* valid只能0/1，有效目标必须使用约定颜色；畸形帧不更新目标或ACK。 */
         if (frame[8] > 1U || (frame[8] == 1U && (frame[7] < 1U || frame[7] > 6U))) {
             ++g_pi_frame_errors;
@@ -145,18 +724,45 @@ static void accept_frame(void)
         target.age_ms = get16(&frame[13]);
         target.seq = seq;
         target.last_rx_tick = frame_tick;
-        if (target.age_ms > TARGET_TIMEOUT_MS) target.valid = 0U;
+        target.received = 1U;
+        taskENTER_CRITICAL();
+        g_pi_rx_info.last_type = 2U;
+        g_pi_rx_info.last_seq = seq;
+        ++g_pi_rx_info.frame_count;
+        ++g_pi_rx_info.target_count;
+        taskEXIT_CRITICAL();
+        queue_ack(seq);
+        if (!result_allowed(2U)) return;
+        /* Half-range comparison handles 65535->0; repeated/old TARGETs cannot
+         * refresh the control target. Restart needs disconnect or 1.5s silence. */
+        if (sequence_seen && (uint32_t)(frame_tick - last_target_tick) < HEARTBEAT_TIMEOUT_MS) {
+            uint16_t delta = (uint16_t)(seq - last_target_seq);
+            last_target_tick = frame_tick;
+            if (delta == 0U || delta >= 0x8000U) {
+                ++g_pi_filter_info.sequence_rejects;
+                return;
+            }
+        } else {
+            reset_filter();
+        }
+        sequence_seen = 1U;
+        last_target_seq = seq;
+        last_target_tick = frame_tick;
+        if (target.age_ms > TARGET_TIMEOUT_MS ||
+            (uint32_t)(HAL_GetTick() - frame_tick) > TARGET_TIMEOUT_MS - target.age_ms) {
+            ++g_pi_filter_info.stale_rejects;
+            return;
+        }
         taskENTER_CRITICAL();
         g_pi_target = target;
         taskEXIT_CRITICAL();
-        put16(ack, seq); ack[2] = 0U;
-        send_frame(3U, ack, 3U);
+        if (!task_managed) filter_target(&target); /* managed control comes only from 0x07 */
     }
 }
 
 static void parse_byte(rx_byte_t item)
 {
-    uint8_t size;
+    uint16_t size;
     /* 半帧长时间中断后重同步，防止残帧吞掉新的帧头。 */
     if (used && (uint32_t)(item.tick - frame_tick) > 100U) used = 0U;
     frame_tick = item.tick;
@@ -167,20 +773,23 @@ static void parse_byte(rx_byte_t item)
         if (used < 2U) return;
         if (frame[1] != 0x5AU) goto discard;
         if (used < 7U) return;
-        /* 下位机仅接收HEARTBEAT/TARGET，其他类型不执行。 */
+        /* Validate type-specific length before accepting a variable-sized frame. */
         if (frame[2] != 1U || !((frame[3] == 1U && frame[6] == 4U) ||
-                                  (frame[3] == 2U && frame[6] == 8U))) {
+            (frame[3] == 2U && frame[6] == 8U) ||
+            (frame[3] == 6U && frame[6] >= 3U && frame[6] <= 243U) ||
+            (frame[3] == 7U && frame[6] >= 4U && frame[6] <= 76U) ||
+            (frame[3] == 8U && frame[6] == 5U))) {
             ++g_pi_frame_errors;
             goto discard;
         }
-        size = (uint8_t)(9U + frame[6]);
+        size = (uint16_t)(9U + frame[6]);
         if (used < size) return;
-        if (crc16(frame, (uint8_t)(size - 2U)) != get16(&frame[size - 2U])) {
+        if (crc16(frame, (uint16_t)(size - 2U)) != get16(&frame[size - 2U])) {
             ++g_pi_frame_errors;
             goto discard;
         }
         accept_frame();
-        used = (uint8_t)(used - size);
+        used = (uint16_t)(used - size);
         memmove(frame, &frame[size], used);
         continue;
     discard:
@@ -193,11 +802,11 @@ void pi_link_process(void)
 {
     rx_byte_t item;
     pi_target_t target;
-    uint8_t status[5];
     uint16_t flags;
     uint16_t budget = RX_SIZE; /* 每拍有界，噪声洪泛也不占满任务。 */
     uint32_t now;
     while (budget-- && pop_byte(&item)) parse_byte(item);
+    service_tasks();
     pi_link_get_target(&target);
     if (!target.valid) {
         taskENTER_CRITICAL();
@@ -210,9 +819,102 @@ void pi_link_process(void)
         status_tick = now;
         flags = (uint16_t)((g_pi_online ? 1U : 0U) |
                           (target.valid ? 2U : 0U) | (g_auto_red_grab_done ? 4U : 0U));
-        status[0] = (uint8_t)g_control_mode;
-        put16(&status[1], flags);
-        put16(&status[3], 0U);
-        send_frame(4U, status, 5U);
+        status_payload[0] = (uint8_t)g_control_mode;
+        put16(&status_payload[1], flags);
+        put16(&status_payload[3], 0U);
+        status_pending = 1U;
+    }
+    pi_link_get_control_target(&target);
+    if (!target.valid) {
+        taskENTER_CRITICAL();
+        g_pi_control_target.valid = 0U;
+        taskEXIT_CRITICAL();
+    }
+    flush_tx();
+}
+
+void pi_link_format_oled(char rows[8][22], uint32_t now)
+{
+    /* Single OLED task owns these snapshots; no large automatic stack objects. */
+    static pi_qr_result_t qr;
+    static pi_localization_t loc;
+    static char escaped[PI_QR_TEXT_MAX*6U+1U];
+    pi_task_info_t task;
+    pi_rx_info_t info;
+    pi_target_t legacy;
+    const char *task_name, *state, *last;
+    uint16_t at=0U, out=0U, pages=1U, page=0U, start, n;
+    uint32_t cp;
+    uint8_t i, row;
+    pi_link_get_task_info(&task); pi_link_get_rx_info(&info);
+    pi_link_get_qr(&qr); pi_link_get_localization(&loc); pi_link_get_target(&legacy);
+    memset(rows,0,8U*22U);
+    task_name=task.requested_task==1U?"QR":task.requested_task==2U?"BLOCK":task.requested_task==3U?"RING":"STOP";
+    state=task.state==PI_TASK_QUEUED?"QUEUED":task.state==PI_TASK_WAIT_ACK?"WAIT":
+          task.state==PI_TASK_ACTIVE?"OK":task.state==PI_TASK_FAILED?"FAIL":
+          task.state==PI_TASK_TIMEOUT?"TIMEOUT":task.state==PI_TASK_DISCONNECTED?"DOWN":"IDLE";
+    snprintf(rows[0],22,"USB:%s %s:%s",USB_CPI_IsConfigured()?"ON":"OFF",task_name,state);
+    last=info.last_type==1U?"HB":info.last_type==2U?"TGT":info.last_type==6U?"QR":
+         info.last_type==7U?"LOC":info.last_type==8U?"ACK":"---";
+    if (task.state==PI_TASK_FAILED)
+        snprintf(rows[1],22,"ACK ERR:%u REQ:%u",(unsigned)task.ack_status,(unsigned)task.request_seq);
+    else
+        snprintf(rows[1],22,"L:%s S:%u E:%03lu",last,(unsigned)info.last_seq,
+                 (unsigned long)(g_pi_frame_errors%1000U));
+    if (loc.valid && loc.block_count) {
+        i=(uint8_t)((now/1000U)%loc.block_count);
+        snprintf(rows[2],22,"BLOCK %u/%u C:%u",(unsigned)(i+1U),(unsigned)loc.block_count,(unsigned)loc.blocks[i].color);
+        snprintf(rows[3],22,"dx:%+04d dy:%+04d",(int)loc.blocks[i].dx,(int)loc.blocks[i].dy);
+    } else if (!loc.received && legacy.valid && result_allowed(2U)) {
+        snprintf(rows[2],22,"BLOCK TGT C:%u",(unsigned)legacy.color);
+        snprintf(rows[3],22,"dx:%+04d dy:%+04d",(int)legacy.dx,(int)legacy.dy);
+    } else {
+        snprintf(rows[2],22,"BLOCK:%s",loc.received&&!loc.valid?"STALE":"NONE");
+        snprintf(rows[3],22,"dx:---- dy:----");
+    }
+    if (loc.valid && loc.ring_count) {
+        i=(uint8_t)((now/1000U)%loc.ring_count);
+        snprintf(rows[4],22,"RING %u/%u",(unsigned)(i+1U),(unsigned)loc.ring_count);
+        snprintf(rows[5],22,"dx:%+04d dy:%+04d",(int)loc.rings[i].dx,(int)loc.rings[i].dy);
+    } else {
+        snprintf(rows[4],22,"RING:%s",loc.received&&!loc.valid?"STALE":"NONE");
+        snprintf(rows[5],22,"dx:---- dy:----");
+    }
+    if (loc.received && !loc.valid) {
+        uint32_t count, rx_age;
+        uint16_t source_age, seq;
+        taskENTER_CRITICAL();
+        count=loc_rx_count; rx_age=(uint32_t)(now-loc_rx_tick); source_age=loc_rx_age; seq=loc_rx_seq;
+        taskEXIT_CRITICAL();
+        if (rx_age>99999U) rx_age=99999U;
+        snprintf(rows[3],22,"A:%u R:%lums",(unsigned)source_age,(unsigned long)rx_age);
+        snprintf(rows[5],22,"L:%lu S:%u",(unsigned long)(count%100000U),(unsigned)seq);
+    }
+    if (qr.valid) {
+        while (at<qr.length && out<sizeof(escaped)-11U) {
+            if (!utf8_next((const uint8_t *)qr.text,qr.length,&at,&cp)) break;
+            if (cp>=32U && cp<=126U) escaped[out++]=(char)cp;
+            else {
+                int count;
+                if (cp<32U || cp==127U) count=snprintf(escaped+out,sizeof(escaped)-out,"\\x%02lX",(unsigned long)cp);
+                else if (cp<=0xFFFFU) count=snprintf(escaped+out,sizeof(escaped)-out,"\\u%04lX",(unsigned long)cp);
+                else count=snprintf(escaped+out,sizeof(escaped)-out,"\\U%08lX",(unsigned long)cp);
+                if (count<0) break;
+                out=(uint16_t)(out+(uint16_t)count);
+            }
+        }
+        escaped[out]='\0';
+        pages=(uint16_t)((out+20U)/21U); if (!pages) pages=1U;
+        page=(uint16_t)((now/1000U)%pages); start=(uint16_t)(page*21U);
+        n=(uint16_t)(out-start); if (n>21U) n=21U;
+        memcpy(rows[7],escaped+start,n);
+        snprintf(rows[6],22,"QR:%s %uB P:%u/%u",qr.saved?"SAVED":"OK",(unsigned)qr.length,
+                 (unsigned)(page+1U),(unsigned)pages);
+    } else {
+        snprintf(rows[6],22,"QR:NONE"); snprintf(rows[7],22,"--");
+    }
+    for (row=0U; row<8U; ++row) {
+        for (i=(uint8_t)strlen(rows[row]); i<21U; ++i) rows[row][i]=' ';
+        rows[row][21]='\0';
     }
 }

@@ -49,3 +49,5 @@ STM32 手/自动模式、V1 收发与红色夹爪触发见 [开发验收](docs/s
 独立的[圆台上表面中心实验V1](docs/frustum_top_center_v1.md)已进行真实相机五位置及光照对照；实验工具不替换生产算法。当前上表面定位稳定性未达标，最终候选不足时明确INVALID，绝对定位精度UNVERIFIED。
 
 2026-11-30：源码当前由main选择`ops_nav_gyro_straight_y(0.05f,3000U)`，KEY后等待就绪，沿OPS世界+Y保持HWT101航向运行3秒再停车；改用同参数`ops_nav_gyro_straight_x`可测+X。替代原KEY自动10cm位置保持；尚未构建或烧录，板上仍是原固件。
+
+2026-12-02：已同步用户最新树莓派USB通信接收程序（QR/定位/任务ACK/滤波/任务切换），仅检查编译，实际收发UNVERIFIED；见[同步说明](docs/pi_communication_sync_20261202.md)。未引入包中不完整的视觉运动控制。
