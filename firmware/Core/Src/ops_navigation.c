@@ -5,6 +5,8 @@
 #define POSITION_TOLERANCE_M 0.005f /* 位置到位容差，m */
 #define MIN_TRANSLATION_MPS 0.02f /* above the existing chassis 0.01m/s stop deadband */
 #define NAV_POSITION_KP 1.0f /* 位置比例，1/s */
+#define NAV_X_CORRECTION_SIGN (-1.0f) /* X位置纠偏试验方向；+1原方向，-1反转，不交换XY轴 */
+#define NAV_Y_CORRECTION_SIGN (-1.0f) /* Y位置纠偏试验方向；+1原方向，-1反转，实机UNVERIFIED */
 #define NAV_YAW_KP 2.0f /* 航向比例，1/s */
 #define NAV_YAW_TOLERANCE_DEG 2.0f /* 到位航向容差，度 */
 #define NAV_TRANSLATION_YAW_LIMIT_DEG 15.0f /* 允许平移的最大航向误差，度 */
@@ -370,7 +372,8 @@ void ops_nav_step(uint32_t now, uint8_t ready, float *vx, float *vy, float *wz) 
     *wz=limit(NAV_YAW_KP*ea,goal.max_wz_radps);
     /* Large heading errors: align first; small errors: translate and correct yaw together. */
     if(fabsf(ea)>NAV_TRANSLATION_YAW_LIMIT_DEG*(PI_F/180.0f)) goto done;
-    vx_world=NAV_POSITION_KP*ex; vy_world=NAV_POSITION_KP*ey; /* position P gain: 1 / s */
+    vx_world=NAV_X_CORRECTION_SIGN*NAV_POSITION_KP*ex;
+    vy_world=NAV_Y_CORRECTION_SIGN*NAV_POSITION_KP*ey;
     speed=sqrtf(vx_world*vx_world+vy_world*vy_world);
     if(speed>goal.max_speed_mps) { vx_world*=goal.max_speed_mps/speed; vy_world*=goal.max_speed_mps/speed; }
     else if(speed>POSITION_TOLERANCE_M && speed<MIN_TRANSLATION_MPS) {
