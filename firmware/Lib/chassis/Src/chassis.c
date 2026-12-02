@@ -1,3 +1,18 @@
+/*
+ * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
+ * CHASSIS_WHEEL_RADIUS_M、HALF_LENGTH_M、HALF_WIDTH_M为动力轮半径/半轴距/半轮距(m)，GEAR_RATIO为传动比；不是OPS测量轮58mm直径。
+ * CHASSIS_MOTOR_ACC_RPMPS(RPM/s)、XV2_MAX_RPM(RPM)、DEFAULT_MAX_WHEEL_RPM(RPM)、MOTOR_MAX_CURRENT_MA(mA)、VEL_PERIOD_MS(ms)控制电机约束/下发周期。
+ * g_max_vx/g_max_vy为m/s，g_max_wz为rad/s；chassis_set_max_motion可覆盖这些及g_max_wheel_rpm，导航另有限速。
+ * k_motor_ids/命令与反馈dir_sign为前左/前右/后左/后右的地址和方向，CHASSIS_FORWARD_AXIS_SIGN只对纵向正/逆解成对生效。
+ * CHASSIS_REVERSE_REAR_MOTORS选择方向表；k_motor_rpm_scale为各轮无量纲倍率，方向/地址须与实物配套，不能只凭名字重排。
+ * g_pid_vx/vy/wz和g_pid_wheel：初始化顺序kp,ki,kd,i_limit,out_limit,integral,prev_err；前5项可调，后2项为运行状态。
+ * 车体速度环输出为m/s或rad/s，单轮环输出为RPM；chassis_set_pid_gains/set_wheel_pid_gains可覆盖初值，积分/微分按代码中的dt_s计算。
+ * WHEEL_OUTLIER_DEADBAND_RPM/KP为额外轮速离群死区/比例，目前KP=0关闭；g_pid_enable控制速度环。
+ * g_heading_kp/ki、heading_i_limit、heading_wz_limit为内部航向环参数；GYRO_WZ_SIGN为陀螺方向，外部OPS模式受对应分支控制。
+ * g_pos_hold_kp与HOLD_POS_DEADZONE(m)为旋转中心保持；g_pos_kp_xy/theta为旧位置环；运行目标/积分/当前位姿不是常量调参。
+ * chassis_set_heading_hold_gain/rotation_hold_gain/position_gains可覆盖相关增益，freertos.c初始化实参也要查看。
+ * chassis_set_target输入vx前进、vy左移(m/s)、wz逆时针(rad/s)；OPS导航统一从StartTask04调用。
+ */
 #include "chassis.h"
 
 #include <math.h>

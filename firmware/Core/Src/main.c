@@ -1,3 +1,11 @@
+/*
+ * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
+ * 启动调参入口：main中的ops_nav_configure_hold_test(x,y)，单位m，选择KEY后的绝对保持目标。
+ * 也可在同一启动位置改调ops_nav_gyro_straight_y/x(speed,duration_ms)，速度m/s、时间ms；最后一次配置生效。
+ * 是否启用KEY测试由robot_control_config.h的CPI_OPS_KEY_Y10CM_TEST控制，配置目标本身不立即驱动电机。
+ * 按键消抖HAL_Delay(20)、启动等待300ms；CHASSIS_LOOP_DT_S/CHASSIS_FORWARD_SPEED为历史定义，是否生效以调用为准。
+ * SystemClock_Config内PLL和总线分频属于硬件配置，USB依赖48MHz；不是运动调参项，本次不修改。
+ */
 /* USER CODE BEGIN Header */
 /**
   ******************************************************************************

@@ -1,3 +1,9 @@
+/*
+ * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
+ * 本头文件无独立可调常量；OPS_PI为数学常量。OpsGeometry的标定输入由ops_geometry传入，源头为ops_config.h。
+ * 几何角度实参为度、轮径/位置为mm、ppr为count/rev；OpsPose内部x_mm/y_mm为mm、yaw为rad。
+ * OpsImuParser.good/bad/yaw_raw等是SDK反馈，不能作为航向目标修改；对外14字节协议布局不属于调参。
+ */
 #ifndef OPS_CORE_H
 #define OPS_CORE_H
 #include <stdint.h>

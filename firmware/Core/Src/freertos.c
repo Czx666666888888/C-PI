@@ -1,3 +1,18 @@
+/*
+ * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
+ * 任务周期：StartTask02底盘osDelay(2)ms，CHASSIS_LOOP_DT_S=0.002s用于更新；两者需配套考虑调度误差。
+ * StartTask04导航/历史遥控osDelay(10)ms，唯一调用chassis_set_target的目标任务；MAIN_Task通信2ms，OLED刷新50ms。
+ * osThreadDef的priority/stack为任务优先级/栈容量配置(栈单位按CMSIS-RTOS实现)，不是车速；增大缓冲需留意任务栈。
+ * StartTask02的chassis_set_heading_hold_gain(3.0)/rotation_hold_gain(1.5)会覆盖底盘默认增益，OPS分支关闭BMI088航向反馈。
+ * REMOTE_CH_*为0起算通道；REMOTE_SIGN_*方向；REMOTE_MAX_VX/VY(m/s)、MAX_WZ(rad/s)、DEADZONE归一化死区及LINK_TIMEOUT_MS仅历史遥控分支生效。
+ * REMOTE_THROTTLE_MIN/RANGE/DEADZONE为油门原始计数；REMOTE_MODE_THRESHOLD、TOWER_GRIP_*_TH及MOTOR6_SW_*_TH为拨杆原始阈值。
+ * TOWER_LIFT_MAX_RPM/ACC_RPMPS、DIR_UP/DOWN控制升降；TOWER_ROTATE_MAX_RPM/SIGN控制6020方向和速度。
+ * TOWER_HOLD_ANGLE_KP(RPM/count)、HOLD_DAMP(RPM/RPM)、HOLD_MAX_SPEED(RPM)、HOLD_ERR_MAX(count)控制塔吊锁位。
+ * TOWER_GRIP_ANGLE_LOW/MID/HIGH为舵机角度(度)；MOTOR6_SLOW_RPM/ACC_RPMPS/MAX_CURRENT_MA及DIR_FWD/REV为6号电机参数。
+ * TOWER_LIFT_MOTOR_ADDR/MOTOR6_ADDR为设备地址，需与实物一致；不能当速度参数。塔吊/遥控在OPS启用时受现有分支屏蔽。
+ * CHASSIS_FORWARD_SPEED=0.25m/s和蓝色动作1000ms上限仅历史颜色动作；不是当前OPS目标速度。
+ * MAIN_Task的pi_filter_config_t取CPI_PI_IMAGE_*的一半和CPI_PI_CLUSTER_RADIUS_PX，图像/滤波值统一在robot_control_config.h改。
+ */
 /* USER CODE BEGIN Header */
 /**
   ******************************************************************************

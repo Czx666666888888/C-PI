@@ -1,3 +1,15 @@
+/*
+ * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
+ * TARGET_TIMEOUT_MS/CONTROL_TIMEOUT_MS：旧TARGET接收/控制最大年龄(ms)；HEARTBEAT_TIMEOUT_MS：心跳失联时间(ms)。
+ * STATUS_INTERVAL_MS：状态回传间隔(ms)；QR_TIMEOUT_MS：二维码新鲜度(ms)；TASK_ACK_TIMEOUT_MS：任务应答等待(ms)。
+ * FILTER_WINDOW_MS/FILTER_SAMPLE_MS：旧TARGET共识窗口/采样间隔(ms)，FILTER_SIZE为样本容量；定位滤波另用robot_control_config.h中的LOC参数。
+ * KEY_DEBOUNCE_MS/KEY_DOUBLE_CLICK_MS/KEY_SHORT_PRESS_MS：消抖/双击间隔/短按最长时间(ms)。
+ * RX_SIZE/ACK_SIZE为接收槽/ACK队列容量，依赖现有环形索引范围；MAX_FRAME_SIZE随PI_QR_TEXT_MAX计算，不是任意帧长开关。
+ * pi_link_configure_filter的max_abs_dx/max_abs_dy/cluster_radius单位与Pi偏差一致，当前配置为px；图像与定位半径在robot_control_config.h改。
+ * OLED轮播now/1000U为每秒切页；8行、每行21字符及22字节含结尾是屏幕/接口布局约束，修改须同步调用方。
+ * g_pi_task_request写0停止视觉、1二维码、2色块、3圆环，消费后恢复0xFF；这是视觉任务切换，不是底盘急停。
+ * 帧头A5 5A、版本1、消息号、seq/len字段和CRC16为两端协议固定值；更改须同步Pi，不能作为滤波调参。
+ */
 #include "pi_link.h"
 #include "robot_control_config.h"
 #include "usb_cpi.h"

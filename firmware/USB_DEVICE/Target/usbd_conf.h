@@ -1,3 +1,9 @@
+/*
+ * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
+ * 本文件是项目USB适配配置，非底盘调参入口；USBD_DEBUG_LEVEL控制日志，接口/配置/类数量须匹配CDC描述符。
+ * usbd_conf.c内USB中断优先级、FIFO容量和端点配置受FreeRTOS中断上限及USB库约束；PA11/PA12、VBUS感测为当前硬件配置。
+ * USBD_SELF_POWERED/LPM和字符串容量见usbd_conf.h，修改须同步描述符及实际供电；本次只补说明，不改USB库或引脚。
+ */
 #ifndef CPI_USBD_CONF_H
 #define CPI_USBD_CONF_H
 #include "stm32f4xx_hal.h"

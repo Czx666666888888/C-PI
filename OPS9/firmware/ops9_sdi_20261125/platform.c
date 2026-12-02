@@ -1,3 +1,12 @@
+/*
+ * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
+ * 定位方向/PPR/保护阈值统一读ops_config.h；本文件处理硬件，不另设轮径增益。
+ * imu_set_baud(baud)实参为bit/s，启动115200且可自动扫描；USART2对C板固定115200 8N1，修改须同步C板USART1。
+ * rx1[512]/rx2[128]/tx2[1024]为字节环形缓冲，索引回绕使用配套掩码，改容量必须同步所有索引运算。
+ * IWDG分频6、重装625约4s(取决于LSI)，SysTick 1ms；时钟HSE成功72MHz、回退64MHz，baud按实际时钟计算。
+ * STEP/DIR/INDEX引脚及反相后采样逻辑、定时器计数和中断优先级是电路约束，本次不调整。
+ * OPS_DEBUG暂停冻结看门狗/参考定时器；暂停时转轮无法可靠测量方向，冻结不是计数校准。
+ */
 #include "platform.h"
 #include "ops_config.h"
 #include <string.h>

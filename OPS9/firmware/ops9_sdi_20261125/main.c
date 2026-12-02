@@ -1,3 +1,13 @@
+/*
+ * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
+ * 主要参数统一在ops_config.h：轮径(mm)、PPR、计数符号、轴向角(度)、轮子偏置(mm)、超时和报告周期(ms)。
+ * imu_bauds[]是HWT101自动扫描波特率候选，未收到IMU每1200ms切换；失联5000ms后可重启扫描，外发串口固定在platform.c配置。
+ * text_mode初值OPS_DEBUG：debug默认文本、product默认14字节二进制；!TEXT/!BIN可运行切换，调试文本不能送入C板二进制接收。
+ * !ZERO重设软件原点；旧安装命令0x30..33会改变轴向，日常安装默认应改ops_config.h且与C板坐标一致。
+ * output[512]/line[64]为文本缓冲，调整须同步长度限制；LED正常/故障半周期500/100ms仅是显示。
+ * OPS_DEBUG的外接脉冲自检有100脉冲/方向、2ms电平间隔等固定测试激励，不是正常定位调参；本次不执行测试。
+ * snap/imu/pose/valid/app_fault为实时监视状态，不直接写作校准值；官方SDK yaw_raw换算和协议编码在ops_core.c。
+ */
 #include "ops_config.h"
 #include "platform.h"
 #include "ops_core.h"

@@ -1,3 +1,18 @@
+/*
+ * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
+ * POSE_TIMEOUT_MS：位姿过期时间(ms)；PARTIAL_TIMEOUT_MS：半帧字节间隔超时(ms)；RX_SIZE：接收槽数，须保持环形索引约束。
+ * POSITION_TOLERANCE_M：到位距离(m)；MIN_TRANSLATION_MPS：低速纠偏下限(m/s)，需配合chassis.c停车死区。
+ * ops_nav_step内位置比例为1/s(vx_world=ex、vy_world=ey)，航向比例2/s(limit(2*ea,...))，修改航向需同时看定时直行分支。
+ * 航向到位2度，平移允许航向误差15度；稳定到位200ms且至少两帧更新。这些是函数内字面量，不是另有同名宏。
+ * submit_absolute：绝对目标默认限速1m/s、限角速1rad/s、超时10000ms；调试邮箱初值与此独立，不能只改邮箱初值。
+ * valid_request/gyro_straight：允许速度0.02..2m/s、角速0.05..1rad/s、持续500..60000ms；绝对XY限±100m，相对平移限5m、转角±180度。
+ * g_ops_goal：目标x_m/y_m(m)、yaw_deg(度)、max_speed_mps(m/s)、max_wz_radps(rad/s)、timeout_ms(ms)、hold_position(0/1)。
+ * 调试下发先填字段/command，最后递增request_id；command=2停止。g_ops_pose/g_ops_nav是反馈状态，不是调参入口。
+ * KEY等待5000ms，定位稳定200ms/两帧；延迟启动等待2000ms；定时直行角速上限0.3rad/s，目标/时长由main配置。
+ * ops_nav_motion_permitted的40ms是控制更新超时；运动跳变界限为0.05+3*dt(m)、0.15+8*dt(rad)，dt为秒。
+ * OPS世界+Y前进、+X向左、逆时针yaw为正；输出车体vx前进/vy左移。14字节帧、0x5c、CRC8是协议常量，不作调参。
+ * 导航限速之后还经过chassis.c速度环/轮速限制，不能把导航上限当成实测车速。
+ */
 #include "ops_navigation.h"
 #include "stm32f4xx.h"
 #include "FreeRTOS.h"

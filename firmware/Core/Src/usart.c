@@ -1,3 +1,10 @@
+/*
+ * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
+ * 本文件没有独立导航增益；CPI_OPS_NAV_ENABLE在robot_control_config.h选择USART1的OPS/历史CRSF接收。
+ * USART1 OPS为115200 8N1，须与OPS platform.c的USART2一致；历史CRSF波特率不同，不能同时接入。
+ * USART3接收接口保留但当前Pi使用USB CDC，MAIN_Task不启动此串口；DBUS不能按普通TTL接线。
+ * 初始化中的BaudRate/引脚/中断优先级属于外设配置，调整需双方和硬件一致，本次不改。
+ */
 /* USER CODE BEGIN Header */
 /**
   ******************************************************************************

@@ -1,3 +1,10 @@
+/*
+ * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
+ * 运行目标参数在ops_nav_command_t/g_ops_goal：x_m/y_m、forward_m/left_m为m，yaw_deg/delta_yaw_deg为度。
+ * max_speed_mps为m/s，max_wz_radps为rad/s，timeout_ms为ms，hold_position=1持续保持；有效范围和默认值见ops_navigation.c顶部。
+ * command选择动作，request_id最后递增才提交；反馈结构的valid/state/frames/error不是配置参数。
+ * move_to/hold_at使用实现中的默认限速；启动模式/目标由main.c配置，KEY开关见robot_control_config.h。
+ */
 #ifndef OPS_NAVIGATION_H
 #define OPS_NAVIGATION_H
 #include <stdint.h>
