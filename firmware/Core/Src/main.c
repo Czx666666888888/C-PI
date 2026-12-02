@@ -1,9 +1,9 @@
 /* ===== 实际可调参数区：修改下面的值即可生效；保持现有初值 ===== */
 #define BOOT_STRAIGHT_SPEED_MPS 0.2f /* 四向定时动作速度大小，m/s；方向由所调函数决定 */
 #define BOOT_STRAIGHT_DURATION_MS 3000U /* 直行持续时间，ms；到时停车 */
-/* 以下BOOT_HOLD_X/Y为位置保持备用值，本轮定时直行不使用。 */
-#define BOOT_HOLD_X_M 0.0f /* KEY保持目标X，m，世界+X向左 */
-#define BOOT_HOLD_Y_M 1.0f /* KEY保持目标Y，m，世界+Y前进 */
+/* 当前OPS保持测试：绝对世界坐标X=0.10m、Y=0，起步航向保持。 */
+#define BOOT_HOLD_X_M 0.10f /* KEY保持目标X，m，世界+X向左 */
+#define BOOT_HOLD_Y_M 0.0f /* KEY保持目标Y，m，世界+Y前进 */
 #define BOOT_KEY_DEBOUNCE_MS 20 /* 启动按键消抖，ms */
 #define BOOT_SETTLE_MS 300 /* 启动等待，ms */
 #define CHASSIS_LOOP_DT_S      0.002f /* 底盘更新dt，s；与底盘任务周期同步 */
@@ -190,7 +190,7 @@ int main(void)
   OLED_Init();                                              /* 2.42吋 OLED 初始化 (PF1/PF0 软件 I2C) */
   init_vrefint_reciprocal();                                /* ADC 内部基准电压校准 */
   ist8310_init_status = ist8310_init();                     /* IST8310 磁力计初始化 (I2C3, DRDY PG3), 保存返回值 */
-#if !CPI_CHASSIS_STRAIGHT_TEST
+#if !CPI_CHASSIS_STRAIGHT_TEST && !CPI_OPS_NAV_ENABLE
   bmi088_init_status = BMI088_init();                       /* BMI088 陀螺仪+加速度计初始化 (SPI1, CS=PA4/PB0), 保存返回值 */
 #endif
   /* USER CODE END 2 */
@@ -199,6 +199,9 @@ int main(void)
   /* 非阻塞提交一次：底盘/OPS就绪后前进，定时和航向保持在chassis.c中执行。
    * 后退/左移/右移改用chassis_backward_for/left_for/right_for，不同时提交多个动作。 */
   (void)chassis_forward_for(BOOT_STRAIGHT_SPEED_MPS, BOOT_STRAIGHT_DURATION_MS);
+#elif CPI_OPS_NAV_ENABLE && CPI_OPS_KEY_Y10CM_TEST
+  /* KEY后等待底盘/新鲜OPS，由StartTask04内的ops_nav_hold_at提交一次持续保持目标。 */
+  (void)ops_nav_configure_hold_test(BOOT_HOLD_X_M, BOOT_HOLD_Y_M);
 #endif
 
   /* Call init function for freertos objects (in cmsis_os2.c) */

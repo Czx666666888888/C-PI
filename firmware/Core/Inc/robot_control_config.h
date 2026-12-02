@@ -1,9 +1,9 @@
 /* 实际编译参数见下方宏定义；运行调用参数及默认值在对应.c文件顶部。 */
 #ifndef ROBOT_CONTROL_CONFIG_H
 #define ROBOT_CONTROL_CONFIG_H
-/* 1：KEY后直接用chassis_forward测试3秒，运动链不调用OPS导航；0：恢复原任务分支。 */
+/* 1：四向定时底盘测试；0：使用OPS导航分支（当前KEY启动绝对XY持续保持）。 */
 #ifndef CPI_CHASSIS_STRAIGHT_TEST
-#define CPI_CHASSIS_STRAIGHT_TEST 1
+#define CPI_CHASSIS_STRAIGHT_TEST 0
 #endif
 
 /* Latest Pi USB communication/filter parameters; pixel errors are already centre-relative. */
