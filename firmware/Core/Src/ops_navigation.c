@@ -5,8 +5,8 @@
 #define POSITION_TOLERANCE_M 0.005f /* 位置到位容差，m */
 #define MIN_TRANSLATION_MPS 0.02f /* above the existing chassis 0.01m/s stop deadband */
 #define NAV_POSITION_KP 1.0f /* 位置比例，1/s */
-#define NAV_X_CORRECTION_SIGN (-1.0f) /* X位置纠偏试验方向；+1原方向，-1反转，不交换XY轴 */
-#define NAV_Y_CORRECTION_SIGN (-1.0f) /* Y位置纠偏试验方向；+1原方向，-1反转，实机UNVERIFIED */
+#define NAV_X_CORRECTION_SIGN (1.0f) /* +1 follows target error */
+#define NAV_Y_CORRECTION_SIGN (1.0f) /* +1 follows target error */
 #define NAV_YAW_KP 2.0f /* 航向比例，1/s */
 #define NAV_YAW_TOLERANCE_DEG 2.0f /* 到位航向容差，度 */
 #define NAV_TRANSLATION_YAW_LIMIT_DEG 15.0f /* 允许平移的最大航向误差，度 */
@@ -379,11 +379,10 @@ void ops_nav_step(uint32_t now, uint8_t ready, float *vx, float *vy, float *wz) 
     else if(speed>POSITION_TOLERANCE_M && speed<MIN_TRANSLATION_MPS) {
         vx_world*=MIN_TRANSLATION_MPS/speed; vy_world*=MIN_TRANSLATION_MPS/speed;
     }
-    /* Reported frame is +X left, +Y forward, physical yaw CCW positive.
-     * C-board body command is vx forward, vy left. Do not use R(+yaw) XY here. */
+    /* Navigation mapping: -X forward, +Y left; preserve OPS yaw compensation. */
     s=sinf(g_ops_pose.yaw_rad); c=cosf(g_ops_pose.yaw_rad);
-    *vx=s*vx_world+c*vy_world;
-    *vy=c*vx_world-s*vy_world;
+    *vx=-c*vx_world+s*vy_world;
+    *vy=s*vx_world+c*vy_world;
 done:
     g_ops_nav.vx_forward_mps=*vx; g_ops_nav.vy_left_mps=*vy; g_ops_nav.wz_ccw_radps=*wz;
 }
