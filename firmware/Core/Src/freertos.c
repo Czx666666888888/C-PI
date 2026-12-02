@@ -1,4 +1,5 @@
 /* ===== 实际可调参数区：修改下面的值即可生效；保持现有初值 ===== */
+#define STRAIGHT_HEADING_WZ_LIMIT_RADPS 0.1f /* OPS航向纠偏角速上限，rad/s */
 #define CHASSIS_LOOP_DT_S      0.002f /* 底盘更新dt，s；与底盘任务周期同步 */
 #define CHASSIS_FORWARD_SPEED  0.25f /* 历史蓝色动作速度，m/s */
 
@@ -447,8 +448,10 @@ void StartTask02(void const * argument)
   chassis_init();
 
 #if CPI_CHASSIS_STRAIGHT_TEST
-  /* 直接底盘测试仅使用轮速反馈，禁用陀螺/OPS航向纠偏。 */
+  /* 航向来自OPS/HWT101，BMI088不初始化、不读取，角速度环仍使用轮速反馈。 */
   chassis_set_gyro_yaw_enable(false);
+  chassis_set_heading_hold_gain(TASK_HEADING_KP);
+  chassis_set_heading_hold_limit(STRAIGHT_HEADING_WZ_LIMIT_RADPS);
 #elif CPI_OPS_NAV_ENABLE
   /* OPS yaw owns heading correction; do not sample/calibrate BMI088 for motion. */
   chassis_set_gyro_yaw_enable(false);
@@ -579,14 +582,17 @@ void StartTask04(void const * argument)
 {
   /* USER CODE BEGIN StartTask04 */
 #if CPI_CHASSIS_STRAIGHT_TEST
-  /* 独占目标写入：本分支不调用ops_nav_*，也不执行历史遥控/颜色底盘动作。 */
+  /* 独占目标写入：本分支只取OPS航向，不执行OPS导航或历史遥控/颜色底盘动作。 */
   g_control_mode = CONTROL_MODE_AUTO;
   g_tower_mode_active = 0U;
   chassis_set_external_pose_control(false);
   for (;;)
   {
+    OPS_UART_ServiceReceive();
+    (void)ops_nav_receive_pose(HAL_GetTick()); /* 只收帧/CRC/新鲜度，不执行导航。 */
     taskENTER_CRITICAL();
-    chassis_straight_test_poll(HAL_GetTick(), g_chassis_ready);
+    chassis_set_heading_feedback(g_ops_pose.yaw_rad, g_ops_pose.rx_tick, g_ops_pose.valid);
+    chassis_straight_test_poll(HAL_GetTick(), (uint8_t)(g_chassis_ready && g_ops_pose.valid));
     taskEXIT_CRITICAL();
     osDelay(TASK_NAV_PERIOD_MS);
   }

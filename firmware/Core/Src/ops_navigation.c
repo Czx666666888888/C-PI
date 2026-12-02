@@ -278,16 +278,11 @@ static void parse(rx_item_t item) {
         do { --used; memmove(frame,frame+1,used); } while(used && frame[0]!=0x5cU);
     }
 }
-/* 导航唯一计算入口：先收帧及处理请求，再算位置/航向纠偏，输出车体系vx前进、vy左移(m/s)、wz逆时针(rad/s)。
- * 调用者StartTask04将输出交给原chassis_set_target；本函数不直接发送CAN。 */
-void ops_nav_step(uint32_t now, uint8_t ready, float *vx, float *vy, float *wz) {
+/* 仅处理串口帧、CRC和新鲜度；不读目标邮箱、不生成运动命令。
+ * 与ops_nav_step共用原接收实现；仍只允许StartTask04调用。 */
+uint8_t ops_nav_receive_pose(uint32_t now) {
     uint16_t budget=RX_SIZE;
     rx_item_t item;
-    ops_nav_command_t request;
-    float ex,ey,ea,s,c,vx_world,vy_world,speed;
-    uint32_t id;
-    control_tick=now;
-    *vx=*vy=*wz=0.0f;
     if(seen_fault_epoch!=rx_fault_epoch) {
         taskENTER_CRITICAL();
         g_ops_nav.rx_errors+=rx_fault_epoch-seen_fault_epoch;
@@ -299,6 +294,17 @@ void ops_nav_step(uint32_t now, uint8_t ready, float *vx, float *vy, float *wz) 
     while(budget-- && pop(&item)) parse(item);
     g_ops_pose.age_ms=have_pose ? (uint32_t)(now-g_ops_pose.rx_tick) : 0xffffffffU;
     g_ops_pose.valid=(uint8_t)(have_pose && streak>=NAV_STABLE_FRAMES && g_ops_pose.age_ms<=POSE_TIMEOUT_MS);
+    return g_ops_pose.valid;
+}
+/* 导航唯一计算入口：先收帧及处理请求，再算位置/航向纠偏，输出车体系vx前进、vy左移(m/s)、wz逆时针(rad/s)。
+ * 调用者StartTask04将输出交给原chassis_set_target；本函数不直接发送CAN。 */
+void ops_nav_step(uint32_t now, uint8_t ready, float *vx, float *vy, float *wz) {
+    ops_nav_command_t request;
+    float ex,ey,ea,s,c,vx_world,vy_world,speed;
+    uint32_t id;
+    control_tick=now;
+    *vx=*vy=*wz=0.0f;
+    (void)ops_nav_receive_pose(now);
     if(running && (!g_ops_pose.valid || !ready)) stop(OPS_NAV_LINK_LOST);
     id=g_ops_goal.request_id;
     if(id!=g_ops_nav.ack_id) {

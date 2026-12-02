@@ -1,4 +1,5 @@
 /* ===== 实际可调参数区：修改下面的值即可生效；保持现有初值 ===== */
+#define CHASSIS_HEADING_TIMEOUT_MS 150U /* 外部航向过期时间，ms；与OPS接收超时同步 */
 #ifndef CHASSIS_REVERSE_REAR_MOTORS
 #define CHASSIS_REVERSE_REAR_MOTORS (1) /* 选择现有电机命令/反馈方向表，1或0 */
 #endif
@@ -65,7 +66,7 @@ static bool g_pid_enable = true;
 static float g_heading_kp = 3.0f;        /* 航向保持 P 增益(可调) */
 static float g_heading_ki = 0.8f;        /* 航向保持 I 增益(消除横移稳态偏航角, 不宜过大) */
 static float g_heading_i_limit = 0.6f;   /* 航向积分限幅(rad/s 量级, 防风up) */
-static float g_heading_wz_limit = 0.0f;  /* 航向保持 wz 输出限幅(rad/s), 平移时彻底禁用航向保持 */
+static float g_heading_wz_limit = 0.0f; /* 默认关闭，测试模式显式配置非零限幅(rad/s) */
 static float g_pos_hold_kp = 1.5f;       /* 位置误差→速度 的 P 增益(可调) */
 static float g_pos_kp_xy    = 1.5f;
 static float g_pos_kp_theta = 2.5f;
@@ -100,6 +101,8 @@ static float g_target_vy = 0.0f;
 static float g_target_wz = 0.0f;
 
 
+static bool g_external_heading_enable, g_external_heading_valid;
+static uint32_t g_external_heading_tick;
 static bool g_external_pose_control = false;
 static bool g_motor_enabled = false;
 
@@ -417,6 +420,20 @@ void chassis_set_heading_hold_gain(float kp)
     g_heading_kp = absf(kp);
 }
 
+/* 只更新实测航向，起步目标由set_target的平移边沿锁存，不能每帧覆盖目标。 */
+void chassis_set_heading_feedback(float yaw_rad, uint32_t tick, uint8_t valid)
+{
+    g_external_heading_enable = true;
+    g_external_heading_valid = (valid != 0U);
+    g_external_heading_tick = tick;
+    if (g_external_heading_valid) g_heading = wrap_pi(yaw_rad);
+}
+
+void chassis_set_heading_hold_limit(float max_wz_radps)
+{
+    g_heading_wz_limit = absf(max_wz_radps);
+}
+
 void chassis_set_rotation_hold_gain(float kp)
 {
     g_pos_hold_kp = absf(kp);
@@ -547,6 +564,14 @@ void chassis_update(float dt_s)
 	}
 #endif
 
+	/* 外部航向过期或接收无效时，只归零目标；不启用BMI088，不自动产生新运动。 */
+	if (g_external_heading_enable && (!g_external_heading_valid ||
+	    (uint32_t)(HAL_GetTick() - g_external_heading_tick) > CHASSIS_HEADING_TIMEOUT_MS))
+	{
+		g_target_vx = g_target_vy = g_target_wz = 0.0f;
+		vx_cmd = vy_cmd = wz_cmd = 0.0f;
+	}
+
 	if (g_tower_mode_active)
 	{
 		/* 塔吊模式: 底盘任务完全不碰 CAN(回包轮询+轮速指令), 让 TOWER_Task 独占总线 */
@@ -606,15 +631,10 @@ void chassis_update(float dt_s)
 
 	/* wz 目标: 直线/平移(wz≈0)时用航向保持(角度闭环), 旋转时用原始目标 */
 	wz_target = g_target_wz;
-	if (!g_external_pose_control && g_gyro_yaw_enable && absf(g_target_wz) < CHASSIS_MOTION_DEADBAND)
+	if (!g_external_pose_control && (g_gyro_yaw_enable || g_external_heading_enable) && absf(g_target_wz) < CHASSIS_MOTION_DEADBAND)
 	{
-		/* PI 航向保持: P 快速纠偏, I 消除横移稳态偏航角(把车拉回锁存航向, 不残留偏角)。
-		   wz 输出必须限幅(±g_heading_wz_limit): 麦轮横移时, wz 项在后轮上与 vy 项
-		   一正一负相互抵消, 若 wz 过大(曾达 -1.92 rad/s)会把后轮横移目标吃到接近 0,
-		   后轮不转→只剩前轮推横移→更偏转→wz 更大, 形成恶性循环。
-		   实测: 只要航向保持还输出哪怕 0.05 rad/s 的 wz, 就会制造 ~2.4 RPM 前后轮差,
-		   让车横移时划弧线(左移逆时针/右移顺时针)。故平移时彻底禁用(限 0), 四轮目标
-		   纯对称, 偏航完全靠"四轮速度一致(单轮 PI 拉平)"来预防, 不再用 wz 硬掰。 */
+		/* BMI088模式用积分航向；直接测试用OPS/HWT101实测航向。
+		 * 目标只在起步锁存；纠偏受g_heading_wz_limit限制，测试为0.1rad/s。 */
 		float heading_err = wrap_pi(g_target_heading - g_heading);
 		g_heading_integral = clampf(g_heading_integral + heading_err * dt_s,
 		                            -g_heading_i_limit, g_heading_i_limit);
@@ -665,10 +685,8 @@ void chassis_update(float dt_s)
 	vy_cmd = clampf(vy_cmd, -g_max_vy, g_max_vy);
 	wz_cmd = clampf(wz_cmd, -g_max_wz, g_max_wz);
 
-	/* 平移态最终 wz 限幅: 航向保持的 wz_target 已限 0.05, 但 wz 环 PID 会再叠加
-	   (out_limit 1.2), 使 wz_cmd 仍可达 ~2.0 rad/s、又吃掉后轮横移目标。
-	   向左偏转更严重(质心偏移)时 wz 顶得更高, 故向左后轮仍不转; 这里平移时统一限幅。 */
-	if (!g_external_pose_control && g_gyro_yaw_enable && absf(g_target_wz) < CHASSIS_MOTION_DEADBAND)
+	/* 角速度反馈环还会叠加修正，平移时再次限制最终角速。 */
+	if (!g_external_pose_control && (g_gyro_yaw_enable || g_external_heading_enable) && absf(g_target_wz) < CHASSIS_MOTION_DEADBAND)
 	{
 		wz_cmd = clampf(wz_cmd, -g_heading_wz_limit, g_heading_wz_limit);
 	}

@@ -22,6 +22,9 @@ typedef struct
 void chassis_init(void);
 void chassis_set_gyro_yaw_enable(bool enable);  /* 使能/关闭陀螺仪偏航闭环 */
 void chassis_set_heading_hold_gain(float kp);    /* 航向保持 P 增益 (rad/s per rad) */
+/* 外部航向：yaw为rad、tick为接收时刻ms，valid=0立即撤销有效性；调用者应与目标写入同步。 */
+void chassis_set_heading_feedback(float yaw_rad, uint32_t tick, uint8_t valid);
+void chassis_set_heading_hold_limit(float max_wz_radps); /* 纠偏角速限制，rad/s，0关闭 */
 void chassis_set_rotation_hold_gain(float kp);   /* 自转中心保持 P 增益 (m/s per m) */
 /* 统一速度目标接口：前进vx、左移vy、逆时针wz；遥控与OPS复用，禁止两个任务同时抢写。 */
 void chassis_set_target(float vx_mps, float vy_mps, float wz_radps);

@@ -112,11 +112,11 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
   */
 /* 直接底盘测试：main登记一次，StartTask04在底盘ready后周期调用下面函数。
  * 只用chassis.c的chassis_forward：车体前进0.2m/s，持续3000ms后发0停车。
- * 使用现有车体/轮速闭环，不用OPS位姿、HWT101纠偏或XY位置保持。
+ * 使用车体/轮速闭环及OPS回传的HWT101航向保持；不调用OPS运动导航，不做XY位置保持。
  * 不在main中阻塞等待3秒：CAN及chassis_update要等FreeRTOS任务启动后运行。
  */
 #if CPI_CHASSIS_STRAIGHT_TEST
-volatile uint32_t g_chassis_straight_test_state; /* 0等ready、1运行、2结束、3中止 */
+volatile uint32_t g_chassis_straight_test_state; /* 0等底盘/OPS、1运行、2结束、3中止 */
 static uint32_t chassis_straight_started_at;
 
 static void chassis_straight_test_init(void)
@@ -227,7 +227,9 @@ int main(void)
   OLED_Init();                                              /* 2.42吋 OLED 初始化 (PF1/PF0 软件 I2C) */
   init_vrefint_reciprocal();                                /* ADC 内部基准电压校准 */
   ist8310_init_status = ist8310_init();                     /* IST8310 磁力计初始化 (I2C3, DRDY PG3), 保存返回值 */
+#if !CPI_CHASSIS_STRAIGHT_TEST
   bmi088_init_status = BMI088_init();                       /* BMI088 陀螺仪+加速度计初始化 (SPI1, CS=PA4/PB0), 保存返回值 */
+#endif
   /* USER CODE END 2 */
 
 #if CPI_CHASSIS_STRAIGHT_TEST

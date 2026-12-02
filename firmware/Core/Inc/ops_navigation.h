@@ -50,6 +50,8 @@ extern volatile ops_nav_debug_t g_ops_nav;
 uint8_t ops_nav_configure_hold_test(float x_m, float y_m);
 uint8_t ops_nav_gyro_straight_y(float speed_mps, uint32_t duration_ms);
 uint8_t ops_nav_gyro_straight_x(float speed_mps, uint32_t duration_ms);
+/* 只接收/校验位姿；不执行到点、直行或目标邮箱；仅StartTask04调用。 */
+uint8_t ops_nav_receive_pose(uint32_t now);
 void ops_nav_rx_byte_isr(uint8_t byte, uint32_t tick);
 void ops_nav_rx_error_isr(void);
 uint8_t ops_nav_motion_permitted(uint32_t now);
