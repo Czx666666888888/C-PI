@@ -1,11 +1,4 @@
-/*
- * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
- * 本文件无独立常规标定宏；ops_geometry实参a/b为度、rx/ry/dia为mm、ppr为上升沿计数/圈，由main/ops_config.h传入。
- * OpsGeometry.yaw_xy_sign由应用设置；mm1/mm2=pi*直径/PPR，lever由轮子偏置推导，调整标定入口而非改这些计算结果。
- * ops_integrate中fabs(det)<0.1为几何退化拒绝界限，half<0.0001rad为小角数值分支，属于算法数值条件，本次不改。
- * HWT101普通协议/SDK地址0x50、0x55/0x53角度帧、11字节和校验为设备协议；OPS帧0x5c/14字节/CRC8为两端固定协议。
- * ops_packet内部mm乘0.001转m，yaw保持rad；这些是单位换算，不是调参增益。
- */
+/* 本文件无独立运行调参块；参数由配置头文件或调用者传入，协议/硬件常量保持原位。 */
 #include "ops_core.h"
 #include <math.h>
 #include <string.h>

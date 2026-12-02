@@ -1,12 +1,10 @@
-/*
- * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
- * PI_QR_TEXT_MAX：二维码UTF-8最大字节数(非汉字个数)；PI_OBJECT_MAX：每类目标容量，改动须同步Pi协议上限及帧/存储容量。
- * pi_filter_config_t：max_abs_dx/max_abs_dy为允许偏差绝对值、cluster_radius为共识半径，单位由发送方约定，当前px。
- * g_pi_task_request=0/1/2/3切换视觉STOP/QR/BLOCK/RING；不是底盘速度指令，其他g_pi_*为反馈/诊断。
- * 消息号/任务码、序号宽度、结构字段语义为协议约定；超时与按键时序在pi_link.c，图像/定位滤波宏在robot_control_config.h。
- */
+/* 实际编译参数见下方宏定义；运行调用参数及默认值在对应.c文件顶部。 */
 #ifndef PI_LINK_H
 #define PI_LINK_H
+
+/* 通信容量参数，修改须与Pi及帧容量同步。 */
+#define PI_QR_TEXT_MAX 240U
+#define PI_OBJECT_MAX 8U
 
 #include <stdint.h>
 
@@ -36,8 +34,6 @@ typedef struct {
     uint32_t target_count;   /* valid TARGET frames */
 } pi_rx_info_t;
 
-#define PI_QR_TEXT_MAX 240U
-#define PI_OBJECT_MAX 8U
 typedef enum { PI_TASK_STOP=0, PI_TASK_QR=1, PI_TASK_BLOCK=2, PI_TASK_RING=3 } pi_task_code_t;
 typedef enum {
     PI_TASK_IDLE=0, PI_TASK_QUEUED, PI_TASK_WAIT_ACK, PI_TASK_ACTIVE,

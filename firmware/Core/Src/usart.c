@@ -1,10 +1,10 @@
-/*
- * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
- * 本文件没有独立导航增益；CPI_OPS_NAV_ENABLE在robot_control_config.h选择USART1的OPS/历史CRSF接收。
- * USART1 OPS为115200 8N1，须与OPS platform.c的USART2一致；历史CRSF波特率不同，不能同时接入。
- * USART3接收接口保留但当前Pi使用USB CDC，MAIN_Task不启动此串口；DBUS不能按普通TTL接线。
- * 初始化中的BaudRate/引脚/中断优先级属于外设配置，调整需双方和硬件一致，本次不改。
- */
+/* ===== 实际可调参数区：修改下面的值即可生效；保持现有初值 ===== */
+#define CBOARD_OPS_BAUD 115200U /* OPS USART1波特率，须同步F103外发UART */
+#define CBOARD_CRSF_BAUD 420000U /* 历史CRSF波特率，当前暂停 */
+#define CBOARD_USART3_BAUD 115200 /* 历史USART3波特率，当前Pi走USB */
+#define CBOARD_USART6_BAUD 115200 /* USART6波特率 */
+/* ===== 参数区结束；以下为接口依赖和实现 ===== */
+
 /* USER CODE BEGIN Header */
 /**
   ******************************************************************************
@@ -59,7 +59,7 @@ void MX_USART1_UART_Init(void)
 
   /* USER CODE END USART1_Init 1 */
   huart1.Instance = USART1;
-  huart1.Init.BaudRate = CPI_OPS_NAV_ENABLE ? 115200U : 420000U;
+  huart1.Init.BaudRate = CPI_OPS_NAV_ENABLE ? CBOARD_OPS_BAUD : CBOARD_CRSF_BAUD;
   huart1.Init.WordLength = UART_WORDLENGTH_8B;
   huart1.Init.StopBits = UART_STOPBITS_1;
   huart1.Init.Parity = UART_PARITY_NONE;
@@ -92,7 +92,7 @@ void MX_USART3_UART_Init(void)
 
   /* USER CODE END USART3_Init 1 */
   huart3.Instance = USART3;
-  huart3.Init.BaudRate = 115200;
+  huart3.Init.BaudRate = CBOARD_USART3_BAUD;
   huart3.Init.WordLength = UART_WORDLENGTH_8B;
   huart3.Init.StopBits = UART_STOPBITS_1;
   huart3.Init.Parity = UART_PARITY_NONE;
@@ -121,7 +121,7 @@ void MX_USART6_UART_Init(void)
 
   /* USER CODE END USART6_Init 1 */
   huart6.Instance = USART6;
-  huart6.Init.BaudRate = 115200;
+  huart6.Init.BaudRate = CBOARD_USART6_BAUD;
   huart6.Init.WordLength = UART_WORDLENGTH_8B;
   huart6.Init.StopBits = UART_STOPBITS_1;
   huart6.Init.Parity = UART_PARITY_NONE;

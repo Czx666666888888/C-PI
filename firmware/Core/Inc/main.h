@@ -1,8 +1,4 @@
-/*
- * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
- * 本文件没有独立运动调参项；KEY/LED/片选等_Pin和_GPIO_Port是板级引脚定义，不能作为速度/方向参数修改。
- * 启动目标在main.c；功能开关在robot_control_config.h；电机和导航参数分别在chassis.c、ops_navigation.c。
- */
+/* 本接口文件无独立调参值；实际参数集中在对应.c文件顶部，公共配置见robot_control_config.h或OPS的ops_config.h。 */
 /* USER CODE BEGIN Header */
 /**
   ******************************************************************************

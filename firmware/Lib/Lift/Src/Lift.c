@@ -1,10 +1,21 @@
-/*
- * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
- * Lift.c的LIFT_DEFAULT_PITCH_MM为丝杆每转行程(mm/rev)，MIN/MAX_MM为高度限位(mm)，MAX_RPM为转速上限。
- * ACC/DEC_RPMPS为加减速(RPM/s)，DIR_SIGN为方向，LIFT_MOTOR_ID为地址；FEEDBACK_REQ_DIV为反馈请求分频次数。
- * lift_config_t及lift_init_with_config可覆盖默认值；set_height_limit/set_motion_limit可运行调整；目标/零点/到位容差单位mm。
- * g_lift反馈、当前目标、使能和测试状态不是固定增益；塔吊遥控分支另有freertos.c中的TOWER_LIFT_*设置。
- */
+/* ===== 实际可调参数区：修改下面的值即可生效；保持现有初值 ===== */
+#define LIFT_MOTOR_ID            (5U) /* 升降电机地址 */
+#define LIFT_FEEDBACK_REQ_DIV    (2U) /* 升降反馈请求分频次数 */
+#define LIFT_DEFAULT_PITCH_MM    (2.0f) /* 丝杆导程，mm/rev */
+#define LIFT_DEFAULT_MIN_MM      (-350.0f) /* 最低高度，mm */
+#define LIFT_DEFAULT_MAX_MM      (350.0f) /* 最高高度，mm */
+#define LIFT_DEFAULT_MAX_RPM     (300.0f) /* 升降转速上限，RPM */
+#define LIFT_DEFAULT_ACC_RPMPS   (800.0f) /* 升降加速度，RPM/s */
+#define LIFT_DEFAULT_DEC_RPMPS   (800.0f) /* 升降减速度，RPM/s */
+#define LIFT_DEFAULT_DIR_SIGN    (-1) /* 升降方向符号，±1 */
+#define LIFT_MOVE_DEADBAND_MM 0.2f /* 最小有效位移，mm */
+#define LIFT_REACHED_TOL_MM 0.5f /* 默认到位容差，mm */
+#define LIFT_STOPPED_RPM 2.0f /* 判停转速阈值，RPM */
+#define LIFT_TEST_TOL_MM 1.0f /* 上下测试到位容差，mm */
+#define LIFT_START_WAIT_MS 300 /* 等待驱动开始运动，ms */
+#define LIFT_FEEDBACK_WAIT_MS 20 /* 反馈轮询等待，ms */
+/* ===== 参数区结束；以下为接口依赖和实现 ===== */
+
 #include "Lift.h"
 #include "main.h"
 
@@ -14,15 +25,6 @@
 
 #include "X_V2.h"
 
-#define LIFT_MOTOR_ID            (5U)
-#define LIFT_FEEDBACK_REQ_DIV    (2U)
-#define LIFT_DEFAULT_PITCH_MM    (2.0f)
-#define LIFT_DEFAULT_MIN_MM      (-350.0f)
-#define LIFT_DEFAULT_MAX_MM      (350.0f)
-#define LIFT_DEFAULT_MAX_RPM     (300.0f)
-#define LIFT_DEFAULT_ACC_RPMPS   (800.0f)
-#define LIFT_DEFAULT_DEC_RPMPS   (800.0f)
-#define LIFT_DEFAULT_DIR_SIGN    (-1)
 
 typedef struct
 {
@@ -135,7 +137,7 @@ static void lift_send_traj_to_target(void)
 	}
 
 	dist_mm = g_lift.target_height_mm - g_lift.height_mm;
-	if (lift_absf(dist_mm) < 0.2f)
+	if (lift_absf(dist_mm) < LIFT_MOVE_DEADBAND_MM)
 	{
 		g_lift.motion_active = 0;
 		g_lift.target_dirty = 0;
@@ -292,7 +294,7 @@ static void lift_send_relative_cmd(float delta_mm)
 		g_lift.motor_enabled = 1;
 	}
 
-	if (lift_absf(delta_mm) < 0.2f)
+	if (lift_absf(delta_mm) < LIFT_MOVE_DEADBAND_MM)
 	{
 		g_lift.motion_active = 0;
 		g_lift.target_dirty = 0;
@@ -333,9 +335,9 @@ void lift_move_up_mm(float delta_mm)
 	lift_send_relative_cmd(-d);
 
 #ifdef CMSIS_OS2_H_
-	osDelay(300);
+	osDelay(LIFT_START_WAIT_MS);
 #else
-	HAL_Delay(300); /* 等待电机实际启动 */
+	HAL_Delay(LIFT_START_WAIT_MS); /* 等待电机实际启动 */
 #endif
 
 	wait_start = HAL_GetTick();
@@ -343,15 +345,15 @@ void lift_move_up_mm(float delta_mm)
 	{
 		X_V2_Read_Sys_Params(LIFT_MOTOR_ID, S_VEL);
 #ifdef CMSIS_OS2_H_
-		osDelay(20);
+		osDelay(LIFT_FEEDBACK_WAIT_MS);
 #else
-		HAL_Delay(20); /* 等待 CAN 回包触发中断更新 speed_rpm */
+		HAL_Delay(LIFT_FEEDBACK_WAIT_MS); /* 等待 CAN 回包触发中断更新 speed_rpm */
 #endif
 		if (HAL_GetTick() - wait_start > 10000)
 		{
 			break;
 		}
-	} while (lift_absf(g_lift.speed_rpm) > 2.0f);
+	} while (lift_absf(g_lift.speed_rpm) > LIFT_STOPPED_RPM);
 }
 
 void lift_move_down_mm(float delta_mm)
@@ -362,9 +364,9 @@ void lift_move_down_mm(float delta_mm)
 	lift_send_relative_cmd(d);
 
 #ifdef CMSIS_OS2_H_
-	osDelay(300);
+	osDelay(LIFT_START_WAIT_MS);
 #else
-	HAL_Delay(300); /* 等待电机实际启动 */
+	HAL_Delay(LIFT_START_WAIT_MS); /* 等待电机实际启动 */
 #endif
 
 	wait_start = HAL_GetTick();
@@ -372,15 +374,15 @@ void lift_move_down_mm(float delta_mm)
 	{
 		X_V2_Read_Sys_Params(LIFT_MOTOR_ID, S_VEL);
 #ifdef CMSIS_OS2_H_
-		osDelay(20);
+		osDelay(LIFT_FEEDBACK_WAIT_MS);
 #else
-		HAL_Delay(20); /* 等待 CAN 回包触发中断更新 speed_rpm */
+		HAL_Delay(LIFT_FEEDBACK_WAIT_MS); /* 等待 CAN 回包触发中断更新 speed_rpm */
 #endif
 		if (HAL_GetTick() - wait_start > 10000)
 		{
 			break;
 		}
-	} while (lift_absf(g_lift.speed_rpm) > 2.0f);
+	} while (lift_absf(g_lift.speed_rpm) > LIFT_STOPPED_RPM);
 }
 
 void lift_force_move_up_mm(float delta_mm)
@@ -421,7 +423,7 @@ void lift_update(float dt_s)
 	{
 		float dist_mm = g_lift.target_height_mm - g_lift.height_mm;
 		/* 只有在有反馈且满足条件，或者使用测试状态机超时机制时才取消 active */
-		if (lift_absf(dist_mm) <= 0.5f && lift_absf(g_lift.speed_rpm) <= 2.0f && lift_has_feedback())
+		if (lift_absf(dist_mm) <= LIFT_REACHED_TOL_MM && lift_absf(g_lift.speed_rpm) <= LIFT_STOPPED_RPM && lift_has_feedback())
 		{
 			g_lift.motion_active = 0;
 		}
@@ -430,7 +432,7 @@ void lift_update(float dt_s)
 	switch ((lift_test_state_t)g_lift.test_state)
 	{
 		case LIFT_TEST_MOVING_DOWN:
-			if (lift_is_target_reached(1.0f))
+			if (lift_is_target_reached(LIFT_TEST_TOL_MM))
 			{
 				lift_move_up_mm(g_lift.test_up_mm);
 				g_lift.test_state = LIFT_TEST_MOVING_UP;
@@ -438,7 +440,7 @@ void lift_update(float dt_s)
 			break;
 
 		case LIFT_TEST_MOVING_UP:
-			if (lift_is_target_reached(1.0f))
+			if (lift_is_target_reached(LIFT_TEST_TOL_MM))
 			{
 				lift_stop();
 				g_lift.test_state = LIFT_TEST_DONE;
@@ -465,8 +467,8 @@ bool lift_is_target_reached(float tol_mm)
 {
 	float tol;
 
-	tol = (tol_mm > 0.0f) ? tol_mm : 0.5f;
-	return (lift_absf(g_lift.target_height_mm - g_lift.height_mm) <= tol) && (lift_absf(g_lift.speed_rpm) <= 2.0f);
+	tol = (tol_mm > 0.0f) ? tol_mm : LIFT_REACHED_TOL_MM;
+	return (lift_absf(g_lift.target_height_mm - g_lift.height_mm) <= tol) && (lift_absf(g_lift.speed_rpm) <= LIFT_STOPPED_RPM);
 }
 
 bool lift_has_feedback(void)

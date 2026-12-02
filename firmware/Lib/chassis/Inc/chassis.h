@@ -1,10 +1,4 @@
-/*
- * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
- * 本文件定义运行调参接口，默认值见chassis.c顶部；chassis_set_max_motion输入m/s、m/s、rad/s及单轮RPM。
- * chassis_pid_gain_t的kp/ki/kd/i_limit/out_limit用于set_pid_gains、set_wheel_pid_gains；积分/输出单位依各环控制量。
- * heading_hold_gain与rotation_hold_gain、position_gains设置内部航向/位置环增益，OPS模式是否使用见实现分支。
- * set_target速度单位m/s、m/s、rad/s；旧move_to位置m/角度rad，与OPS接口yaw_deg不同，不混用两个位置环。
- */
+/* 本接口文件无独立调参值；实际参数集中在对应.c文件顶部，公共配置见robot_control_config.h或OPS的ops_config.h。 */
 #ifndef __CHASSIS_H__
 #define __CHASSIS_H__
 

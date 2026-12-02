@@ -1,12 +1,10 @@
-/*
- * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
- * 定位方向/PPR/保护阈值统一读ops_config.h；本文件处理硬件，不另设轮径增益。
- * imu_set_baud(baud)实参为bit/s，启动115200且可自动扫描；USART2对C板固定115200 8N1，修改须同步C板USART1。
- * rx1[512]/rx2[128]/tx2[1024]为字节环形缓冲，索引回绕使用配套掩码，改容量必须同步所有索引运算。
- * IWDG分频6、重装625约4s(取决于LSI)，SysTick 1ms；时钟HSE成功72MHz、回退64MHz，baud按实际时钟计算。
- * STEP/DIR/INDEX引脚及反相后采样逻辑、定时器计数和中断优先级是电路约束，本次不调整。
- * OPS_DEBUG暂停冻结看门狗/参考定时器；暂停时转轮无法可靠测量方向，冻结不是计数校准。
- */
+/* ===== 实际可调参数区：修改下面的值即可生效；保持现有初值 ===== */
+#define OPS_EXTERNAL_BAUD 115200 /* 对C板波特率，bit/s，须同步C板USART1 */
+#define OPS_IMU_INITIAL_BAUD 115200 /* IMU初始波特率，bit/s */
+#define OPS_WATCHDOG_PRESCALER 6 /* 看门狗分频编码 */
+#define OPS_WATCHDOG_RELOAD 625 /* 看门狗重装值，当前约4s，取决于LSI */
+/* ===== 参数区结束；以下为接口依赖和实现 ===== */
+
 #include "platform.h"
 #include "ops_config.h"
 #include <string.h>
@@ -85,9 +83,9 @@ void platform_init(void)
     GPIOC->BSRR=1u<<13;pin_mode(GPIOC,13,2);
     GPIOB->BSRR=1u<<6;pin_mode(GPIOB,6,11);pin_mode(GPIOB,7,4);
     GPIOA->BSRR=1u<<2;pin_mode(GPIOA,2,11);pin_mode(GPIOA,3,4);
-    USART2->BRR=(ops_clock_hz/2+57600)/115200;
+    USART2->BRR=(ops_clock_hz/2+OPS_EXTERNAL_BAUD/2)/OPS_EXTERNAL_BAUD;
     USART2->CR1=USART_CR1_UE|USART_CR1_TE|USART_CR1_RE|USART_CR1_RXNEIE;
-    imu_set_baud(115200);
+    imu_set_baud(OPS_IMU_INITIAL_BAUD);
     timer_init(TIM1);timer_init(TIM2);
     /* EXTI0,8,10,11 use GPIOA; EXTI14,15 use GPIOB. */
     AFIO->EXTICR[0]&=~15u;AFIO->EXTICR[2]&=~(15u|15u<<8|15u<<12);
@@ -104,7 +102,7 @@ void platform_init(void)
     NVIC_SetPriority(USART2_IRQn,3);NVIC_EnableIRQ(USART2_IRQn);
     SysTick_Config(ops_clock_hz/1000);NVIC_SetPriority(SysTick_IRQn,4);
     /* ~4 s watchdog (nominal LSI). No motor/actuator outputs exist in this firmware. */
-    IWDG->KR=0x5555;IWDG->PR=6;IWDG->RLR=625;IWDG->KR=0xaaaa;IWDG->KR=0xcccc;
+    IWDG->KR=0x5555;IWDG->PR=OPS_WATCHDOG_PRESCALER;IWDG->RLR=OPS_WATCHDOG_RELOAD;IWDG->KR=0xaaaa;IWDG->KR=0xcccc;
 }
 void SysTick_Handler(void){ops_ms++;}
 void EXTI0_IRQHandler(void)

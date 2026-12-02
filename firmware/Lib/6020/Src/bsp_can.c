@@ -1,13 +1,10 @@
-/*
- * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
- * bsp_can.c的GM6020_CAN_TX_TIMEOUT_MS为发送邮箱等待上限(ms)；set_GM6020_motor_voltage的v1为协议电压指令值。
- * 接收0x208、发送0x1FF和数据位置绑定当前6020 ID；不是PID参数，调整须同步电机地址/滤波/报文布局。
- * motor_yaw_info、can_cnt、丢包计数是反馈诊断；速度/角度增益在6020_pid.c和freertos.c。
- */
+/* ===== 实际可调参数区：修改下面的值即可生效；保持现有初值 ===== */
+#define GM6020_CAN_TX_TIMEOUT_MS (2U) /* 6020发送邮箱等待上限，ms */
+/* ===== 参数区结束；以下为接口依赖和实现 ===== */
+
 #include "bsp_can.h"
 #include "stm32f4xx_hal_can.h"
 
-#define GM6020_CAN_TX_TIMEOUT_MS (2U)
 
 volatile moto_info_t motor_yaw_info;
 volatile uint16_t can_cnt;

@@ -1,9 +1,4 @@
-/*
- * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
- * chassis_can.c的CHASSIS_CAN_TX_TIMEOUT_MS为CAN邮箱等待上限(ms)，不是控制周期。
- * CHASSIS_CAN_MOTOR_NUM=4对应底盘轮数及数组长度；帧ID/扩展地址/字节比例为设备协议，须同步地址映射，不能当轮速增益调整。
- * 速度/电流/方向参数在chassis.c；g_chassis_motors和各g_can_*计数为反馈诊断，不是目标设置入口。
- */
+/* 本接口文件无独立调参值；实际参数集中在对应.c文件顶部，公共配置见robot_control_config.h或OPS的ops_config.h。 */
 #ifndef __CHASSIS_CAN_H__
 #define __CHASSIS_CAN_H__
 

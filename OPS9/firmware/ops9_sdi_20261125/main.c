@@ -1,13 +1,11 @@
-/*
- * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
- * 主要参数统一在ops_config.h：轮径(mm)、PPR、计数符号、轴向角(度)、轮子偏置(mm)、超时和报告周期(ms)。
- * imu_bauds[]是HWT101自动扫描波特率候选，未收到IMU每1200ms切换；失联5000ms后可重启扫描，外发串口固定在platform.c配置。
- * text_mode初值OPS_DEBUG：debug默认文本、product默认14字节二进制；!TEXT/!BIN可运行切换，调试文本不能送入C板二进制接收。
- * !ZERO重设软件原点；旧安装命令0x30..33会改变轴向，日常安装默认应改ops_config.h且与C板坐标一致。
- * output[512]/line[64]为文本缓冲，调整须同步长度限制；LED正常/故障半周期500/100ms仅是显示。
- * OPS_DEBUG的外接脉冲自检有100脉冲/方向、2ms电平间隔等固定测试激励，不是正常定位调参；本次不执行测试。
- * snap/imu/pose/valid/app_fault为实时监视状态，不直接写作校准值；官方SDK yaw_raw换算和协议编码在ops_core.c。
- */
+/* ===== 实际可调参数区：修改下面的值即可生效；保持现有初值 ===== */
+#define OPS_IMU_BAUD_CANDIDATES {115200,9600,38400,57600,19200,4800,230400} /* IMU扫描波特率候选，bit/s */
+#define OPS_IMU_SCAN_MS 1200 /* 扫描切换间隔，ms */
+#define OPS_IMU_RESCAN_MS 5000 /* 失联后重新扫描延迟，ms */
+#define OPS_LED_OK_MS 500 /* 正常LED半周期，ms */
+#define OPS_LED_FAULT_MS 100 /* 故障LED半周期，ms */
+/* ===== 参数区结束；以下为接口依赖和实现 ===== */
+
 #include "ops_config.h"
 #include "platform.h"
 #include "ops_core.h"
@@ -23,7 +21,7 @@ static uint32_t imu_at,imu_baud_index,imu_scan_at,report_at,binary_at,pose_at;
 static uint32_t base_count[2],app_fault;
 static uint32_t pose_imu_good,binary_imu_good;
 static float imu_previous_raw,heading,last_heading;
-static const uint32_t imu_bauds[]={115200,9600,38400,57600,19200,4800,230400};
+static const uint32_t imu_bauds[]=OPS_IMU_BAUD_CANDIDATES;
 static char output[512],line[64];
 static uint8_t line_used,line_active,command_pending;
 #define F_IMU_GAP 0x100u
@@ -184,12 +182,12 @@ static void receive_imu(void)
             imu_at=ops_ms;
         }
     }
-    if(!imu_seen && ops_ms-imu_scan_at>=1200){
+    if(!imu_seen && ops_ms-imu_scan_at>=OPS_IMU_SCAN_MS){
         imu_baud_index=(imu_baud_index+1)%(sizeof(imu_bauds)/sizeof(imu_bauds[0]));
         imu_set_baud(imu_bauds[imu_baud_index]);imu.used=0;imu_scan_at=ops_ms;
     }
     if(imu_seen && ops_ms-imu_at>OPS_IMU_TIMEOUT_MS){app_fault|=F_IMU_GAP;valid=0;}
-    if(imu_seen && ops_ms-imu_at>5000 && ops_ms-imu_scan_at>=1200){
+    if(imu_seen && ops_ms-imu_at>OPS_IMU_RESCAN_MS && ops_ms-imu_scan_at>=OPS_IMU_SCAN_MS){
         imu_baud_index=(imu_baud_index+1)%(sizeof(imu_bauds)/sizeof(imu_bauds[0]));
         imu_set_baud(imu_bauds[imu_baud_index]);imu.used=0;imu_scan_at=ops_ms;
     }
@@ -240,6 +238,6 @@ int main(void)
             binary_at=ops_ms;ops_packet(packet,&pose);
             if(serial_write(packet,14))binary_imu_good=pose_imu_good;
         }
-        hw_led((uint8_t)((ops_ms/((valid && !(snap.faults|app_fault))?500:100))&1));
+        hw_led((uint8_t)((ops_ms/((valid && !(snap.faults|app_fault))?OPS_LED_OK_MS:OPS_LED_FAULT_MS))&1));
     }
 }

@@ -1,11 +1,14 @@
-/*
- * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
- * 启动调参入口：main中的ops_nav_configure_hold_test(x,y)，单位m，选择KEY后的绝对保持目标。
- * 也可在同一启动位置改调ops_nav_gyro_straight_y/x(speed,duration_ms)，速度m/s、时间ms；最后一次配置生效。
- * 是否启用KEY测试由robot_control_config.h的CPI_OPS_KEY_Y10CM_TEST控制，配置目标本身不立即驱动电机。
- * 按键消抖HAL_Delay(20)、启动等待300ms；CHASSIS_LOOP_DT_S/CHASSIS_FORWARD_SPEED为历史定义，是否生效以调用为准。
- * SystemClock_Config内PLL和总线分频属于硬件配置，USB依赖48MHz；不是运动调参项，本次不修改。
- */
+/* ===== 实际可调参数区：修改下面的值即可生效；保持现有初值 ===== */
+#define BOOT_HOLD_X_M 0.0f /* KEY保持目标X，m，世界+X向左 */
+#define BOOT_HOLD_Y_M 1.0f /* KEY保持目标Y，m，世界+Y前进 */
+#define BOOT_STRAIGHT_SPEED_MPS 0.05f /* 定时直行有符号速度，m/s */
+#define BOOT_STRAIGHT_DURATION_MS 3000U /* 定时直行持续时间，ms */
+#define BOOT_KEY_DEBOUNCE_MS 20 /* 启动按键消抖，ms */
+#define BOOT_SETTLE_MS 300 /* 启动等待，ms */
+#define CHASSIS_LOOP_DT_S      0.002f /* 底盘更新dt，s；与底盘任务周期同步 */
+#define CHASSIS_FORWARD_SPEED  0.25f /* 历史蓝色动作速度，m/s */
+/* ===== 参数区结束；以下为接口依赖和实现 ===== */
+
 /* USER CODE BEGIN Header */
 /**
   ******************************************************************************
@@ -60,8 +63,6 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define CHASSIS_LOOP_DT_S      0.002f
-#define CHASSIS_FORWARD_SPEED  0.25f
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -169,14 +170,14 @@ int main(void)
 
     /* 等待按键按下（PA0 上拉，按下为低电平）*/
     while (HAL_GPIO_ReadPin(KEY_GPIO_Port, KEY_Pin) != GPIO_PIN_RESET);
-    HAL_Delay(20);   /* 消抖 */
+    HAL_Delay(BOOT_KEY_DEBOUNCE_MS);   /* 消抖 */
     while (HAL_GPIO_ReadPin(KEY_GPIO_Port, KEY_Pin) != GPIO_PIN_RESET);
 
     HAL_GPIO_WritePin(LED3_GPIO_Port, LED3_Pin, GPIO_PIN_RESET);
 
     /* 拉高 PB14，延时 300ms 后启动全部流程 */
     HAL_GPIO_WritePin(GPIOB, GPIO_PIN_14, GPIO_PIN_SET);
-    HAL_Delay(300);
+    HAL_Delay(BOOT_SETTLE_MS);
   }
 
   /* --- CAN filters: bank 0 (GM6020) + bank 1 (chassis/lift) --- */
@@ -195,12 +196,12 @@ int main(void)
   /* +Y gyro heading-closed-loop test: 0.05m/s for 3s, then stop.
      Nonblocking boot request; existing UART_RX_Task runs it after KEY/ready.
      To test +X instead, replace this one call with the X call below. */
-  ops_nav_gyro_straight_y(0.05f, 3000U);
+  ops_nav_gyro_straight_y(BOOT_STRAIGHT_SPEED_MPS, BOOT_STRAIGHT_DURATION_MS);
   /* ops_nav_gyro_straight_x(0.05f, 3000U); */
 #endif
 
 #if CPI_OPS_NAV_ENABLE && CPI_OPS_KEY_Y10CM_TEST
-  ops_nav_configure_hold_test(0.0f, 1.0f); /* KEY后到世界Y=1m并保持，导航速度上限1m/s */
+  ops_nav_configure_hold_test(BOOT_HOLD_X_M, BOOT_HOLD_Y_M); /* KEY后到世界Y=1m并保持，速度上限见ops_navigation.c顶部NAV_DEFAULT_SPEED_MPS */
 #endif
 
   /* Call init function for freertos objects (in cmsis_os2.c) */

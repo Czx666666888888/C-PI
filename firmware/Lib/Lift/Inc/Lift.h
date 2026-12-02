@@ -1,10 +1,4 @@
-/*
- * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
- * Lift.c的LIFT_DEFAULT_PITCH_MM为丝杆每转行程(mm/rev)，MIN/MAX_MM为高度限位(mm)，MAX_RPM为转速上限。
- * ACC/DEC_RPMPS为加减速(RPM/s)，DIR_SIGN为方向，LIFT_MOTOR_ID为地址；FEEDBACK_REQ_DIV为反馈请求分频次数。
- * lift_config_t及lift_init_with_config可覆盖默认值；set_height_limit/set_motion_limit可运行调整；目标/零点/到位容差单位mm。
- * g_lift反馈、当前目标、使能和测试状态不是固定增益；塔吊遥控分支另有freertos.c中的TOWER_LIFT_*设置。
- */
+/* 本接口文件无独立调参值；实际参数集中在对应.c文件顶部，公共配置见robot_control_config.h或OPS的ops_config.h。 */
 #ifndef __LIFT_H__
 #define __LIFT_H__
 

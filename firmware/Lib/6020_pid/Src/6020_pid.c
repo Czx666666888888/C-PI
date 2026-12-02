@@ -1,11 +1,19 @@
-/*
- * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
- * gimbal_PID_init内两组pid_init实参顺序kp,ki,kd,i_max,out_max：速度环输出电压协议值，角度环输出转速RPM。
- * pid_calc积分/微分按调用次数累计，不含dt归一化；改调用周期时需考虑增益，不能套用按秒定义的PID参数。
- * 6020_pid.c中DEADBAND_CNT为角度死区(count)，SPEED_DEADBAND为到位转速阈值(RPM)，DIR_SWITCH_CNT为转向切换距离(count)。
- * gimbal_goto_angle输入度；各goto固定角是便捷目标。8192count/圈及编码器回绕4096是设备尺度，不是可随意调的增益。
- * 塔吊运行分支还使用freertos.c的TOWER_HOLD_*和速度环，需先确认当前调用链。
- */
+/* ===== 实际可调参数区：修改下面的值即可生效；保持现有初值 ===== */
+#define DEADBAND_CNT     15.0f /* 6020到位角度死区，count */
+#define SPEED_DEADBAND   80 /* 6020到位转速阈值，RPM */
+#define DIR_SWITCH_CNT   300.0f /* 6020近目标切换最短路径距离，count */
+#define GIMBAL_SPEED_KP 50.0f /* SPEED环KP；输出单位速度环为电压协议值、角度环为RPM */
+#define GIMBAL_SPEED_KI 0.0f /* SPEED环KI；输出单位速度环为电压协议值、角度环为RPM */
+#define GIMBAL_SPEED_KD 0.2f /* SPEED环KD；输出单位速度环为电压协议值、角度环为RPM */
+#define GIMBAL_SPEED_I_MAX 0.0f /* SPEED环I_MAX；输出单位速度环为电压协议值、角度环为RPM */
+#define GIMBAL_SPEED_OUT_MAX 30000.0f /* SPEED环OUT_MAX；输出单位速度环为电压协议值、角度环为RPM */
+#define GIMBAL_ANGLE_KP 8.0f /* ANGLE环KP；输出单位速度环为电压协议值、角度环为RPM */
+#define GIMBAL_ANGLE_KI 0.0f /* ANGLE环KI；输出单位速度环为电压协议值、角度环为RPM */
+#define GIMBAL_ANGLE_KD 0.5f /* ANGLE环KD；输出单位速度环为电压协议值、角度环为RPM */
+#define GIMBAL_ANGLE_I_MAX 0.0f /* ANGLE环I_MAX；输出单位速度环为电压协议值、角度环为RPM */
+#define GIMBAL_ANGLE_OUT_MAX 400.0f /* ANGLE环OUT_MAX；输出单位速度环为电压协议值、角度环为RPM */
+/* ===== 参数区结束；以下为接口依赖和实现 ===== */
+
 #include "6020_pid.h"
  
 pid_struct_t gimbal_yaw_speed_pid;
@@ -66,9 +74,6 @@ float pid_calc(pid_struct_t *pid, float ref, float fdb)//PID运算函数
  
 /* 编码器 1 圈 = 8192 counts，1° = 8192/360 ≈ 22.756 counts */
 #define DEG_TO_CNT(deg)  ((deg) * 8192.0f / 360.0f)
-#define DEADBAND_CNT     15.0f
-#define SPEED_DEADBAND   80
-#define DIR_SWITCH_CNT   300.0f
 
 typedef enum
 {
@@ -119,8 +124,8 @@ static float calc_directed_err(float target_cnt, float fdb_cnt)
 void gimbal_PID_init(void)
 {
   /* 塔吊旋转 6020 速度环: 纯 P(ki=0) 跟随摇杆, 回中即停; kp 决定力矩/灵敏度, out_max 是电压上限 */
-  pid_init(&gimbal_yaw_speed_pid, 50.0f, 0.0f, 0.2f, 0.0f, 30000.0f);
-  pid_init(&gimbal_yaw_angle_pid, 8.0f, 0.0f, 0.5f, 0.0f, 400.0f);
+  pid_init(&gimbal_yaw_speed_pid, GIMBAL_SPEED_KP, GIMBAL_SPEED_KI, GIMBAL_SPEED_KD, GIMBAL_SPEED_I_MAX, GIMBAL_SPEED_OUT_MAX);
+  pid_init(&gimbal_yaw_angle_pid, GIMBAL_ANGLE_KP, GIMBAL_ANGLE_KI, GIMBAL_ANGLE_KD, GIMBAL_ANGLE_I_MAX, GIMBAL_ANGLE_OUT_MAX);
     gimbal_target_cnt = 0.0f;
     gimbal_dir_mode = GIMBAL_DIR_AUTO;
 }

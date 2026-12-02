@@ -1,9 +1,17 @@
-/*
- * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
- * bsp_adc.c的采样时间ADC_SAMPLETIME_3CYCLES、单次等待10ms、校准200次/最多3次重试及重试间隔1ms可影响读取耗时。
- * 校准样本数200在循环和计算分子两处出现，调整必须同步；voltage_vrefint_proportion是V/count校准结果，会被初始化覆盖。
- * 电池电压倍率10.090909...来自实际分压电阻；内部参考1.2V、温度0.76V/400/25度为换算依据，需实测校准而非运动调参。
- */
+/* ===== 实际可调参数区：修改下面的值即可生效；保持现有初值 ===== */
+#define ADC_SAMPLE_TIME ADC_SAMPLETIME_3CYCLES /* ADC采样周期 */
+#define ADC_WAIT_MS 10 /* 单次转换最长等待，ms */
+#define ADC_CALIBRATION_SAMPLES 200 /* 校准平均次数，当前uint8_t循环计数须<=255 */
+#define ADC_RETRIES 3 /* 校准采样最多尝试次数，当前uint8_t计数 */
+#define ADC_RETRY_MS 1 /* 重试间隔，ms */
+#define ADC_VREF_V 1.2f /* 参考电压标定值，V */
+#define ADC_DEFAULT_V_PER_COUNT 8.0586080586080586080586080586081e-4f /* 初始比例，V/count，校准后被覆盖 */
+#define ADC_TEMP_V25 0.76f /* 25度时传感器电压，V */
+#define ADC_TEMP_C_PER_V 400.0f /* 温度比例，摄氏度/V */
+#define ADC_BATTERY_DIVIDER 10.090909090909090909090909090909f /* 实际电阻分压倍率 */
+#define ADC_TEMP_REF_C 25.0f /* 温度参考点，摄氏度 */
+/* ===== 参数区结束；以下为接口依赖和实现 ===== */
+
 #include "bsp_adc.h"
 #include "main.h"
 
@@ -11,7 +19,7 @@ extern ADC_HandleTypeDef hadc1;
 extern ADC_HandleTypeDef hadc3;
 
 /* 内部参考电压校准系数 — 上电后由 init_vrefint_reciprocal() 计算 */
-volatile float voltage_vrefint_proportion = 8.0586080586080586080586080586081e-4f;
+volatile float voltage_vrefint_proportion = ADC_DEFAULT_V_PER_COUNT;
 
 /**
   * @brief  读取 ADC 指定通道的单次采样值
@@ -24,7 +32,7 @@ static uint16_t adcx_get_chx_value(ADC_HandleTypeDef *ADCx, uint32_t ch)
     ADC_ChannelConfTypeDef sConfig = {0};
     sConfig.Channel      = ch;
     sConfig.Rank         = 1;
-    sConfig.SamplingTime = ADC_SAMPLETIME_3CYCLES;
+    sConfig.SamplingTime = ADC_SAMPLE_TIME;
 
     if (HAL_ADC_ConfigChannel(ADCx, &sConfig) != HAL_OK)
     {
@@ -32,7 +40,7 @@ static uint16_t adcx_get_chx_value(ADC_HandleTypeDef *ADCx, uint32_t ch)
     }
 
     HAL_ADC_Start(ADCx);
-    if (HAL_ADC_PollForConversion(ADCx, 10) != HAL_OK)
+    if (HAL_ADC_PollForConversion(ADCx, ADC_WAIT_MS) != HAL_OK)
     {
         return 0;  /* 超时/错误时返回 0，由调用方判零跳过 */
     }
@@ -51,21 +59,21 @@ void init_vrefint_reciprocal(void)
     uint32_t total_adc = 0U;
     uint8_t retry;
 
-    for (i = 0; i < 200; i++)
+    for (i = 0; i < ADC_CALIBRATION_SAMPLES; i++)
     {
         /* 单次 ADC 读取 + 超时重试（最多 3 次）*/
-        for (retry = 0; retry < 3; retry++)
+        for (retry = 0; retry < ADC_RETRIES; retry++)
         {
             adc_val = adcx_get_chx_value(&hadc1, ADC_CHANNEL_VREFINT);
             if (adc_val > 0) break;
-            HAL_Delay(1);
+            HAL_Delay(ADC_RETRY_MS);
         }
         total_adc += adc_val;
     }
 
     if (total_adc > 0)
     {
-        voltage_vrefint_proportion = (float)(200U) * 1.2f / (float)total_adc;
+        voltage_vrefint_proportion = (float)(ADC_CALIBRATION_SAMPLES) * ADC_VREF_V / (float)total_adc;
     }
     /* else: 保留默认值，避免除零 */
 }
@@ -79,7 +87,7 @@ float get_temperature(void)
     float temperate;
     uint16_t adcx = adcx_get_chx_value(&hadc1, ADC_CHANNEL_TEMPSENSOR);
     temperate = (float)adcx * voltage_vrefint_proportion;
-    temperate = (temperate - 0.76f) * 400.0f + 25.0f;
+    temperate = (temperate - ADC_TEMP_V25) * ADC_TEMP_C_PER_V + ADC_TEMP_REF_C;
     return temperate;
 }
 
@@ -92,6 +100,6 @@ float get_battery_voltage(void)
 {
     float voltage;
     uint16_t adcx = adcx_get_chx_value(&hadc3, ADC_CHANNEL_8);
-    voltage = (float)adcx * voltage_vrefint_proportion * 10.090909090909090909090909090909f;
+    voltage = (float)adcx * voltage_vrefint_proportion * ADC_BATTERY_DIVIDER;
     return voltage;
 }

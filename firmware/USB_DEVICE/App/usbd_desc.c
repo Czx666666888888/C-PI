@@ -1,9 +1,16 @@
-/*
- * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
- * usbd_desc.c的USBD_*_STRING为USB枚举文字，LANGID为语言；VID/PID为设备身份，不是串口波特率。
- * 设备序列号由芯片唯一ID生成；DEVICE_ID1/2/3地址和描述符长度是芯片/USB约束，不作为控制参数修改。
- * 没有独立运动参数，通信超时/滤波在pi_link.c；修改设备身份会影响主机设备匹配。
- */
+/* ===== 实际可调参数区：修改下面的值即可生效；保持现有初值 ===== */
+#define USBD_VID                      0x0483
+#define USBD_PID                      0x5740
+#define USBD_LANGID_STRING            0x409
+#define USBD_MANUFACTURER_STRING      "STMicroelectronics"
+#define USBD_PRODUCT_HS_STRING        "C-PI CDC"
+#define USBD_PRODUCT_FS_STRING        "C-PI CDC"
+#define USBD_CONFIGURATION_HS_STRING  "VCP Config"
+#define USBD_INTERFACE_HS_STRING      "VCP Interface"
+#define USBD_CONFIGURATION_FS_STRING  "VCP Config"
+#define USBD_INTERFACE_FS_STRING      "VCP Interface"
+/* ===== 参数区结束；以下为接口依赖和实现 ===== */
+
 /**
   ******************************************************************************
   * @file    USB_Device/CDC_Standalone/Src/usbd_desc.c
@@ -28,16 +35,6 @@
 
 /* Private typedef -----------------------------------------------------------*/
 /* Private define ------------------------------------------------------------*/
-#define USBD_VID                      0x0483
-#define USBD_PID                      0x5740
-#define USBD_LANGID_STRING            0x409
-#define USBD_MANUFACTURER_STRING      "STMicroelectronics"
-#define USBD_PRODUCT_HS_STRING        "C-PI CDC"
-#define USBD_PRODUCT_FS_STRING        "C-PI CDC"
-#define USBD_CONFIGURATION_HS_STRING  "VCP Config"
-#define USBD_INTERFACE_HS_STRING      "VCP Interface"
-#define USBD_CONFIGURATION_FS_STRING  "VCP Config"
-#define USBD_INTERFACE_FS_STRING      "VCP Interface"
 
 /* Private macro -------------------------------------------------------------*/
 /* Private function prototypes -----------------------------------------------*/

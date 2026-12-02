@@ -1,15 +1,22 @@
-/*
- * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
- * TARGET_TIMEOUT_MS/CONTROL_TIMEOUT_MS：旧TARGET接收/控制最大年龄(ms)；HEARTBEAT_TIMEOUT_MS：心跳失联时间(ms)。
- * STATUS_INTERVAL_MS：状态回传间隔(ms)；QR_TIMEOUT_MS：二维码新鲜度(ms)；TASK_ACK_TIMEOUT_MS：任务应答等待(ms)。
- * FILTER_WINDOW_MS/FILTER_SAMPLE_MS：旧TARGET共识窗口/采样间隔(ms)，FILTER_SIZE为样本容量；定位滤波另用robot_control_config.h中的LOC参数。
- * KEY_DEBOUNCE_MS/KEY_DOUBLE_CLICK_MS/KEY_SHORT_PRESS_MS：消抖/双击间隔/短按最长时间(ms)。
- * RX_SIZE/ACK_SIZE为接收槽/ACK队列容量，依赖现有环形索引范围；MAX_FRAME_SIZE随PI_QR_TEXT_MAX计算，不是任意帧长开关。
- * pi_link_configure_filter的max_abs_dx/max_abs_dy/cluster_radius单位与Pi偏差一致，当前配置为px；图像与定位半径在robot_control_config.h改。
- * OLED轮播now/1000U为每秒切页；8行、每行21字符及22字节含结尾是屏幕/接口布局约束，修改须同步调用方。
- * g_pi_task_request写0停止视觉、1二维码、2色块、3圆环，消费后恢复0xFF；这是视觉任务切换，不是底盘急停。
- * 帧头A5 5A、版本1、消息号、seq/len字段和CRC16为两端协议固定值；更改须同步Pi，不能作为滤波调参。
- */
+/* ===== 实际可调参数区：修改下面的值即可生效；保持现有初值 ===== */
+#define RX_SIZE 1024U /* 接收队列容量，槽；须匹配索引类型/回绕 */
+#define TARGET_TIMEOUT_MS 500U /* 旧TARGET过期时间，ms */
+#define HEARTBEAT_TIMEOUT_MS 1500U /* Pi心跳失联时间，ms */
+#define STATUS_INTERVAL_MS 500U /* 状态发送间隔，ms */
+#define CONTROL_TIMEOUT_MS 150U /* 旧TARGET控制最大年龄，ms */
+#define FILTER_WINDOW_MS 100U /* 旧TARGET滤波窗口，ms */
+#define FILTER_SAMPLE_MS 10U /* 滤波采样间隔，ms */
+#define FILTER_SIZE 5U /* 滤波样本数；当前子集穷举及uint8_t位图须<=8 */
+#define ACK_SIZE 64U /* ACK队列容量，槽 */
+#define QR_TIMEOUT_MS 2500U /* QR repeats once per second */
+#define TASK_ACK_TIMEOUT_MS 1500U /* 任务ACK等待，ms */
+#define KEY_DEBOUNCE_MS 30U /* 按键消抖，ms */
+#define KEY_DOUBLE_CLICK_MS 450U /* 双击最大间隔，ms */
+#define KEY_SHORT_PRESS_MS 500U /* 短按最大持续时间，ms */
+#define PI_OLED_PAGE_MS 1000U /* OLED对象/二维码轮播间隔，ms */
+#define PI_FILTER_MIN_SUPPORT 3U /* 最少共识样本数，仍须过半支持 */
+/* ===== 参数区结束；以下为接口依赖和实现 ===== */
+
 #include "pi_link.h"
 #include "robot_control_config.h"
 #include "usb_cpi.h"
@@ -18,20 +25,6 @@
 #include <string.h>
 #include <stdio.h>
 
-#define RX_SIZE 1024U
-#define TARGET_TIMEOUT_MS 500U
-#define HEARTBEAT_TIMEOUT_MS 1500U
-#define STATUS_INTERVAL_MS 500U
-#define CONTROL_TIMEOUT_MS 150U
-#define FILTER_WINDOW_MS 100U
-#define FILTER_SAMPLE_MS 10U
-#define FILTER_SIZE 5U
-#define ACK_SIZE 64U
-#define QR_TIMEOUT_MS 2500U /* QR repeats once per second */
-#define TASK_ACK_TIMEOUT_MS 1500U
-#define KEY_DEBOUNCE_MS 30U
-#define KEY_DOUBLE_CLICK_MS 450U
-#define KEY_SHORT_PRESS_MS 500U
 #define MAX_FRAME_SIZE (9U + 3U + PI_QR_TEXT_MAX)
 
 typedef struct {
@@ -179,7 +172,7 @@ static void filter_target(const pi_target_t *target)
         if (ok && count >= best_count) { best_count = count; best_mask = mask; }
     }
     g_pi_filter_info.support = best_count;
-    if (best_count < 3U || best_count * 2U <= sample_count) {
+    if (best_count < PI_FILTER_MIN_SUPPORT || best_count * 2U <= sample_count) {
         ++g_pi_filter_info.consensus_rejects;
         taskENTER_CRITICAL();
         g_pi_control_target.valid = 0U;
@@ -874,7 +867,7 @@ void pi_link_format_oled(char rows[8][22], uint32_t now)
         snprintf(rows[1],22,"L:%s S:%u E:%03lu",last,(unsigned)info.last_seq,
                  (unsigned long)(g_pi_frame_errors%1000U));
     if (loc.valid && loc.block_count) {
-        i=(uint8_t)((now/1000U)%loc.block_count);
+        i=(uint8_t)((now/PI_OLED_PAGE_MS)%loc.block_count);
         snprintf(rows[2],22,"BLOCK %u/%u C:%u",(unsigned)(i+1U),(unsigned)loc.block_count,(unsigned)loc.blocks[i].color);
         snprintf(rows[3],22,"dx:%+04d dy:%+04d",(int)loc.blocks[i].dx,(int)loc.blocks[i].dy);
     } else if (!loc.received && legacy.valid && result_allowed(2U)) {
@@ -885,7 +878,7 @@ void pi_link_format_oled(char rows[8][22], uint32_t now)
         snprintf(rows[3],22,"dx:---- dy:----");
     }
     if (loc.valid && loc.ring_count) {
-        i=(uint8_t)((now/1000U)%loc.ring_count);
+        i=(uint8_t)((now/PI_OLED_PAGE_MS)%loc.ring_count);
         snprintf(rows[4],22,"RING %u/%u",(unsigned)(i+1U),(unsigned)loc.ring_count);
         snprintf(rows[5],22,"dx:%+04d dy:%+04d",(int)loc.rings[i].dx,(int)loc.rings[i].dy);
     } else {
@@ -917,7 +910,7 @@ void pi_link_format_oled(char rows[8][22], uint32_t now)
         }
         escaped[out]='\0';
         pages=(uint16_t)((out+20U)/21U); if (!pages) pages=1U;
-        page=(uint16_t)((now/1000U)%pages); start=(uint16_t)(page*21U);
+        page=(uint16_t)((now/PI_OLED_PAGE_MS)%pages); start=(uint16_t)(page*21U);
         n=(uint16_t)(out-start); if (n>21U) n=21U;
         memcpy(rows[7],escaped+start,n);
         snprintf(rows[6],22,"QR:%s %uB P:%u/%u",qr.saved?"SAVED":"OK",(unsigned)qr.length,

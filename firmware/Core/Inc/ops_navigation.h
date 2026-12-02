@@ -1,10 +1,4 @@
-/*
- * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
- * 运行目标参数在ops_nav_command_t/g_ops_goal：x_m/y_m、forward_m/left_m为m，yaw_deg/delta_yaw_deg为度。
- * max_speed_mps为m/s，max_wz_radps为rad/s，timeout_ms为ms，hold_position=1持续保持；有效范围和默认值见ops_navigation.c顶部。
- * command选择动作，request_id最后递增才提交；反馈结构的valid/state/frames/error不是配置参数。
- * move_to/hold_at使用实现中的默认限速；启动模式/目标由main.c配置，KEY开关见robot_control_config.h。
- */
+/* 本接口文件无独立调参值；实际参数集中在对应.c文件顶部，公共配置见robot_control_config.h或OPS的ops_config.h。 */
 #ifndef OPS_NAVIGATION_H
 #define OPS_NAVIGATION_H
 #include <stdint.h>
@@ -64,7 +58,7 @@ uint8_t ops_nav_motion_permitted(uint32_t now);
  * Distances are metres, +forward/+left; yaw delta is CCW degrees in [-180,180]. */
 uint32_t ops_nav_move_relative(float forward_m, float left_m, float delta_yaw_deg);
 uint32_t ops_nav_forward(float distance_m); /* e.g. ops_nav_forward(0.10f) */
-/* Absolute OPS coordinates in metres, yaw in degrees. Uses 1.0m/s maximum,
+/* Absolute OPS coordinates in metres, yaw in degrees. Uses 0.2m/s maximum,
  * 1.0rad/s maximum and 10s timeout. Returns request ID, or 0 if invalid/busy/no pose.
  * Call once from task context; UART_RX_Task remains the only motion owner. */
 uint32_t ops_nav_move_to(float x_m, float y_m, float yaw_deg);

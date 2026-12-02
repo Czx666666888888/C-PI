@@ -1,18 +1,125 @@
-/*
- * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
- * 任务周期：StartTask02底盘osDelay(2)ms，CHASSIS_LOOP_DT_S=0.002s用于更新；两者需配套考虑调度误差。
- * StartTask04导航/历史遥控osDelay(10)ms，唯一调用chassis_set_target的目标任务；MAIN_Task通信2ms，OLED刷新50ms。
- * osThreadDef的priority/stack为任务优先级/栈容量配置(栈单位按CMSIS-RTOS实现)，不是车速；增大缓冲需留意任务栈。
- * StartTask02的chassis_set_heading_hold_gain(3.0)/rotation_hold_gain(1.5)会覆盖底盘默认增益，OPS分支关闭BMI088航向反馈。
- * REMOTE_CH_*为0起算通道；REMOTE_SIGN_*方向；REMOTE_MAX_VX/VY(m/s)、MAX_WZ(rad/s)、DEADZONE归一化死区及LINK_TIMEOUT_MS仅历史遥控分支生效。
- * REMOTE_THROTTLE_MIN/RANGE/DEADZONE为油门原始计数；REMOTE_MODE_THRESHOLD、TOWER_GRIP_*_TH及MOTOR6_SW_*_TH为拨杆原始阈值。
- * TOWER_LIFT_MAX_RPM/ACC_RPMPS、DIR_UP/DOWN控制升降；TOWER_ROTATE_MAX_RPM/SIGN控制6020方向和速度。
- * TOWER_HOLD_ANGLE_KP(RPM/count)、HOLD_DAMP(RPM/RPM)、HOLD_MAX_SPEED(RPM)、HOLD_ERR_MAX(count)控制塔吊锁位。
- * TOWER_GRIP_ANGLE_LOW/MID/HIGH为舵机角度(度)；MOTOR6_SLOW_RPM/ACC_RPMPS/MAX_CURRENT_MA及DIR_FWD/REV为6号电机参数。
- * TOWER_LIFT_MOTOR_ADDR/MOTOR6_ADDR为设备地址，需与实物一致；不能当速度参数。塔吊/遥控在OPS启用时受现有分支屏蔽。
- * CHASSIS_FORWARD_SPEED=0.25m/s和蓝色动作1000ms上限仅历史颜色动作；不是当前OPS目标速度。
- * MAIN_Task的pi_filter_config_t取CPI_PI_IMAGE_*的一半和CPI_PI_CLUSTER_RADIUS_PX，图像/滤波值统一在robot_control_config.h改。
- */
+/* ===== 实际可调参数区：修改下面的值即可生效；保持现有初值 ===== */
+#define CHASSIS_LOOP_DT_S      0.002f /* 底盘更新dt，s；与底盘任务周期同步 */
+#define CHASSIS_FORWARD_SPEED  0.25f /* 历史蓝色动作速度，m/s */
+
+/* ── 遥控(CRSF)通道映射: 按遥控器通道顺序调整 (0 起) ──
+ * 实测通道值:
+ *   CH0 左右平移    居中=0992
+ *   CH1 前进/后退   居中=0992
+ *   CH2 油门/转速   停=0174, 满=1811 (非回中)
+ *   CH3 旋转        居中=0992
+ *   CH4 夹爪舵机    三段拨杆(191/997/1792)
+ *   CH5 电机6       三段拨杆(191/997/1792) */
+#define REMOTE_CH_STRAFE    0    /* 左右平移方向 (vy) */
+#define REMOTE_CH_FORWARD   1    /* 前进/后退方向 (vx) */
+#define REMOTE_CH_THROTTLE  2    /* 油门: 全局速度 174=停 1811=满速 */
+#define REMOTE_CH_ROTATE    3    /* 旋转 (wz) */
+#define REMOTE_CH_ARM       4    /* 通道5: 夹爪舵机三段拨杆 (原解锁开关, 已废弃) */
+
+#define REMOTE_SIGN_VX      1.0f  /* 前进方向反了改 -1.0f */
+#define REMOTE_SIGN_VY      1.0f
+#define REMOTE_SIGN_WZ      -1.0f /* 自转方向: 摇杆左→车体左转(逆时针) */
+
+#define REMOTE_MAX_VX       1.2f  /* 与底盘上限 g_max_vx 一致 */
+#define REMOTE_MAX_VY       1.2f /* 历史遥控横移限速，m/s */
+#define REMOTE_MAX_WZ       4.0f /* 历史遥控角速限制，rad/s */
+#define REMOTE_DEADZONE     0.05f /* 历史遥控归一化死区，无量纲 */
+#define REMOTE_LINK_TIMEOUT_MS  500   /* 掉线判据 */
+
+/* 油门(非回中)零点和量程 */
+#define REMOTE_THROTTLE_MIN     174
+#define REMOTE_THROTTLE_RANGE   1637   /* = CRSF_CH_MAX(1811) - 174 */
+#define REMOTE_THROTTLE_DEADZONE  40   /* 油门死区: <174+40 视为完全停止(防蠕动) */
+
+/* ── 塔吊(塔吊)遥控: CH7 开关切换模式, 油门→升降(电机#5), CH3→旋转(6020) ── */
+#define REMOTE_CH_MODE        6    /* CH7 开关: 拨动后切换塔吊模式 */
+#define REMOTE_MODE_THRESHOLD 1500 /* >1500 视为塔吊模式 */
+
+#define TOWER_LIFT_MOTOR_ADDR  5U        /* 升降电机(张大头 X_V2 #5)地址 */
+#define TOWER_LIFT_MAX_RPM     750.0f    /* 升降最大转速(RPM): 原 500 提高到 1.5 倍 */
+#define TOWER_LIFT_ACC_RPMPS   500U      /* 升降加减速(RPM/s) */
+#define TOWER_LIFT_DIR_UP      0U        /* 前进(升)方向: 0=CW, 1=CCW。方向反了把 UP/DOWN 两值互换 */
+#define TOWER_LIFT_DIR_DOWN    1U        /* 后退(降)方向 */
+#define TOWER_ROTATE_MAX_RPM   120.0f    /* 6020 旋转最大转速 */
+#define TOWER_ROTATE_SIGN      -1.0f     /* 旋转方向反了改 +1.0f */
+#define TOWER_HOLD_ANGLE_KP    0.8f      /* 锁位外环: 位置误差→转速指令 (RPM/count) */
+#define TOWER_HOLD_DAMP        0.5f      /* 锁位外环速度阻尼 (转速指令 RPM / 实测 RPM) */
+#define TOWER_HOLD_MAX_SPEED   150.0f    /* 锁位最大纠偏转速 (RPM) */
+#define TOWER_HOLD_ERR_MAX     2048.0f   /* 锁位位置误差钳位(±90°) */
+
+/* ── 夹爪舵机(SG90, PE9/TIM1_CH1): CH5(通道5=idx4) 三段拨杆 → 三档角度 ──
+ * 实测拨杆三值: 0191 / 0997 / 1792。阈值取相邻两档中点。 */
+#define TOWER_GRIP_CH_INDEX    REMOTE_CH_ARM  /* 通道5 = idx4 (复用 REMOTE_CH_ARM) */
+#define TOWER_GRIP_LOW_TH      600    /* <600  判为下段 191 */
+#define TOWER_GRIP_HIGH_TH     1300   /* >1300 判为上段 1792 */
+#define TOWER_GRIP_ANGLE_LOW   (-80)  /* 下段 191 → 夹爪闭合(抓取) */
+#define TOWER_GRIP_ANGLE_MID   (-40)  /* 中位 997 → 夹爪半开 */
+#define TOWER_GRIP_ANGLE_HIGH  (0)    /* 上段 1792 → 夹爪张开 */
+
+/* ── 电机6(张大头 X_V2 电机 #6): 通道6=idx5 三段拨杆 → 三态控制 ──
+ * 遥控器把三段拨杆映射到通道6, 实测值同通道5: 0191 / 0997 / 1792。
+ *   0191 → 正方向缓速;  0997 → 停止并自锁;  1792 → 反方向缓速。
+ * 该通道代码里原为空闲, 与夹爪舵机(通道5)互不影响。 */
+#define REMOTE_CH_MOTOR6      5U   /* 通道6 = idx5 (空闲通道) */
+#define MOTOR6_ADDR           6U   /* CAN 总线电机地址 */
+#define MOTOR6_SLOW_RPM       20.0f  /* 缓速转速(RPM): 啮合阻力不均匀, 已降三次(200→60→30→20),
+                                          速度越低扭矩余量越大, 齿条遇紧点越不易被拖慢 */
+#define MOTOR6_ACC_RPMPS      100U   /* 加减速(RPM/s): 缓加速, 起步更平稳 */
+#define MOTOR6_MAX_CURRENT_MA 6000U  /* 闭环模式最大电流(mA), 与底盘四轮一致(可调) */
+#define MOTOR6_DIR_FWD        0U   /* 正方向: 0=CW, 1=CCW。方向反了把 FWD/REV 两值互换 */
+#define MOTOR6_DIR_REV        1U   /* 反方向 */
+#define MOTOR6_SW_LOW_TH      600U  /* <600  判为下段 191 → 正方向 */
+#define MOTOR6_SW_HIGH_TH     1300U /* >1300 判为上段 1792 → 反方向 */
+
+/* 通道原始值(中位 992)归一化到 [-1,1], 带死区 */
+#define REMOTE_NORM(ch, out)                                         \
+    do {                                                             \
+        int32_t _d = (int32_t)(ch) - CRSF_CH_CENTER;                 \
+        float   _v = (float)_d / REMOTE_STICK_SCALE;                             \
+        if (_v >  1.0f) { _v =  1.0f; }                              \
+        if (_v < -1.0f) { _v = -1.0f; }                              \
+        if (_v > -REMOTE_DEADZONE && _v < REMOTE_DEADZONE) { _v = 0.0f; } \
+        (out) = _v;                                                  \
+    } while (0)
+
+/* 油门(非回中)归一化: 174+死区以下→0.0, 1811→1.0 */
+#define REMOTE_THROTTLE_NORM(ch, out)                                 \
+    do {                                                              \
+        int32_t _t = (int32_t)(ch) - REMOTE_THROTTLE_MIN - REMOTE_THROTTLE_DEADZONE; \
+        float   _v = (float)_t / (float)(REMOTE_THROTTLE_RANGE - REMOTE_THROTTLE_DEADZONE); \
+        if (_v < 0.0f) { _v = 0.0f; }                                 \
+        if (_v > 1.0f) { _v = 1.0f; }                                 \
+        (out) = _v;                                                   \
+    } while (0)
+#define TASK_CHASSIS_PERIOD_MS 2 /* 底盘任务间隔，ms；与CHASSIS_LOOP_DT_S同步 */
+#define TASK_NAV_PERIOD_MS 10 /* 导航/历史遥控任务间隔，ms */
+#define TASK_PI_PERIOD_MS 2 /* Pi通信任务间隔，ms */
+#define TASK_OLED_PERIOD_MS 50 /* OLED刷新间隔，ms */
+#define TASK_HEADING_KP 3.0f /* 内部航向环初始化P增益 */
+#define TASK_ROTATION_HOLD_KP 1.5f /* 内部旋转中心保持P，1/s */
+#define BLUE_ACTION_LIMIT_MS 1000U /* 历史蓝色前进最长持续，ms */
+#define TASK_DEFAULTTASK_PRIORITY osPriorityNormal /* 任务优先级 */
+#define TASK_DEFAULTTASK_STACK 256 /* 栈容量，单位依CMSIS-RTOS实现 */
+#define TASK_CHASSIS_TASK_PRIORITY osPriorityHigh /* 任务优先级 */
+#define TASK_CHASSIS_TASK_STACK 512 /* 栈容量，单位依CMSIS-RTOS实现 */
+#define TASK_OUTPUT_TASK_PRIORITY osPriorityLow /* 任务优先级 */
+#define TASK_OUTPUT_TASK_STACK 128 /* 栈容量，单位依CMSIS-RTOS实现 */
+#define TASK_UART_RX_TASK_PRIORITY osPriorityAboveNormal /* 任务优先级 */
+#define TASK_UART_RX_TASK_STACK 256 /* 栈容量，单位依CMSIS-RTOS实现 */
+#define TASK_MAIN_TASK_PRIORITY osPriorityNormal /* 任务优先级 */
+#define TASK_MAIN_TASK_STACK 256 /* 栈容量，单位依CMSIS-RTOS实现 */
+#define TASK_TOWER_TASK_PRIORITY osPriorityNormal /* 任务优先级 */
+#define TASK_TOWER_TASK_STACK 256 /* 栈容量，单位依CMSIS-RTOS实现 */
+#define TASK_CAN_RECOVERY_MS 10 /* CAN停止后的恢复等待，ms */
+#define TASK_TOWER_PERIOD_MS 10 /* 塔吊任务间隔，ms */
+#define TASK_TOWER_DISABLED_MS 20 /* OPS模式下塔吊禁用分支间隔，ms */
+#define TASK_CAN_ERROR_MS 20 /* CAN错误等待，ms */
+#define TASK_INIT_SETTLE_MS 50 /* 底盘初始化阶段等待，ms */
+#define TASK_OUTPUT_PERIOD_MS 1000 /* 输出空闲任务周期，ms */
+#define TASK_UNUSED_PERIOD_MS 2 /* 预留任务间隔，ms */
+#define REMOTE_STICK_SCALE 820.0f /* 遥控摇杆归一化量程，原始count */
+/* ===== 参数区结束；以下为接口依赖和实现 ===== */
+
 /* USER CODE BEGIN Header */
 /**
   ******************************************************************************
@@ -66,98 +173,6 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define CHASSIS_LOOP_DT_S      0.002f
-#define CHASSIS_FORWARD_SPEED  0.25f
-
-/* ── 遥控(CRSF)通道映射: 按遥控器通道顺序调整 (0 起) ──
- * 实测通道值:
- *   CH0 左右平移    居中=0992
- *   CH1 前进/后退   居中=0992
- *   CH2 油门/转速   停=0174, 满=1811 (非回中)
- *   CH3 旋转        居中=0992
- *   CH4 夹爪舵机    三段拨杆(191/997/1792)
- *   CH5 电机6       三段拨杆(191/997/1792) */
-#define REMOTE_CH_STRAFE    0    /* 左右平移方向 (vy) */
-#define REMOTE_CH_FORWARD   1    /* 前进/后退方向 (vx) */
-#define REMOTE_CH_THROTTLE  2    /* 油门: 全局速度 174=停 1811=满速 */
-#define REMOTE_CH_ROTATE    3    /* 旋转 (wz) */
-#define REMOTE_CH_ARM       4    /* 通道5: 夹爪舵机三段拨杆 (原解锁开关, 已废弃) */
-
-#define REMOTE_SIGN_VX      1.0f  /* 前进方向反了改 -1.0f */
-#define REMOTE_SIGN_VY      1.0f
-#define REMOTE_SIGN_WZ      -1.0f /* 自转方向: 摇杆左→车体左转(逆时针) */
-
-#define REMOTE_MAX_VX       1.2f  /* 与底盘上限 g_max_vx 一致 */
-#define REMOTE_MAX_VY       1.2f
-#define REMOTE_MAX_WZ       4.0f
-#define REMOTE_DEADZONE     0.05f
-#define REMOTE_LINK_TIMEOUT_MS  500   /* 掉线判据 */
-
-/* 油门(非回中)零点和量程 */
-#define REMOTE_THROTTLE_MIN     174
-#define REMOTE_THROTTLE_RANGE   1637   /* = CRSF_CH_MAX(1811) - 174 */
-#define REMOTE_THROTTLE_DEADZONE  40   /* 油门死区: <174+40 视为完全停止(防蠕动) */
-
-/* ── 塔吊(塔吊)遥控: CH7 开关切换模式, 油门→升降(电机#5), CH3→旋转(6020) ── */
-#define REMOTE_CH_MODE        6    /* CH7 开关: 拨动后切换塔吊模式 */
-#define REMOTE_MODE_THRESHOLD 1500 /* >1500 视为塔吊模式 */
-
-#define TOWER_LIFT_MOTOR_ADDR  5U        /* 升降电机(张大头 X_V2 #5)地址 */
-#define TOWER_LIFT_MAX_RPM     750.0f    /* 升降最大转速(RPM): 原 500 提高到 1.5 倍 */
-#define TOWER_LIFT_ACC_RPMPS   500U      /* 升降加减速(RPM/s) */
-#define TOWER_LIFT_DIR_UP      0U        /* 前进(升)方向: 0=CW, 1=CCW。方向反了把 UP/DOWN 两值互换 */
-#define TOWER_LIFT_DIR_DOWN    1U        /* 后退(降)方向 */
-#define TOWER_ROTATE_MAX_RPM   120.0f    /* 6020 旋转最大转速 */
-#define TOWER_ROTATE_SIGN      -1.0f     /* 旋转方向反了改 +1.0f */
-#define TOWER_HOLD_ANGLE_KP    0.8f      /* 锁位外环: 位置误差→转速指令 (RPM/count) */
-#define TOWER_HOLD_DAMP        0.5f      /* 锁位外环速度阻尼 (转速指令 RPM / 实测 RPM) */
-#define TOWER_HOLD_MAX_SPEED   150.0f    /* 锁位最大纠偏转速 (RPM) */
-#define TOWER_HOLD_ERR_MAX     2048.0f   /* 锁位位置误差钳位(±90°) */
-
-/* ── 夹爪舵机(SG90, PE9/TIM1_CH1): CH5(通道5=idx4) 三段拨杆 → 三档角度 ──
- * 实测拨杆三值: 0191 / 0997 / 1792。阈值取相邻两档中点。 */
-#define TOWER_GRIP_CH_INDEX    REMOTE_CH_ARM  /* 通道5 = idx4 (复用 REMOTE_CH_ARM) */
-#define TOWER_GRIP_LOW_TH      600    /* <600  判为下段 191 */
-#define TOWER_GRIP_HIGH_TH     1300   /* >1300 判为上段 1792 */
-#define TOWER_GRIP_ANGLE_LOW   (-80)  /* 下段 191 → 夹爪闭合(抓取) */
-#define TOWER_GRIP_ANGLE_MID   (-40)  /* 中位 997 → 夹爪半开 */
-#define TOWER_GRIP_ANGLE_HIGH  (0)    /* 上段 1792 → 夹爪张开 */
-
-/* ── 电机6(张大头 X_V2 电机 #6): 通道6=idx5 三段拨杆 → 三态控制 ──
- * 遥控器把三段拨杆映射到通道6, 实测值同通道5: 0191 / 0997 / 1792。
- *   0191 → 正方向缓速;  0997 → 停止并自锁;  1792 → 反方向缓速。
- * 该通道代码里原为空闲, 与夹爪舵机(通道5)互不影响。 */
-#define REMOTE_CH_MOTOR6      5U   /* 通道6 = idx5 (空闲通道) */
-#define MOTOR6_ADDR           6U   /* CAN 总线电机地址 */
-#define MOTOR6_SLOW_RPM       20.0f  /* 缓速转速(RPM): 啮合阻力不均匀, 已降三次(200→60→30→20),
-                                          速度越低扭矩余量越大, 齿条遇紧点越不易被拖慢 */
-#define MOTOR6_ACC_RPMPS      100U   /* 加减速(RPM/s): 缓加速, 起步更平稳 */
-#define MOTOR6_MAX_CURRENT_MA 6000U  /* 闭环模式最大电流(mA), 与底盘四轮一致(可调) */
-#define MOTOR6_DIR_FWD        0U   /* 正方向: 0=CW, 1=CCW。方向反了把 FWD/REV 两值互换 */
-#define MOTOR6_DIR_REV        1U   /* 反方向 */
-#define MOTOR6_SW_LOW_TH      600U  /* <600  判为下段 191 → 正方向 */
-#define MOTOR6_SW_HIGH_TH     1300U /* >1300 判为上段 1792 → 反方向 */
-
-/* 通道原始值(中位 992)归一化到 [-1,1], 带死区 */
-#define REMOTE_NORM(ch, out)                                         \
-    do {                                                             \
-        int32_t _d = (int32_t)(ch) - CRSF_CH_CENTER;                 \
-        float   _v = (float)_d / 820.0f;                             \
-        if (_v >  1.0f) { _v =  1.0f; }                              \
-        if (_v < -1.0f) { _v = -1.0f; }                              \
-        if (_v > -REMOTE_DEADZONE && _v < REMOTE_DEADZONE) { _v = 0.0f; } \
-        (out) = _v;                                                  \
-    } while (0)
-
-/* 油门(非回中)归一化: 174+死区以下→0.0, 1811→1.0 */
-#define REMOTE_THROTTLE_NORM(ch, out)                                 \
-    do {                                                              \
-        int32_t _t = (int32_t)(ch) - REMOTE_THROTTLE_MIN - REMOTE_THROTTLE_DEADZONE; \
-        float   _v = (float)_t / (float)(REMOTE_THROTTLE_RANGE - REMOTE_THROTTLE_DEADZONE); \
-        if (_v < 0.0f) { _v = 0.0f; }                                 \
-        if (_v > 1.0f) { _v = 1.0f; }                                 \
-        (out) = _v;                                                   \
-    } while (0)
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -243,27 +258,27 @@ void MX_FREERTOS_Init(void) {
 
   /* Create the thread(s) */
   /* definition and creation of defaultTask */
-  osThreadDef(defaultTask, StartDefaultTask, osPriorityNormal, 0, 256);
+  osThreadDef(defaultTask, StartDefaultTask, TASK_DEFAULTTASK_PRIORITY, 0, TASK_DEFAULTTASK_STACK);
   defaultTaskHandle = osThreadCreate(osThread(defaultTask), NULL);
 
   /* definition and creation of Chassis_Task */
-  osThreadDef(Chassis_Task, StartTask02, osPriorityHigh, 0, 512);
+  osThreadDef(Chassis_Task, StartTask02, TASK_CHASSIS_TASK_PRIORITY, 0, TASK_CHASSIS_TASK_STACK);
   Chassis_TaskHandle = osThreadCreate(osThread(Chassis_Task), NULL);
 
   /* definition and creation of Output_Task */
-  osThreadDef(Output_Task, StartTask03, osPriorityLow, 0, 128);
+  osThreadDef(Output_Task, StartTask03, TASK_OUTPUT_TASK_PRIORITY, 0, TASK_OUTPUT_TASK_STACK);
   Output_TaskHandle = osThreadCreate(osThread(Output_Task), NULL);
 
   /* definition and creation of UART_RX_Task */
-  osThreadDef(UART_RX_Task, StartTask04, osPriorityAboveNormal, 0, 256);
+  osThreadDef(UART_RX_Task, StartTask04, TASK_UART_RX_TASK_PRIORITY, 0, TASK_UART_RX_TASK_STACK);
   UART_RX_TaskHandle = osThreadCreate(osThread(UART_RX_Task), NULL);
 
   /* definition and creation of MAIN_Task */
-  osThreadDef(MAIN_Task, StartTask05, osPriorityNormal, 0, 256);
+  osThreadDef(MAIN_Task, StartTask05, TASK_MAIN_TASK_PRIORITY, 0, TASK_MAIN_TASK_STACK);
   MAIN_TaskHandle = osThreadCreate(osThread(MAIN_Task), NULL);
 
   /* definition and creation of TOWER_Task */
-  osThreadDef(TOWER_Task, StartTask06, osPriorityNormal, 0, 256);
+  osThreadDef(TOWER_Task, StartTask06, TASK_TOWER_TASK_PRIORITY, 0, TASK_TOWER_TASK_STACK);
   TOWER_TaskHandle = osThreadCreate(osThread(TOWER_Task), NULL);
 
   /* USER CODE BEGIN RTOS_THREADS */
@@ -305,7 +320,7 @@ void StartDefaultTask(void const * argument)
       pi_link_format_oled(pi_rows, HAL_GetTick());
       for (i = 0U; i < 8U; ++i)
         OLED_ShowString_6x8((uint8_t)(i + 1U), 1U, pi_rows[i]);
-      osDelay(50);
+      osDelay(TASK_OLED_PERIOD_MS);
       continue;
     }
     chassis_get_wheel_rpm(wrpm);
@@ -398,7 +413,7 @@ void StartDefaultTask(void const * argument)
     for (i = 0; line[i] != '\0'; i++);
     for (; i < 21U; i++) { OLED_ShowChar_6x8(8, (uint8_t)(1U + i), ' '); }
 
-    osDelay(50);
+    osDelay(TASK_OLED_PERIOD_MS);
   }
   /* USER CODE END StartDefaultTask */
 }
@@ -426,7 +441,7 @@ void StartTask02(void const * argument)
 
   /* PH10=LED3 亮一下表示 Chassis_Task 已启动 */
   HAL_GPIO_WritePin(LED3_GPIO_Port, LED3_Pin, GPIO_PIN_SET);
-  osDelay(50);
+  osDelay(TASK_INIT_SETTLE_MS);
   HAL_GPIO_WritePin(LED3_GPIO_Port, LED3_Pin, GPIO_PIN_RESET);
 
   chassis_init();
@@ -441,13 +456,13 @@ void StartTask02(void const * argument)
   /* 陀螺仪修正增益(实地可调):
    *   航向保持   —— 平移时锁定航向, 修正"左右平移走斜"；
    *   自转中心保持 —— 原地旋转时锁定空间位置, 修正"打着转飘移"。 */
-  chassis_set_heading_hold_gain(3.0f);
-  chassis_set_rotation_hold_gain(1.5f);
+  chassis_set_heading_hold_gain(TASK_HEADING_KP);
+  chassis_set_rotation_hold_gain(TASK_ROTATION_HOLD_KP);
 #endif
 
   /* PH10=LED3 再亮一下表示初始化完成 */
   HAL_GPIO_WritePin(LED3_GPIO_Port, LED3_Pin, GPIO_PIN_SET);
-  osDelay(50);
+  osDelay(TASK_INIT_SETTLE_MS);
   HAL_GPIO_WritePin(LED3_GPIO_Port, LED3_Pin, GPIO_PIN_RESET);
 
   /* 用 DWT 周期计数器实测控制周期(实际≈2.3ms, 而非假设的2ms),
@@ -471,14 +486,14 @@ void StartTask02(void const * argument)
     {
       HAL_GPIO_WritePin(LED2_GPIO_Port, LED2_Pin, GPIO_PIN_SET);
       HAL_CAN_Stop(&hcan1);
-      osDelay(10);
+      osDelay(TASK_CAN_RECOVERY_MS);
       __HAL_CAN_CLEAR_FLAG(&hcan1, CAN_FLAG_BOF);
       HAL_CAN_Start(&hcan1);
       HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING);
       HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO1_MSG_PENDING);
       g_chassis_can_tx_drop_count = 0U;
       HAL_GPIO_WritePin(LED2_GPIO_Port, LED2_Pin, GPIO_PIN_RESET);
-      osDelay(20);
+      osDelay(TASK_CAN_ERROR_MS);
       continue;
     }
     else if (can_esr & CAN_ESR_EPVF)
@@ -527,7 +542,7 @@ void StartTask02(void const * argument)
     }
     /* ── 诊断 LED 结束 ─────────────────────────── */
 
-    osDelay(2);
+    osDelay(TASK_CHASSIS_PERIOD_MS);
   }
   /* USER CODE END StartTask02 */
 }
@@ -545,7 +560,7 @@ void StartTask03(void const * argument)
   /* Infinite loop */
   for(;;)
   {
-    osDelay(1000);
+    osDelay(TASK_OUTPUT_PERIOD_MS);
   }
   /* USER CODE END StartTask03 */
 }
@@ -579,7 +594,7 @@ void StartTask04(void const * argument)
     taskENTER_CRITICAL();
     chassis_set_target(vx, vy, wz);
     taskEXIT_CRITICAL();
-    osDelay(10);
+    osDelay(TASK_NAV_PERIOD_MS);
   }
 #else
   /* --- 遥控接收(CRSF)任务: 解析 ELRS 接收机数据 → 底盘速度指令 ---
@@ -621,7 +636,7 @@ void StartTask04(void const * argument)
         }
         if (blue_running)
         {
-          if ((uint32_t)(HAL_GetTick() - blue_start_tick) >= 1000U)
+          if ((uint32_t)(HAL_GetTick() - blue_start_tick) >= BLUE_ACTION_LIMIT_MS)
           {
             chassis_set_target(0.0f, 0.0f, 0.0f);
             blue_running = 0U;
@@ -633,7 +648,7 @@ void StartTask04(void const * argument)
           }
         }
       }
-      osDelay(10);
+      osDelay(TASK_NAV_PERIOD_MS);
       continue;
     }
 
@@ -676,7 +691,7 @@ void StartTask04(void const * argument)
         /* 读电机6实时转速: X_V2 电机不主动上报, 必须被读才回 0x35 速度帧(OLED 第8行诊断)。 */
         X_V2_Read_Sys_Params(MOTOR6_ADDR, S_VEL);
       }
-      osDelay(10);
+      osDelay(TASK_NAV_PERIOD_MS);
       continue;
     }
 
@@ -698,7 +713,7 @@ void StartTask04(void const * argument)
                        thr * nvy * REMOTE_SIGN_VY * REMOTE_MAX_VY,
                        thr * nwz * REMOTE_SIGN_WZ * REMOTE_MAX_WZ);
 
-    osDelay(10);
+    osDelay(TASK_NAV_PERIOD_MS);
   }
 #endif
   /* USER CODE END StartTask04 */
@@ -726,7 +741,7 @@ void StartTask05(void const * argument)
     /* USB CDC中断已缓冲字节；不启动USART3接收，避免两个输入源混帧。 */
     pi_link_process();
     (void)pi_link_key_poll(HAL_GPIO_ReadPin(KEY_GPIO_Port, KEY_Pin) == GPIO_PIN_RESET, HAL_GetTick());
-    osDelay(2);
+    osDelay(TASK_PI_PERIOD_MS);
   }
   /* USER CODE END StartTask05 */
 }
@@ -748,7 +763,7 @@ void StartTask06(void const * argument)
   {
     g_tower_mode_active = 0U;
     set_GM6020_motor_voltage(&hcan1, 0);
-    osDelay(20);
+    osDelay(TASK_TOWER_DISABLED_MS);
   }
 #else
   /* ── 塔吊遥控任务 ──
@@ -803,7 +818,7 @@ void StartTask06(void const * argument)
         g_auto_red_grab_done = (target.color == 1U) ? 1U : 0U;
       }
       taskEXIT_CRITICAL();
-      osDelay(10);
+      osDelay(TASK_TOWER_PERIOD_MS);
       continue;
     }
     g_auto_red_grab_done = 0U;
@@ -818,7 +833,7 @@ void StartTask06(void const * argument)
       set_GM6020_motor_voltage(&hcan1, 0);
       g_tower_mode_active = 0U;
       tower_active = 0U;
-      osDelay(10);
+      osDelay(TASK_TOWER_PERIOD_MS);
       continue;
     }
 
@@ -930,7 +945,7 @@ void StartTask06(void const * argument)
       }
     }
 
-    osDelay(10);
+    osDelay(TASK_TOWER_PERIOD_MS);
   }
 #endif
   /* USER CODE END StartTask06 */
@@ -953,7 +968,7 @@ static void gimbal_hold_control(uint32_t ms)
     int16_t yaw_voltage = gimbal_update(motor_yaw_info.rotor_angle,
                                         motor_yaw_info.rotor_speed);
     set_GM6020_motor_voltage(&hcan1, yaw_voltage);
-    osDelay(2);  /* 500Hz */
+    osDelay(TASK_UNUSED_PERIOD_MS);  /* 500Hz */
   }
 }
 
@@ -973,7 +988,7 @@ static void gimbal_wait_reached(uint32_t timeout_ms)
       gimbal_hold_control(200U);  /* 到达稳住 200ms 防过冲 */
       return;
     }
-    osDelay(2);  /* 500Hz */
+    osDelay(TASK_UNUSED_PERIOD_MS);  /* 500Hz */
   }
 }
 

@@ -1,18 +1,26 @@
-/*
- * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
- * CHASSIS_WHEEL_RADIUS_M、HALF_LENGTH_M、HALF_WIDTH_M为动力轮半径/半轴距/半轮距(m)，GEAR_RATIO为传动比；不是OPS测量轮58mm直径。
- * CHASSIS_MOTOR_ACC_RPMPS(RPM/s)、XV2_MAX_RPM(RPM)、DEFAULT_MAX_WHEEL_RPM(RPM)、MOTOR_MAX_CURRENT_MA(mA)、VEL_PERIOD_MS(ms)控制电机约束/下发周期。
- * g_max_vx/g_max_vy为m/s，g_max_wz为rad/s；chassis_set_max_motion可覆盖这些及g_max_wheel_rpm，导航另有限速。
- * k_motor_ids/命令与反馈dir_sign为前左/前右/后左/后右的地址和方向，CHASSIS_FORWARD_AXIS_SIGN只对纵向正/逆解成对生效。
- * CHASSIS_REVERSE_REAR_MOTORS选择方向表；k_motor_rpm_scale为各轮无量纲倍率，方向/地址须与实物配套，不能只凭名字重排。
- * g_pid_vx/vy/wz和g_pid_wheel：初始化顺序kp,ki,kd,i_limit,out_limit,integral,prev_err；前5项可调，后2项为运行状态。
- * 车体速度环输出为m/s或rad/s，单轮环输出为RPM；chassis_set_pid_gains/set_wheel_pid_gains可覆盖初值，积分/微分按代码中的dt_s计算。
- * WHEEL_OUTLIER_DEADBAND_RPM/KP为额外轮速离群死区/比例，目前KP=0关闭；g_pid_enable控制速度环。
- * g_heading_kp/ki、heading_i_limit、heading_wz_limit为内部航向环参数；GYRO_WZ_SIGN为陀螺方向，外部OPS模式受对应分支控制。
- * g_pos_hold_kp与HOLD_POS_DEADZONE(m)为旋转中心保持；g_pos_kp_xy/theta为旧位置环；运行目标/积分/当前位姿不是常量调参。
- * chassis_set_heading_hold_gain/rotation_hold_gain/position_gains可覆盖相关增益，freertos.c初始化实参也要查看。
- * chassis_set_target输入vx前进、vy左移(m/s)、wz逆时针(rad/s)；OPS导航统一从StartTask04调用。
- */
+/* ===== 实际可调参数区：修改下面的值即可生效；保持现有初值 ===== */
+#ifndef CHASSIS_REVERSE_REAR_MOTORS
+#define CHASSIS_REVERSE_REAR_MOTORS (1) /* 选择现有电机命令/反馈方向表，1或0 */
+#endif
+#define CHASSIS_WHEEL_RADIUS_M      (0.0375f) /* 动力轮半径，m；与OPS测量轮径不同 */
+#define CHASSIS_HALF_LENGTH_M       (0.22075f * 0.5f) /* 半轴距，m */
+#define CHASSIS_HALF_WIDTH_M        (0.156f * 0.5f) /* 半轮距，m */
+#define CHASSIS_GEAR_RATIO          (1.0f) /* 电机至轮子传动比 */
+#define CHASSIS_MOTOR_ACC_RPMPS     (800U) /* 电机加速度，RPM/s */
+#define CHASSIS_XV2_MAX_RPM         (3000.0f) /* 驱动允许转速上限，RPM */
+#define CHASSIS_VEL_PERIOD_MS       (10U) /* 广播速度间隔，ms */
+#define CHASSIS_DEFAULT_MAX_WHEEL_RPM (800.0f) /* 默认单轮最大转速，RPM */
+#define CHASSIS_MOTOR_MAX_CURRENT_MA (6000U) /* 驱动电流限制，mA */
+#define CHASSIS_FORWARD_AXIS_SIGN   (-1.0f) /* 纵向正/逆解符号，必须成对一致 */
+#define CHASSIS_WHEEL_OUTLIER_DEADBAND_RPM (40.0f) /* 额外离群纠偏死区，RPM */
+#define CHASSIS_WHEEL_OUTLIER_KP           (0.0f)   /* 已关闭: 与单轮PI双重纠偏导致抖动 */
+#define CHASSIS_GYRO_WZ_SIGN        (1.0f) /* 内部陀螺角速符号 */
+#define CHASSIS_HOLD_POS_DEADZONE   (0.01f) /* 旋转中心保持死区，m */
+#define CHASSIS_MOTION_DEADBAND 0.01f /* 运动判定死区，平移m/s、旋转rad/s，沿用原共用阈值 */
+#define CHASSIS_INIT_WAIT_MS 500 /* 驱动使能等待，ms */
+#define CHASSIS_STOP_DT_S 0.002f /* stop立即刷新时dt，s */
+/* ===== 参数区结束；以下为接口依赖和实现 ===== */
+
 #include "chassis.h"
 
 #include <math.h>
@@ -23,51 +31,6 @@
 #include "BMI088Middleware.h"
 #include "robot_control_config.h"
 #include "ops_navigation.h"
-
-/* 塔吊模式标志: 1=底盘任务不再占用 CAN 总线(由 TOWER_Task 独占总线) */
-extern volatile uint8_t g_tower_mode_active;
-
-#define CHASSIS_WHEEL_RADIUS_M      (0.0375f)
-#define CHASSIS_HALF_LENGTH_M       (0.22075f * 0.5f)
-#define CHASSIS_HALF_WIDTH_M        (0.156f * 0.5f)
-#define CHASSIS_GEAR_RATIO          (1.0f)
-
-#define CHASSIS_MOTOR_ACC_RPMPS     (800U)
-#define CHASSIS_XV2_MAX_RPM         (3000.0f)
-/* 速度下发周期(ms): 广播速度与读回包分时, 每这么久广播一拍速度, 其余拍轮流读回包。 */
-#define CHASSIS_VEL_PERIOD_MS       (10U)
-/* 底盘速度上限: 单轮最大转速(RPM)。直线平移时四轮期望转速即车身速度上限,
- * 原地旋转/复合运动时该值作为最外侧轮速的硬钳位。 */
-#define CHASSIS_DEFAULT_MAX_WHEEL_RPM (800.0f)
-/* 闭环模式最大电流(扭矩上限), 单位 mA, 驱动协议范围 0~6000。
- * 已提到驱动上限 6000mA 以获得最大扭矩(横移高负载时更稳)。
- * 注意: 电机额定 5000mA, 6000 已超额定 20%, 长时间满扭矩会发热,
- * 建议留意电机温度(S_TEMP 回包), 需要保守时改回 5000。 */
-#define CHASSIS_MOTOR_MAX_CURRENT_MA (6000U)
-#define CHASSIS_PI                  (3.14159265358979323846f)
-/* User observation: existing ID/sign arrangement drives backwards for old +vx.
- * Reverse ONLY longitudinal kinematics, including its inverse feedback mapping.
- * IDs, per-wheel motor/feedback signs, lateral and yaw directions stay intact. */
-#define CHASSIS_FORWARD_AXIS_SIGN   (-1.0f)
-
-/* 单轮速度一致性(离群钳位): 实测偏离"自己目标"超过该死区(RPM)时, 在 PI 之外额外
- * 按比例强力纠偏(跑飞→降、卡死→补)。基准用"目标"而非"四轮平均", 因为横移时对角轮
- * 符号相反(平均≈0)、旋转时四轮目标本就不同, 跟平均比会反向拉回、破坏横移/旋转。 */
-#define CHASSIS_WHEEL_OUTLIER_DEADBAND_RPM (40.0f)
-#define CHASSIS_WHEEL_OUTLIER_KP           (0.0f)   /* 已关闭: 与单轮PI双重纠偏导致抖动 */
-
-/* 陀螺仪 Z 轴到底盘 wz 的符号:
- * 底盘约定 wz>0 为逆时针(俯视)。若底盘前进时偏航修正方向反了(越修越偏),
- * 把下面改为 -1.0f 即可。 */
-#define CHASSIS_GYRO_WZ_SIGN        (1.0f)
-
-/* 自转中心保持: 位置误差死区(m), 误差小于该值不补偿, 避免原地旋转时抖动 */
-#define CHASSIS_HOLD_POS_DEADZONE   (0.01f)
-
-/* 1: 后轮反向(默认)；0: 四轮同向，用于快速排查电机安装方向问题。 */
-#ifndef CHASSIS_REVERSE_REAR_MOTORS
-#define CHASSIS_REVERSE_REAR_MOTORS (1)
-#endif
 
 typedef struct
 {
@@ -80,8 +43,9 @@ typedef struct
 	float prev_err;
 } chassis_pid_t;
 
+/* 可调变量区：限速、增益、四轮地址/方向；运行积分与位姿留在后面的状态区。
+ * PID顺序kp,ki,kd,i_limit,out_limit,integral,prev_err；末两项是运行状态，保持初始0。 */
 static const uint8_t k_motor_ids[4] = {1, 2, 3, 4};
-/* 坐标系约定: vx前进, vy左移, wz逆时针。轮序: 前左 前右 后左 后右。 */
 #if CHASSIS_REVERSE_REAR_MOTORS
 static const int8_t k_motor_cmd_dir_sign[4] = {1, -1, 1, -1};  // FL(+), FR(-), RL(+), RR(-): 左右两侧镜像安装
 /* 回包方向符号 = 指令方向符号 的相反数。X_V2 转速回包(S_VEL)的符号约定与速度指令
@@ -92,11 +56,41 @@ static const int8_t k_motor_feedback_dir_sign[4] = {-1, 1, -1, 1};
 static const int8_t k_motor_cmd_dir_sign[4] = {1, 1, 1, 1};
 static const int8_t k_motor_feedback_dir_sign[4] = {-1, -1, -1, -1};
 #endif
+static const float k_motor_rpm_scale[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+static float g_max_vx = 1.2f;
+static float g_max_vy = 1.2f;
+static float g_max_wz = 4.0f;
+static float g_max_wheel_rpm = CHASSIS_DEFAULT_MAX_WHEEL_RPM;  /* 底盘速度上限(单轮 RPM) */
+static bool g_pid_enable = true;
+static float g_heading_kp = 3.0f;        /* 航向保持 P 增益(可调) */
+static float g_heading_ki = 0.8f;        /* 航向保持 I 增益(消除横移稳态偏航角, 不宜过大) */
+static float g_heading_i_limit = 0.6f;   /* 航向积分限幅(rad/s 量级, 防风up) */
+static float g_heading_wz_limit = 0.0f;  /* 航向保持 wz 输出限幅(rad/s), 平移时彻底禁用航向保持 */
+static float g_pos_hold_kp = 1.5f;       /* 位置误差→速度 的 P 增益(可调) */
+static float g_pos_kp_xy    = 1.5f;
+static float g_pos_kp_theta = 2.5f;
+static chassis_pid_t g_pid_vx = {0.4f, 0.0f, 0.0f, 0.5f, 0.6f, 0.0f, 0.0f};
+static chassis_pid_t g_pid_vy = {0.4f, 0.0f, 0.0f, 0.5f, 0.6f, 0.0f, 0.0f};
+static chassis_pid_t g_pid_wz = {0.5f, 0.0f, 0.0f, 1.0f, 1.2f, 0.0f, 0.0f};
+static chassis_pid_t g_pid_wheel[4] = {
+    {0.5f, 1.0f, 0.0f, 150.0f, 300.0f, 0.0f, 0.0f},
+    {0.5f, 1.0f, 0.0f, 150.0f, 300.0f, 0.0f, 0.0f},
+    {0.5f, 1.0f, 0.0f, 150.0f, 300.0f, 0.0f, 0.0f},
+    {0.5f, 1.0f, 0.0f, 150.0f, 300.0f, 0.0f, 0.0f},
+};
+
+/* 以下为运行状态与实现。 */
+
+#define CHASSIS_PI (3.14159265358979323846f)
+extern volatile uint8_t g_tower_mode_active;
+
+
+
+/* 坐标系约定: vx前进, vy左移, wz逆时针。轮序: 前左 前右 后左 后右。 */
 /* 速度补偿倍率：如果某个轮子明显偏慢，可以先只改这里，不动解算公式。
  * 之前给后轮(3/4号)1.25 是误判——当时"后轮不转"实为航向保持 wz 吃掉了后轮横移目标,
  * 并非后轮负载大。现在数据(前轮 PI 修正为正、后轮为负)表明质心偏前、前轮负载略大,
  * 故撤回后轮倍率, 四轮回到 1.0, 负载差异交给单轮 PI 闭环精调。 */
-static const float k_motor_rpm_scale[4] = {1.0f, 1.0f, 1.0f, 1.0f};
 
 /* 最近一次下发的底盘坐标系目标轮速(RPM), 供 OLED 诊断与实测值对比 */
 static float g_last_cmd_wheel_rpm[4] = {0.0f, 0.0f, 0.0f, 0.0f};
@@ -105,12 +99,7 @@ static float g_target_vx = 0.0f;
 static float g_target_vy = 0.0f;
 static float g_target_wz = 0.0f;
 
-static float g_max_vx = 1.2f;
-static float g_max_vy = 1.2f;
-static float g_max_wz = 4.0f;
-static float g_max_wheel_rpm = CHASSIS_DEFAULT_MAX_WHEEL_RPM;  /* 底盘速度上限(单轮 RPM) */
 
-static bool g_pid_enable = true;
 static bool g_external_pose_control = false;
 static bool g_motor_enabled = false;
 
@@ -122,14 +111,9 @@ static bool  g_gyro_yaw_enable = false;   /* 使能后 wz 反馈改由陀螺仪�
  * error=扰动/kp 压不回零), 故加积分项把稳态偏角归零。 */
 static float g_heading = 0.0f;           /* 当前偏航角(陀螺积分), rad, 逆时针为正 */
 static float g_target_heading = 0.0f;    /* 航向保持目标角, rad */
-static float g_heading_kp = 3.0f;        /* 航向保持 P 增益(可调) */
-static float g_heading_ki = 0.8f;        /* 航向保持 I 增益(消除横移稳态偏航角, 不宜过大) */
 static float g_heading_integral = 0.0f;  /* 航向积分累计 */
-static float g_heading_i_limit = 0.6f;   /* 航向积分限幅(rad/s 量级, 防风up) */
-static float g_heading_wz_limit = 0.0f;  /* 航向保持 wz 输出限幅(rad/s), 平移时彻底禁用航向保持 */
 
 /* 自转中心保持(位置闭环): 纯原地旋转时锁定世界坐标, 消除轮速不对称/质心偏移导致的旋转漂移 */
-static float g_pos_hold_kp = 1.5f;       /* 位置误差→速度 的 P 增益(可调) */
 static float g_hold_x = 0.0f;            /* 旋转起点世界坐标 X(锁存) */
 static float g_hold_y = 0.0f;            /* 旋转起点世界坐标 Y(锁存) */
 
@@ -149,17 +133,12 @@ static float g_target_pos_y = 0.0f;
 static float g_target_pos_theta = 0.0f;
 
 static bool  g_position_ctrl_enable = false;
-static float g_pos_kp_xy    = 1.5f;
-static float g_pos_kp_theta = 2.5f;
 
 /* 车身速度环(外环): 目标速度 → 修正后的车身速度指令。反馈为四轮编码器换算的车身速度。
  * 横移(vy)时 vx 目标=0, 四轮负载不均会让轮速差漏出 vx 分量(斜飞), 本环负责把它压回 0;
  * 偏转(ω)则由 wz 环 + 航向保持共同抑制。之前反馈被放大10倍(未/10)时高增益会低频振荡,
  * 反馈修正正确后可恢复增益: kp=0.4 快速抑制 vx/vy 泄漏, wz 环 kp=0.5。
  * 单轮 PI 负责四轮稳态拉平, 本环只做外层快速修正, 不加积分(避免与单轮 PI 积分叠加振荡)。 */
-static chassis_pid_t g_pid_vx = {0.4f, 0.0f, 0.0f, 0.5f, 0.6f, 0.0f, 0.0f};
-static chassis_pid_t g_pid_vy = {0.4f, 0.0f, 0.0f, 0.5f, 0.6f, 0.0f, 0.0f};
-static chassis_pid_t g_pid_wz = {0.5f, 0.0f, 0.0f, 1.0f, 1.2f, 0.0f, 0.0f};
 
 /* 单轮速度闭环(编码器): 叠加在电机自带 FOC 速度环之上, 把四轮实际转速拉到各自目标,
  * 输出为轮速修正量(RPM)。结构: 指令 = 期望轮速(前馈) + PI(期望-实测)。
@@ -171,12 +150,6 @@ static chassis_pid_t g_pid_wz = {0.5f, 0.0f, 0.0f, 1.0f, 1.2f, 0.0f, 0.0f};
  *     累积放大 → 车身明显抖动, 降到 1.0 平滑低速。
  * 之前"一卡一卡"误归咎于 ki, 实为反馈被放大10倍所致; 反馈正确后 ki 安全。
  * 停车(死区)/换向均清零积分, 防止起步窜动与换向冲击。 */
-static chassis_pid_t g_pid_wheel[4] = {
-    {0.5f, 1.0f, 0.0f, 150.0f, 300.0f, 0.0f, 0.0f},
-    {0.5f, 1.0f, 0.0f, 150.0f, 300.0f, 0.0f, 0.0f},
-    {0.5f, 1.0f, 0.0f, 150.0f, 300.0f, 0.0f, 0.0f},
-    {0.5f, 1.0f, 0.0f, 150.0f, 300.0f, 0.0f, 0.0f},
-};
 
 static float clampf(float x, float min_v, float max_v)
 {
@@ -409,9 +382,9 @@ void chassis_init(void)
 
 	/* 给 CAN 总线一点时间完成初始化和同步，防止使能指令在总线未就绪时丢失 */
 #ifdef CMSIS_OS2_H_
-	osDelay(500);
+	osDelay(CHASSIS_INIT_WAIT_MS);
 #else
-	HAL_Delay(500);
+	HAL_Delay(CHASSIS_INIT_WAIT_MS);
 #endif
 
 	for (i = 0; i < 4; i++)
@@ -461,10 +434,10 @@ void chassis_set_target(float vx_mps, float vy_mps, float wz_radps)
 
 	/* 平移: 有前后/左右分量且几乎不自转；纯旋转: 只有自转分量, 无平移分量。
 	   区分二者, 避免"边转边平移"时误触发航向保持或自转中心保持。 */
-	translating    = (absf(g_target_wz) < 0.01f) &&
-	                 (absf(g_target_vx) > 0.01f || absf(g_target_vy) > 0.01f);
-	g_pure_rotate  = (absf(g_target_wz) >= 0.01f) &&
-	                 (absf(g_target_vx) < 0.01f) && (absf(g_target_vy) < 0.01f);
+	translating    = (absf(g_target_wz) < CHASSIS_MOTION_DEADBAND) &&
+	                 (absf(g_target_vx) > CHASSIS_MOTION_DEADBAND || absf(g_target_vy) > CHASSIS_MOTION_DEADBAND);
+	g_pure_rotate  = (absf(g_target_wz) >= CHASSIS_MOTION_DEADBAND) &&
+	                 (absf(g_target_vx) < CHASSIS_MOTION_DEADBAND) && (absf(g_target_vy) < CHASSIS_MOTION_DEADBAND);
 
 	/* 航向保持: 仅在"进入平移"的瞬间锁存当前航向(边沿触发)。
 	   原先每次调用都覆盖 g_target_heading, 使航向误差恒为0, 航向保持实际失效。
@@ -616,7 +589,7 @@ void chassis_update(float dt_s)
 
 	/* 停止死区: 目标速度全为 0 时彻底停车, 跳过航向保持和 PID,
 	   避免陀螺零偏导致车停住后仍缓慢自转/蠕动 */
-	if (absf(g_target_vx) < 0.01f && absf(g_target_vy) < 0.01f && absf(g_target_wz) < 0.01f)
+	if (absf(g_target_vx) < CHASSIS_MOTION_DEADBAND && absf(g_target_vy) < CHASSIS_MOTION_DEADBAND && absf(g_target_wz) < CHASSIS_MOTION_DEADBAND)
 	{
 		/* 停车时清零单轮 PI 积分: 防止横移/直行积累的积分残余, 在下次起步瞬间
 		   推着某个轮子多转(停车不彻底/起步窜)。航向积分同理清零。 */
@@ -633,7 +606,7 @@ void chassis_update(float dt_s)
 
 	/* wz 目标: 直线/平移(wz≈0)时用航向保持(角度闭环), 旋转时用原始目标 */
 	wz_target = g_target_wz;
-	if (!g_external_pose_control && g_gyro_yaw_enable && absf(g_target_wz) < 0.01f)
+	if (!g_external_pose_control && g_gyro_yaw_enable && absf(g_target_wz) < CHASSIS_MOTION_DEADBAND)
 	{
 		/* PI 航向保持: P 快速纠偏, I 消除横移稳态偏航角(把车拉回锁存航向, 不残留偏角)。
 		   wz 输出必须限幅(±g_heading_wz_limit): 麦轮横移时, wz 项在后轮上与 vy 项
@@ -648,7 +621,7 @@ void chassis_update(float dt_s)
 		wz_target = clampf(g_heading_kp * heading_err + g_heading_ki * g_heading_integral,
 		                   -g_heading_wz_limit, g_heading_wz_limit);
 	}
-	else if (absf(g_target_wz) >= 0.01f)
+	else if (absf(g_target_wz) >= CHASSIS_MOTION_DEADBAND)
 	{
 		/* 纯旋转/复合旋转态: 航向保持不介入, 清空其积分, 避免切回平移时残留冲击 */
 		g_heading_integral = 0.0f;
@@ -695,7 +668,7 @@ void chassis_update(float dt_s)
 	/* 平移态最终 wz 限幅: 航向保持的 wz_target 已限 0.05, 但 wz 环 PID 会再叠加
 	   (out_limit 1.2), 使 wz_cmd 仍可达 ~2.0 rad/s、又吃掉后轮横移目标。
 	   向左偏转更严重(质心偏移)时 wz 顶得更高, 故向左后轮仍不转; 这里平移时统一限幅。 */
-	if (!g_external_pose_control && g_gyro_yaw_enable && absf(g_target_wz) < 0.01f)
+	if (!g_external_pose_control && g_gyro_yaw_enable && absf(g_target_wz) < CHASSIS_MOTION_DEADBAND)
 	{
 		wz_cmd = clampf(wz_cmd, -g_heading_wz_limit, g_heading_wz_limit);
 	}
@@ -734,7 +707,7 @@ void chassis_stop(void)
 {
 	chassis_set_target(0.0f, 0.0f, 0.0f);
 	X_V2_Stop_Now(1, true);//
-	chassis_update(0.002f);
+	chassis_update(CHASSIS_STOP_DT_S);
 }
 
 /* ── 便捷运动控制 ────────────────────────────────── */

@@ -1,9 +1,8 @@
-/*
- * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
- * usb_cpi.c中USB_CPI_Send忙等待上限10ms、osDelay(1)ms为任务发送等待时序，TrySend不等待。
- * rx_memory/tx_memory各16个uint32_t即64字节，依USB FS端点包长；class_memory按CDC类结构自动算，不能独立缩小。
- * line_coding默认115200/8N1仅是CDC主机元数据，不改变USB总线速度；实际Pi协议时序/超时见pi_link.c。
- */
+/* ===== 实际可调参数区：修改下面的值即可生效；保持现有初值 ===== */
+#define USB_CPI_SEND_WAIT_MS 10U /* 发送忙等待上限，ms */
+#define USB_CPI_SEND_RETRY_MS 1 /* 任务发送重试间隔，ms */
+/* ===== 参数区结束；以下为接口依赖和实现 ===== */
+
 #include "usb_cpi.h"
 #include "usbd_core.h"
 #include "usbd_cdc.h"
@@ -103,7 +102,7 @@ int USB_CPI_Send(const uint8_t *data, uint16_t length)
     for (;;) {
         int result = USB_CPI_TrySend(data, length);
         if (result != 2) return result;
-        if ((uint32_t)(HAL_GetTick() - start) >= 10U) return 1;
-        osDelay(1); /* 仅MAIN_Task等待，不在USB中断发送或等待。 */
+        if ((uint32_t)(HAL_GetTick() - start) >= USB_CPI_SEND_WAIT_MS) return 1;
+        osDelay(USB_CPI_SEND_RETRY_MS); /* 仅MAIN_Task等待，不在USB中断发送或等待。 */
     }
 }

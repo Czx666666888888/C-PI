@@ -1,9 +1,4 @@
-/*
- * 可调参数说明（仅注释；当前数值以正文定义和调用实参为准）
- * 当前CPI_OPS_NAV_ENABLE=1时CRSF暂停，不能与OPS同时接USART1；本文件不决定当前OPS导航速度。
- * crsf.h的CRSF_CH_MIN/MAX/CENTER为遥控原始计数量程；通道映射、死区、限速、掉线判据在freertos.c。
- * crsf_is_linked(timeout_ms)的实参为ms；CRSF_ADDR/TYPE/通道数/帧长/CRC8多项式为协议定义，不作运动调参。
- */
+/* 本文件无独立运行调参块；参数由配置头文件或调用者传入，协议/硬件常量保持原位。 */
 #include "crsf.h"
 
 #include "stm32f4xx_hal.h"
