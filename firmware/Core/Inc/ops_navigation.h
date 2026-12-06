@@ -87,4 +87,11 @@ void ops_nav_debug_key_poll(uint32_t now, uint8_t chassis_ready);
 /* 由唯一导航任务调用，生成底盘速度；输出接原chassis_set_target，避免与遥控任务同时争写。 */
 void ops_nav_step(uint32_t now, uint8_t chassis_ready,
                   float *vx_forward, float *vy_left, float *wz_ccw);
+/* One-shot KEY-gated boot sequence. Select instead of ops_nav_hold in main. */
+typedef enum {
+    OPS_CATCH_IDLE=0, OPS_CATCH_WAIT_KEY, OPS_CATCH_FIRST, OPS_CATCH_ROTATE,
+    OPS_CATCH_LAST, OPS_CATCH_DONE, OPS_CATCH_FAILED
+} ops_catch_state_t;
+extern volatile uint32_t g_ops_catch_state;
+void ops_nav_Catch(void);
 #endif
