@@ -45,6 +45,11 @@
 #define Place_X_M 0.0f /* Place目标X，m */
 #define Place_Y_M 0.0f /* Place目标Y，m */
 #define Place_rotate_Yaw2 90.0f /* Place旋转目标Yaw，deg */
+#define Stacking_X_M_1 0.0f /* Stacking first absolute X, m */
+#define Stacking_Y_M_1 0.0f /* Stacking first absolute Y, m */
+#define Stacking_middle_rotate_Yaw -90.0f /* Relative yaw, deg; negative is clockwise */
+#define Stacking_X_M_2 0.0f /* Stacking last absolute X, m */
+#define Stacking_Y_M_2 0.0f /* Stacking last absolute Y, m */
 /* ===== 参数区结束；以下为接口依赖和实现 ===== */
 
 #include "ops_navigation.h"
@@ -82,6 +87,11 @@ static void catch_poll(uint8_t ready);
 volatile uint32_t g_ops_place_state;
 static uint32_t place_request_id;
 static void place_poll(uint8_t ready);
+volatile uint32_t g_ops_stacking_state;
+static uint32_t stacking_request_id;
+static uint32_t ops_nav_stacking_1(void);
+static uint32_t ops_nav_stacking_2(void);
+static void stacking_poll(uint8_t ready);
 /* Boot configuration from main; consumed once after KEY and fresh OPS. */
 static uint8_t straight_axis;
 static float key_hold_x=NAV_FALLBACK_HOLD_X_M,key_hold_y=NAV_FALLBACK_HOLD_Y_M;
@@ -91,6 +101,7 @@ uint8_t ops_nav_hold(float x, float y) {
     key_hold_x=x; key_hold_y=y; straight_axis=0U;
     if(g_ops_catch_state==OPS_CATCH_WAIT_KEY) g_ops_catch_state=OPS_CATCH_IDLE;
     if(g_ops_place_state==OPS_PLACE_WAIT_KEY) g_ops_place_state=OPS_PLACE_IDLE;
+    if(g_ops_stacking_state==OPS_STACKING_WAIT_KEY) g_ops_stacking_state=OPS_STACKING_IDLE;
     return 1U;
 }
 static float straight_speed;
@@ -102,6 +113,7 @@ uint8_t ops_nav_gyro_straight_y(float speed, uint32_t duration_ms) {
     straight_speed=speed; straight_duration=duration_ms; straight_axis=1U;
     if(g_ops_catch_state==OPS_CATCH_WAIT_KEY) g_ops_catch_state=OPS_CATCH_IDLE;
     if(g_ops_place_state==OPS_PLACE_WAIT_KEY) g_ops_place_state=OPS_PLACE_IDLE;
+    if(g_ops_stacking_state==OPS_STACKING_WAIT_KEY) g_ops_stacking_state=OPS_STACKING_IDLE;
     return 1U;
 }
 /* 配置沿OPS世界X轴的定时直行；正速度沿初始前方，负速度反向，不是随车头变化的横移轴。 */
@@ -204,7 +216,11 @@ void ops_nav_debug_key_poll(uint32_t now, uint8_t ready) {
     }
     if((uint32_t)(now-key_stable_at)>=NAV_STABLE_MS && g_ops_pose.frames-key_frames>=NAV_STABLE_FRAMES) {
         key_waiting=0U; /* consume before queueing: never automatically retry */
-        if(g_ops_place_state==OPS_PLACE_WAIT_KEY) {
+        if(g_ops_stacking_state==OPS_STACKING_WAIT_KEY) {
+            stacking_request_id=ops_nav_stacking_1();
+            g_ops_debug_y10cm_request_id=stacking_request_id;
+            g_ops_stacking_state=stacking_request_id?OPS_STACKING_FIRST:OPS_STACKING_FAILED;
+        } else if(g_ops_place_state==OPS_PLACE_WAIT_KEY) {
             place_request_id=ops_nav_move_relative(0.0f,0.0f,Place_rotate_Yaw1);
             g_ops_debug_y10cm_request_id=place_request_id;
             g_ops_place_state=place_request_id?OPS_PLACE_ROTATE1:OPS_PLACE_FAILED;
@@ -417,6 +433,7 @@ void ops_nav_step(uint32_t now, uint8_t ready, float *vx, float *vy, float *wz) 
 done:
     catch_poll(ready);
     place_poll(ready);
+    stacking_poll(ready);
     g_ops_nav.vx_forward_mps=*vx; g_ops_nav.vy_left_mps=*vy; g_ops_nav.wz_ccw_radps=*wz;
 }
 
@@ -424,8 +441,10 @@ done:
  * KEY readiness service and ops_nav_step own every actual request. */
 void ops_nav_Catch(void) {
     if(g_ops_catch_state!=OPS_CATCH_IDLE) return;
+    if(g_ops_stacking_state>=OPS_STACKING_FIRST && g_ops_stacking_state<=OPS_STACKING_LAST) return;
     if(g_ops_place_state>=OPS_PLACE_ROTATE1 && g_ops_place_state<=OPS_PLACE_ROTATE2) return;
     if(g_ops_place_state==OPS_PLACE_WAIT_KEY) g_ops_place_state=OPS_PLACE_IDLE;
+    if(g_ops_stacking_state==OPS_STACKING_WAIT_KEY) g_ops_stacking_state=OPS_STACKING_IDLE;
     straight_axis=0U;
     g_ops_catch_state=OPS_CATCH_WAIT_KEY;
 }
@@ -465,6 +484,8 @@ static void catch_poll(uint8_t ready) {
 /* Select before the scheduler starts, just like ops_nav_Catch/ops_nav_hold. */
 void ops_nav_Place(void) {
     if(g_ops_place_state!=OPS_PLACE_IDLE) return;
+    if(g_ops_stacking_state>=OPS_STACKING_FIRST && g_ops_stacking_state<=OPS_STACKING_LAST) return;
+    if(g_ops_stacking_state==OPS_STACKING_WAIT_KEY) g_ops_stacking_state=OPS_STACKING_IDLE;
     if(g_ops_catch_state>=OPS_CATCH_FIRST && g_ops_catch_state<=OPS_CATCH_LAST) return;
     if(g_ops_catch_state==OPS_CATCH_WAIT_KEY) g_ops_catch_state=OPS_CATCH_IDLE;
     straight_axis=0U;
@@ -494,4 +515,48 @@ static void place_poll(uint8_t ready) {
     if(!next) { g_ops_place_state=OPS_PLACE_FAILED; return; }
     place_request_id=next;
     ++g_ops_place_state;
+}
+
+/* Boot selection only: call once in main, before starting the scheduler.
+ * KEY readiness service and ops_nav_step own every actual request. */
+void ops_nav_stacking(void) {
+    if(g_ops_stacking_state!=OPS_STACKING_IDLE) return;
+    if(g_ops_catch_state>=OPS_CATCH_FIRST && g_ops_catch_state<=OPS_CATCH_LAST) return;
+    if(g_ops_catch_state==OPS_CATCH_WAIT_KEY) g_ops_catch_state=OPS_CATCH_IDLE;
+    if(g_ops_place_state>=OPS_PLACE_ROTATE1 && g_ops_place_state<=OPS_PLACE_ROTATE2) return;
+    if(g_ops_place_state==OPS_PLACE_WAIT_KEY) g_ops_place_state=OPS_PLACE_IDLE;
+    straight_axis=0U;
+    g_ops_stacking_state=OPS_STACKING_WAIT_KEY;
+}
+static uint32_t ops_nav_stacking_1(void) {
+    return ops_nav_move_to(Stacking_X_M_1,Stacking_Y_M_1,g_ops_pose.yaw_deg);
+}
+static uint32_t ops_nav_stacking_2(void) {
+    return ops_nav_move_to(Stacking_X_M_2,Stacking_Y_M_2,g_ops_nav.target_yaw_deg);
+}
+/* Called only by the existing navigation owner. No blocking waits or new task. */
+static void stacking_poll(uint8_t ready) {
+    uint32_t next=0U;
+    if(g_ops_stacking_state==OPS_STACKING_WAIT_KEY) {
+        if(g_ops_debug_key_state>=3U) g_ops_stacking_state=OPS_STACKING_FAILED;
+        return;
+    }
+    if(g_ops_stacking_state<OPS_STACKING_FIRST || g_ops_stacking_state>OPS_STACKING_LAST) return;
+    if(!ready || !g_ops_pose.valid || g_ops_goal.request_id!=stacking_request_id) {
+        g_ops_stacking_state=OPS_STACKING_FAILED; return;
+    }
+    if(g_ops_nav.ack_id!=stacking_request_id) return; /* Request not consumed yet. */
+    if(g_ops_nav.state==OPS_NAV_RUNNING || g_ops_nav.state==OPS_NAV_ARMING) return;
+    if(g_ops_nav.state!=OPS_NAV_REACHED) {
+        g_ops_stacking_state=OPS_STACKING_FAILED; return;
+    }
+    if(g_ops_stacking_state==OPS_STACKING_LAST) {
+        g_ops_stacking_state=OPS_STACKING_DONE; return;
+    }
+    if(g_ops_stacking_state==OPS_STACKING_FIRST)
+        next=ops_nav_move_relative(0.0f,0.0f,Stacking_middle_rotate_Yaw);
+    else next=ops_nav_stacking_2();
+    if(!next) { g_ops_stacking_state=OPS_STACKING_FAILED; return; }
+    stacking_request_id=next;
+    ++g_ops_stacking_state;
 }

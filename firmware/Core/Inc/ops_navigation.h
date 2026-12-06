@@ -101,4 +101,11 @@ typedef enum {
 } ops_place_state_t;
 extern volatile uint32_t g_ops_place_state;
 void ops_nav_Place(void);
+/* KEY-gated boot: absolute first point, relative turn, absolute last point. */
+typedef enum {
+    OPS_STACKING_IDLE=0, OPS_STACKING_WAIT_KEY, OPS_STACKING_FIRST, OPS_STACKING_ROTATE,
+    OPS_STACKING_LAST, OPS_STACKING_DONE, OPS_STACKING_FAILED
+} ops_stacking_state_t;
+extern volatile uint32_t g_ops_stacking_state;
+void ops_nav_stacking(void);
 #endif
