@@ -9,14 +9,14 @@
 #define OPS_SIGN_X 1 /* X计数方向，±1 */
 #define OPS_SIGN_Y 1 /* Y计数方向，±1 */
 #define OPS_IMU_SIGN 1 /* 航向方向，±1，当前逆时针为正 */
-/* User bench/vehicle observation 2026-11-28: +Y forward, +X left,
+/* User installation definition 2026-12-06: +X forward, +Y right,
    physical CCW yaw positive. XY mathematical rotation therefore uses -yaw.
    Preserve measured encoder signs/axis assignment at zero heading. */
 #define OPS_YAW_TO_XY_SIGN (-1.0f) /* 当前坐标的yaw至XY旋转符号 */
-/* Current installation: PCB X encoder measures lateral +X (left);
-   PCB Y encoder measures longitudinal +Y (forward). Supersedes old mode 2. */
-#define OPS_AXIS_X_DEG 0.0f /* X轮测量方向角，度，当前横向 */
-#define OPS_AXIS_Y_DEG 90.0f /* Y轮测量方向角，度，当前前后 */
+/* Current installation: PCB X encoder measures longitudinal +X (forward);
+   PCB Y encoder measures lateral +Y (right). Supersedes old mode 2. */
+#define OPS_AXIS_X_DEG 0.0f /* X轮测量方向角，度，当前前后 */
+#define OPS_AXIS_Y_DEG 90.0f /* Y轮测量方向角，度，当前横向 */
 /* Wheel contact coordinates relative to the chosen robot reference, mm.
    Defaults describe the intersection of the two rolling-direction lines,
    NOT a measured chassis centre. Set these for rotation about chassis centre. */

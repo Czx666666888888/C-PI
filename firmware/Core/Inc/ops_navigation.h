@@ -22,7 +22,7 @@ typedef struct {
  * command=4: immediate relative body move; command=5: debugger relative move.
  * Relative commands use forward_m/left_m/delta_yaw_deg, captured ONCE at start.
  * No automatic boot motion; only a NEW request_id authorizes a goal.
- * Axes at software origin: +Y forward, +X left; yaw CCW positive.
+ * Axes at software origin: +X forward, +Y right; yaw CCW positive.
  * Goal yaw is relative to OPS9 software origin, degrees. */
 typedef struct {
     float x_m, y_m, yaw_deg, max_speed_mps, max_wz_radps;
@@ -44,7 +44,7 @@ extern volatile ops_nav_debug_t g_ops_nav;
 
 /* Configure ONE boot test from main before starting the scheduler.
  * Nonblocking: after physical KEY + ready/fresh pose, task drives for duration_ms.
- * World +Y=initial forward, +X=initial left; signed m/s. Yaw locked at start.
+ * World +X=initial forward, +Y=initial right; signed m/s. Yaw locked at start.
  * No XY position hold. 500..60000ms, 0.02..2.0m/s. Returns 1 if configured.
  * Do not call repeatedly or concurrently from tasks/ISRs; last boot selection wins. */
 uint8_t ops_nav_configure_hold_test(float x_m, float y_m);

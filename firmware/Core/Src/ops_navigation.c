@@ -81,7 +81,7 @@ uint8_t ops_nav_gyro_straight_y(float speed, uint32_t duration_ms) {
        duration_ms<NAV_MIN_DURATION_MS || duration_ms>NAV_MAX_DURATION_MS) return 0U;
     straight_speed=speed; straight_duration=duration_ms; straight_axis=1U; return 1U;
 }
-/* 配置沿OPS世界X轴的定时直行；正速度沿初始左方，负速度反向，不是随车头变化的横移轴。 */
+/* 配置沿OPS世界X轴的定时直行；正速度沿初始前方，负速度反向，不是随车头变化的横移轴。 */
 uint8_t ops_nav_gyro_straight_x(float speed, uint32_t duration_ms) {
     if(!ops_nav_gyro_straight_y(speed,duration_ms)) return 0U;
     straight_axis=2U; return 1U;
@@ -214,8 +214,8 @@ static uint8_t valid_request(const ops_nav_command_t *r) {
 static void resolve_goal(void) {
     if(relative_pending) {
         float s=sinf(g_ops_pose.yaw_rad), c=cosf(g_ops_pose.yaw_rad);
-        goal.x_m=g_ops_pose.x_m+s*goal.forward_m+c*goal.left_m;
-        goal.y_m=g_ops_pose.y_m+c*goal.forward_m-s*goal.left_m;
+        goal.x_m=g_ops_pose.x_m+c*goal.forward_m-s*goal.left_m;
+        goal.y_m=g_ops_pose.y_m-s*goal.forward_m-c*goal.left_m;
         goal.yaw_deg=g_ops_pose.yaw_deg+goal.delta_yaw_deg;
         relative_pending=0U;
     }
@@ -348,8 +348,8 @@ void ops_nav_step(uint32_t now, uint8_t ready, float *vx, float *vy, float *wz) 
         /* Fixed OPS/world X/Y direction, no XY position correction. */
         if(fabsf(ea)<=NAV_TRANSLATION_YAW_LIMIT_DEG*(PI_F/180.0f)) {
             s=sinf(g_ops_pose.yaw_rad); c=cosf(g_ops_pose.yaw_rad);
-            *vx=s*goal.left_m+c*goal.forward_m;
-            *vy=c*goal.left_m-s*goal.forward_m;
+            *vx=c*goal.left_m-s*goal.forward_m;
+            *vy=-s*goal.left_m-c*goal.forward_m;
         }
         goto done;
     }
@@ -379,10 +379,10 @@ void ops_nav_step(uint32_t now, uint8_t ready, float *vx, float *vy, float *wz) 
     else if(speed>POSITION_TOLERANCE_M && speed<MIN_TRANSLATION_MPS) {
         vx_world*=MIN_TRANSLATION_MPS/speed; vy_world*=MIN_TRANSLATION_MPS/speed;
     }
-    /* Navigation mapping: -X forward, +Y left; preserve OPS yaw compensation. */
+    /* OPS world +X forward, +Y right at yaw=0; body vx forward, vy left. */
     s=sinf(g_ops_pose.yaw_rad); c=cosf(g_ops_pose.yaw_rad);
-    *vx=-c*vx_world+s*vy_world;
-    *vy=s*vx_world+c*vy_world;
+    *vx=c*vx_world-s*vy_world;
+    *vy=-s*vx_world-c*vy_world;
 done:
     g_ops_nav.vx_forward_mps=*vx; g_ops_nav.vy_left_mps=*vy; g_ops_nav.wz_ccw_radps=*wz;
 }

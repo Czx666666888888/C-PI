@@ -1,5 +1,7 @@
 # C-PI 智能搬运机器人
 
+2026-12-06 坐标定义更新：OPS零航向时前进+X、右移+Y，航向仍逆时针为正；下文旧轴定义已被替代。当前C板导航已统一新变换，见[坐标定义与验证](docs/ops_forward_x_right_y.md)。实机运动UNVERIFIED，未烧录。
+
 独立的 STM32F103C8T6 OPS9 定位固件见 [OPS9 开发入口](OPS9/README.md)，与下述 DJI C 板固件分别维护。
 当前OPS9通过原遥控4P USART1接入C板，遥控暂停；坐标、调试目标与验证结果见 [OPS9定位闭环](docs/ops9_navigation.md)。C板静态接收已实测持续更新；动态坐标与运动闭环仍UNVERIFIED。
 当前C板支持`ops_nav_forward(0.10f)`从当前位置沿当前车头闭环前进10cm；已按用户反馈修正前后正/逆解方向，需新版实机复核。
