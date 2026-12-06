@@ -69,7 +69,7 @@ static uint8_t key_waiting,key_stable;
 static uint8_t straight_axis;
 static float key_hold_x=NAV_FALLBACK_HOLD_X_M,key_hold_y=NAV_FALLBACK_HOLD_Y_M;
 /* main启动时配置KEY保持测试目标，单位米；不在此处启动电机。 */
-uint8_t ops_nav_configure_hold_test(float x, float y) {
+uint8_t ops_nav_hold(float x, float y) {
     if(x!=x || y!=y || fabsf(x)>NAV_MAX_ABS_POSITION_M || fabsf(y)>NAV_MAX_ABS_POSITION_M) return 0U;
     key_hold_x=x; key_hold_y=y; straight_axis=0U; return 1U;
 }
