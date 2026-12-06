@@ -101,13 +101,30 @@ line([(350,1150),(350,350),(1200,350)],purple)
 line([(1250,350),(1250,1240),(2150,1240)],red,dashed=True)
 line([(1150,350),(1150,2200),(2250,2200)],'#526379',width=4,dashed=True)
 line([(1150,2200),(150,2200),(150,2250)],'#526379',width=4,dashed=True)
-for args in [(1700,2200,'A',blue),(2150,1730,'B',green),(1650,1200,'C',orange),(350,720,'D',purple),(1250,800,'E',red)]:badge(*args)
-stop(1200,2200,'Q',(-34,15),blue)
-stop(2150,1200,'R',(-40,-38),green)
-stop(350,1200,'C2',(16,-6),orange)
-stop(1200,350,'T2',(-45,18),purple)
-for y,n in [(1050,3),(1350,1)]:stop(350,y,f'C{n}',(-18,17),orange)
-for x,n in [(1050,1),(1350,3)]:stop(x,350,f'T{n}',(16,-15),purple)
+for args in [(1700,2200,'A',blue),(2150,1730,'B',green),(1650,1200,'C',orange),(350,720,'D',purple),(1850,1240,'E',red)]:badge(*args)
+def dock_label(x,y,name,left,top,color,width=310):
+    """Label the exact proposed vehicle reference point with a leader."""
+    p=xy(x,y)
+    nearest=(min(max(p[0],left),left+width),min(max(p[1],top),top+78))
+    d.line((p,nearest),fill=color,width=3)
+    box((left,top,left+width,top+78),'#ffffff',color,2,r=10)
+    text((left+12,top+6),name,24,color,True)
+    text((left+12,top+41),f'({x}, {y}) mm',24,color)
+    stop(x,y,'',color=color)
+
+# All ten distinct vehicle stops. Labels identify vehicle points, not rings.
+docks=[(2250,2250,'S1 启停 / 返回',980,325,blue),
+       (150,2250,'S2 启停 / 返回',980,1410,blue),
+       (1200,2200,'Q 扫码停靠',1000,820,blue),
+       (2150,1200,'R 原料取料停靠',825,470,green),
+       (350,1350,'C1 粗加工放 / 取',930,1315,orange),
+       (350,1200,'C2 粗加工放 / 取',750,1160,orange),
+       (350,1050,'C3 粗加工放 / 取',390,1190,orange),
+       (1050,350,'T1 暂存 / 码垛',390,1010,purple),
+       (1200,350,'T2 暂存 / 码垛',390,905,purple),
+       (1350,350,'T3 暂存 / 码垛',390,800,purple)]
+for args in docks: dock_label(*args)
+assert len({(x,y) for x,y,*_ in docks})==10
 text((170,1670),'2400 × 2400 mm（2.4 × 2.4 m）',35,bold=True)
 text((170,1725),'中心十字通道宽 400；蓝色启停区各 300 × 300',26)
 text((170,1775),'实线 A–D：首次搬运路线示意；红虚线 E：取第二批',26)
