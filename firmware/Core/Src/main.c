@@ -201,7 +201,7 @@ int main(void)
   (void)chassis_forward_for(BOOT_STRAIGHT_SPEED_MPS, BOOT_STRAIGHT_DURATION_MS);
 #elif CPI_OPS_NAV_ENABLE && CPI_OPS_KEY_Y10CM_TEST
   /* KEY后等待底盘/新鲜OPS，由StartTask04内的ops_nav_hold_at提交一次持续保持目标。 */
-  (void)ops_nav_hold(BOOT_HOLD_X_M, BOOT_HOLD_Y_M);
+  ops_nav_test_route(); /* KEY: QRCODE -> CATCH -> PLACE -> STACKING */
 #endif
 
   /* Call init function for freertos objects (in cmsis_os2.c) */

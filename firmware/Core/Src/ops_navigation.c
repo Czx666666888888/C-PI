@@ -35,6 +35,7 @@
 #define NAV_DEBUG_GOAL_INITIALIZER {0,0,0,0.15f,0.4f,10000U,0,0,0.10f,0,0,0} /* 调试邮箱初值，字段顺序见ops_navigation.h；运行时最后递增request_id提交 */
 #define NAV_FALLBACK_HOLD_X_M 0.0f /* main未覆盖时的KEY保持X，m */
 #define NAV_FALLBACK_HOLD_Y_M 0.10f /* main未覆盖时的KEY保持Y，m */
+#define NAV_ROUTE_DWELL_MS 3000U /* Continuous in-tolerance hold at each XY waypoint */
 #define NAV_DEBUG_Y_STEP_M 0.10f /* debug_y10cm便捷目标Y，m */
 #define Catch_X_M_1 0.0f /* Catch目标第一段X，m */
 #define Catch_Y_M_1 0.0f /* Catch目标第一段Y，m */
@@ -50,6 +51,8 @@
 #define Stacking_middle_rotate_Yaw -90.0f /* Relative yaw, deg; negative is clockwise */
 #define Stacking_X_M_2 0.0f /* Stacking last absolute X, m */
 #define Stacking_Y_M_2 0.0f /* Stacking last absolute Y, m */
+#define QRcode_X_M 0.0f /* QR码识别目标X，m */
+#define QRcode_Y_M 0.0f /* QR码识别目标Y，m */
 /* ===== 参数区结束；以下为接口依赖和实现 ===== */
 
 #include "ops_navigation.h"
@@ -92,6 +95,11 @@ static uint32_t stacking_request_id;
 static uint32_t ops_nav_stacking_1(void);
 static uint32_t ops_nav_stacking_2(void);
 static void stacking_poll(uint8_t ready);
+volatile uint32_t g_ops_route_state, g_ops_route_step;
+static uint32_t route_request_id, route_dwell_at;
+static uint8_t route_dwelling;
+static uint32_t route_submit(void);
+static void route_poll(uint32_t now, uint8_t ready);
 /* Boot configuration from main; consumed once after KEY and fresh OPS. */
 static uint8_t straight_axis;
 static float key_hold_x=NAV_FALLBACK_HOLD_X_M,key_hold_y=NAV_FALLBACK_HOLD_Y_M;
@@ -102,6 +110,7 @@ uint8_t ops_nav_hold(float x, float y) {
     if(g_ops_catch_state==OPS_CATCH_WAIT_KEY) g_ops_catch_state=OPS_CATCH_IDLE;
     if(g_ops_place_state==OPS_PLACE_WAIT_KEY) g_ops_place_state=OPS_PLACE_IDLE;
     if(g_ops_stacking_state==OPS_STACKING_WAIT_KEY) g_ops_stacking_state=OPS_STACKING_IDLE;
+    if(g_ops_route_state==OPS_ROUTE_WAIT_KEY) g_ops_route_state=OPS_ROUTE_IDLE;
     return 1U;
 }
 static float straight_speed;
@@ -114,6 +123,7 @@ uint8_t ops_nav_gyro_straight_y(float speed, uint32_t duration_ms) {
     if(g_ops_catch_state==OPS_CATCH_WAIT_KEY) g_ops_catch_state=OPS_CATCH_IDLE;
     if(g_ops_place_state==OPS_PLACE_WAIT_KEY) g_ops_place_state=OPS_PLACE_IDLE;
     if(g_ops_stacking_state==OPS_STACKING_WAIT_KEY) g_ops_stacking_state=OPS_STACKING_IDLE;
+    if(g_ops_route_state==OPS_ROUTE_WAIT_KEY) g_ops_route_state=OPS_ROUTE_IDLE;
     return 1U;
 }
 /* 配置沿OPS世界X轴的定时直行；正速度沿初始前方，负速度反向，不是随车头变化的横移轴。 */
@@ -216,7 +226,11 @@ void ops_nav_debug_key_poll(uint32_t now, uint8_t ready) {
     }
     if((uint32_t)(now-key_stable_at)>=NAV_STABLE_MS && g_ops_pose.frames-key_frames>=NAV_STABLE_FRAMES) {
         key_waiting=0U; /* consume before queueing: never automatically retry */
-        if(g_ops_stacking_state==OPS_STACKING_WAIT_KEY) {
+        if(g_ops_route_state==OPS_ROUTE_WAIT_KEY) {
+            route_request_id=route_submit();
+            g_ops_debug_y10cm_request_id=route_request_id;
+            g_ops_route_state=route_request_id?OPS_ROUTE_RUNNING:OPS_ROUTE_FAILED;
+        } else if(g_ops_stacking_state==OPS_STACKING_WAIT_KEY) {
             stacking_request_id=ops_nav_stacking_1();
             g_ops_debug_y10cm_request_id=stacking_request_id;
             g_ops_stacking_state=stacking_request_id?OPS_STACKING_FIRST:OPS_STACKING_FAILED;
@@ -434,6 +448,7 @@ done:
     catch_poll(ready);
     place_poll(ready);
     stacking_poll(ready);
+    route_poll(now,ready);
     g_ops_nav.vx_forward_mps=*vx; g_ops_nav.vy_left_mps=*vy; g_ops_nav.wz_ccw_radps=*wz;
 }
 
@@ -445,6 +460,7 @@ void ops_nav_Catch(void) {
     if(g_ops_place_state>=OPS_PLACE_ROTATE1 && g_ops_place_state<=OPS_PLACE_ROTATE2) return;
     if(g_ops_place_state==OPS_PLACE_WAIT_KEY) g_ops_place_state=OPS_PLACE_IDLE;
     if(g_ops_stacking_state==OPS_STACKING_WAIT_KEY) g_ops_stacking_state=OPS_STACKING_IDLE;
+    if(g_ops_route_state==OPS_ROUTE_WAIT_KEY) g_ops_route_state=OPS_ROUTE_IDLE;
     straight_axis=0U;
     g_ops_catch_state=OPS_CATCH_WAIT_KEY;
 }
@@ -486,6 +502,7 @@ void ops_nav_Place(void) {
     if(g_ops_place_state!=OPS_PLACE_IDLE) return;
     if(g_ops_stacking_state>=OPS_STACKING_FIRST && g_ops_stacking_state<=OPS_STACKING_LAST) return;
     if(g_ops_stacking_state==OPS_STACKING_WAIT_KEY) g_ops_stacking_state=OPS_STACKING_IDLE;
+    if(g_ops_route_state==OPS_ROUTE_WAIT_KEY) g_ops_route_state=OPS_ROUTE_IDLE;
     if(g_ops_catch_state>=OPS_CATCH_FIRST && g_ops_catch_state<=OPS_CATCH_LAST) return;
     if(g_ops_catch_state==OPS_CATCH_WAIT_KEY) g_ops_catch_state=OPS_CATCH_IDLE;
     straight_axis=0U;
@@ -520,6 +537,7 @@ static void place_poll(uint8_t ready) {
 /* Boot selection only: call once in main, before starting the scheduler.
  * KEY readiness service and ops_nav_step own every actual request. */
 void ops_nav_stacking(void) {
+    if(g_ops_route_state==OPS_ROUTE_WAIT_KEY) g_ops_route_state=OPS_ROUTE_IDLE;
     if(g_ops_stacking_state!=OPS_STACKING_IDLE) return;
     if(g_ops_catch_state>=OPS_CATCH_FIRST && g_ops_catch_state<=OPS_CATCH_LAST) return;
     if(g_ops_catch_state==OPS_CATCH_WAIT_KEY) g_ops_catch_state=OPS_CATCH_IDLE;
@@ -559,4 +577,66 @@ static void stacking_poll(uint8_t ready) {
     if(!next) { g_ops_stacking_state=OPS_STACKING_FAILED; return; }
     stacking_request_id=next;
     ++g_ops_stacking_state;
+}
+
+/* One selected boot route, all goals executed by the existing navigation owner. */
+void ops_nav_test_route(void) {
+    if(g_ops_route_state!=OPS_ROUTE_IDLE) return;
+    if((g_ops_catch_state>=OPS_CATCH_FIRST && g_ops_catch_state<=OPS_CATCH_LAST) ||
+       (g_ops_place_state>=OPS_PLACE_ROTATE1 && g_ops_place_state<=OPS_PLACE_ROTATE2) ||
+       (g_ops_stacking_state>=OPS_STACKING_FIRST && g_ops_stacking_state<=OPS_STACKING_LAST)) return;
+    if(g_ops_catch_state==OPS_CATCH_WAIT_KEY) g_ops_catch_state=OPS_CATCH_IDLE;
+    if(g_ops_place_state==OPS_PLACE_WAIT_KEY) g_ops_place_state=OPS_PLACE_IDLE;
+    if(g_ops_stacking_state==OPS_STACKING_WAIT_KEY) g_ops_stacking_state=OPS_STACKING_IDLE;
+    straight_axis=0U; g_ops_route_step=0U; route_dwelling=0U;
+    g_ops_route_state=OPS_ROUTE_WAIT_KEY;
+}
+static uint32_t route_submit(void) {
+    float yaw=g_ops_route_step?g_ops_nav.target_yaw_deg:g_ops_pose.yaw_deg;
+    switch(g_ops_route_step) {
+        case 0: return ops_nav_hold_at(QRcode_X_M,QRcode_Y_M,yaw);
+        case 1: return ops_nav_hold_at(Catch_X_M_1,Catch_Y_M_1,yaw);
+        case 2: return ops_nav_move_relative(0.0f,0.0f,Catch_middle_rotate_Yaw);
+        case 3: return ops_nav_hold_at(Catch_X_M_2,Catch_Y_M_2,yaw);
+        case 4: return ops_nav_move_relative(0.0f,0.0f,Place_rotate_Yaw1);
+        case 5: return ops_nav_hold_at(Place_X_M,Place_Y_M,yaw);
+        case 6: return ops_nav_move_relative(0.0f,0.0f,Place_rotate_Yaw2);
+        case 7: return ops_nav_hold_at(Stacking_X_M_1,Stacking_Y_M_1,yaw);
+        case 8: return ops_nav_move_relative(0.0f,0.0f,Stacking_middle_rotate_Yaw);
+        case 9: return ops_nav_hold_at(Stacking_X_M_2,Stacking_Y_M_2,yaw);
+        default: return 0U;
+    }
+}
+static void route_poll(uint32_t now, uint8_t ready) {
+    uint8_t rotation;
+    if(g_ops_route_state==OPS_ROUTE_WAIT_KEY) {
+        if(g_ops_debug_key_state>=3U) g_ops_route_state=OPS_ROUTE_FAILED;
+        return;
+    }
+    if(g_ops_route_state<OPS_ROUTE_RUNNING || g_ops_route_state>OPS_ROUTE_FINAL_HOLD) return;
+    if(!ready || !g_ops_pose.valid || g_ops_goal.request_id!=route_request_id) {
+        g_ops_route_state=OPS_ROUTE_FAILED; return;
+    }
+    if(g_ops_nav.ack_id!=route_request_id) return;
+    if(g_ops_nav.state!=OPS_NAV_RUNNING && g_ops_nav.state!=OPS_NAV_HOLDING &&
+       g_ops_nav.state!=OPS_NAV_REACHED) { g_ops_route_state=OPS_ROUTE_FAILED; return; }
+    if(g_ops_route_state==OPS_ROUTE_FINAL_HOLD) return;
+    rotation=(uint8_t)(g_ops_route_step==2U || g_ops_route_step==4U ||
+                       g_ops_route_step==6U || g_ops_route_step==8U);
+    if(rotation) {
+        if(g_ops_nav.state!=OPS_NAV_REACHED) return;
+    } else {
+        if(g_ops_nav.state!=OPS_NAV_HOLDING) {
+            route_dwelling=0U; g_ops_route_state=OPS_ROUTE_RUNNING; return;
+        }
+        if(!route_dwelling) { route_dwelling=1U; route_dwell_at=now; }
+        g_ops_route_state=OPS_ROUTE_DWELL;
+        if((uint32_t)(now-route_dwell_at)<NAV_ROUTE_DWELL_MS) return;
+        if(g_ops_route_step==9U) { g_ops_route_state=OPS_ROUTE_FINAL_HOLD; return; }
+        /* Deliberate handoff of our held goal; no external target is overwritten. */
+        stop(OPS_NAV_REACHED);
+    }
+    ++g_ops_route_step; route_dwelling=0U;
+    route_request_id=route_submit();
+    g_ops_route_state=route_request_id?OPS_ROUTE_RUNNING:OPS_ROUTE_FAILED;
 }

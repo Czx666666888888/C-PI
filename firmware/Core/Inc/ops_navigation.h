@@ -108,4 +108,11 @@ typedef enum {
 } ops_stacking_state_t;
 extern volatile uint32_t g_ops_stacking_state;
 void ops_nav_stacking(void);
+/* Boot test: QRCODE -> CATCH -> PLACE -> STACKING; each XY point holds 3s. */
+typedef enum {
+    OPS_ROUTE_IDLE=0, OPS_ROUTE_WAIT_KEY, OPS_ROUTE_RUNNING, OPS_ROUTE_DWELL,
+    OPS_ROUTE_FINAL_HOLD, OPS_ROUTE_FAILED
+} ops_route_state_t;
+extern volatile uint32_t g_ops_route_state, g_ops_route_step;
+void ops_nav_test_route(void);
 #endif

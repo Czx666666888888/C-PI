@@ -1,5 +1,7 @@
 # C-PI 智能搬运机器人
 
+2026-12-06 当前KEY测试入口已改为QRCODE→CATCH→PLACE→STACKING，每个位置点到位保持3秒，最后持续保持位置/航向。地图参数由ops_navigation.c顶部定义，见[串联测试说明](docs/ops_full_route_test.md)。未烧录，实机UNVERIFIED。
+
 2026-12-06 坐标定义更新：OPS零航向时前进+X、右移+Y，航向仍逆时针为正；下文旧轴定义已被替代。当前C板导航已统一新变换，见[坐标定义与验证](docs/ops_forward_x_right_y.md)。实机运动UNVERIFIED，未烧录。
 
 独立的 STM32F103C8T6 OPS9 定位固件见 [OPS9 开发入口](OPS9/README.md)，与下述 DJI C 板固件分别维护。
