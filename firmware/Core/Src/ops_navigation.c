@@ -41,6 +41,10 @@
 #define Catch_middle_rotate_Yaw 0.0f /* Catch中间旋转目标Yaw，deg */
 #define Catch_X_M_2 0.0f /* Catch目标第二段X，m */
 #define Catch_Y_M_2 0.0f /* Catch目标第二段Y，m */
+#define Place_rotate_Yaw1 90.0f /* Place旋转目标Yaw，deg */
+#define Place_X_M 0.0f /* Place目标X，m */
+#define Place_Y_M 0.0f /* Place目标Y，m */
+#define Place_rotate_Yaw2 90.0f /* Place旋转目标Yaw，deg */
 /* ===== 参数区结束；以下为接口依赖和实现 ===== */
 
 #include "ops_navigation.h"
@@ -75,6 +79,9 @@ static uint32_t catch_request_id;
 static uint32_t ops_nav_Catch_1(void);
 static uint32_t ops_nav_Catch_2(void);
 static void catch_poll(uint8_t ready);
+volatile uint32_t g_ops_place_state;
+static uint32_t place_request_id;
+static void place_poll(uint8_t ready);
 /* Boot configuration from main; consumed once after KEY and fresh OPS. */
 static uint8_t straight_axis;
 static float key_hold_x=NAV_FALLBACK_HOLD_X_M,key_hold_y=NAV_FALLBACK_HOLD_Y_M;
@@ -83,6 +90,7 @@ uint8_t ops_nav_hold(float x, float y) {
     if(x!=x || y!=y || fabsf(x)>NAV_MAX_ABS_POSITION_M || fabsf(y)>NAV_MAX_ABS_POSITION_M) return 0U;
     key_hold_x=x; key_hold_y=y; straight_axis=0U;
     if(g_ops_catch_state==OPS_CATCH_WAIT_KEY) g_ops_catch_state=OPS_CATCH_IDLE;
+    if(g_ops_place_state==OPS_PLACE_WAIT_KEY) g_ops_place_state=OPS_PLACE_IDLE;
     return 1U;
 }
 static float straight_speed;
@@ -93,6 +101,7 @@ uint8_t ops_nav_gyro_straight_y(float speed, uint32_t duration_ms) {
        duration_ms<NAV_MIN_DURATION_MS || duration_ms>NAV_MAX_DURATION_MS) return 0U;
     straight_speed=speed; straight_duration=duration_ms; straight_axis=1U;
     if(g_ops_catch_state==OPS_CATCH_WAIT_KEY) g_ops_catch_state=OPS_CATCH_IDLE;
+    if(g_ops_place_state==OPS_PLACE_WAIT_KEY) g_ops_place_state=OPS_PLACE_IDLE;
     return 1U;
 }
 /* 配置沿OPS世界X轴的定时直行；正速度沿初始前方，负速度反向，不是随车头变化的横移轴。 */
@@ -195,7 +204,11 @@ void ops_nav_debug_key_poll(uint32_t now, uint8_t ready) {
     }
     if((uint32_t)(now-key_stable_at)>=NAV_STABLE_MS && g_ops_pose.frames-key_frames>=NAV_STABLE_FRAMES) {
         key_waiting=0U; /* consume before queueing: never automatically retry */
-        if(g_ops_catch_state==OPS_CATCH_WAIT_KEY) {
+        if(g_ops_place_state==OPS_PLACE_WAIT_KEY) {
+            place_request_id=ops_nav_move_relative(0.0f,0.0f,Place_rotate_Yaw1);
+            g_ops_debug_y10cm_request_id=place_request_id;
+            g_ops_place_state=place_request_id?OPS_PLACE_ROTATE1:OPS_PLACE_FAILED;
+        } else if(g_ops_catch_state==OPS_CATCH_WAIT_KEY) {
             catch_request_id=ops_nav_Catch_1();
             g_ops_debug_y10cm_request_id=catch_request_id;
             g_ops_catch_state=catch_request_id?OPS_CATCH_FIRST:OPS_CATCH_FAILED;
@@ -403,6 +416,7 @@ void ops_nav_step(uint32_t now, uint8_t ready, float *vx, float *vy, float *wz) 
     *vy=-s*vx_world-c*vy_world;
 done:
     catch_poll(ready);
+    place_poll(ready);
     g_ops_nav.vx_forward_mps=*vx; g_ops_nav.vy_left_mps=*vy; g_ops_nav.wz_ccw_radps=*wz;
 }
 
@@ -410,6 +424,8 @@ done:
  * KEY readiness service and ops_nav_step own every actual request. */
 void ops_nav_Catch(void) {
     if(g_ops_catch_state!=OPS_CATCH_IDLE) return;
+    if(g_ops_place_state>=OPS_PLACE_ROTATE1 && g_ops_place_state<=OPS_PLACE_ROTATE2) return;
+    if(g_ops_place_state==OPS_PLACE_WAIT_KEY) g_ops_place_state=OPS_PLACE_IDLE;
     straight_axis=0U;
     g_ops_catch_state=OPS_CATCH_WAIT_KEY;
 }
@@ -444,4 +460,38 @@ static void catch_poll(uint8_t ready) {
     if(!next) { g_ops_catch_state=OPS_CATCH_FAILED; return; }
     catch_request_id=next;
     ++g_ops_catch_state;
+}
+
+/* Select before the scheduler starts, just like ops_nav_Catch/ops_nav_hold. */
+void ops_nav_Place(void) {
+    if(g_ops_place_state!=OPS_PLACE_IDLE) return;
+    if(g_ops_catch_state>=OPS_CATCH_FIRST && g_ops_catch_state<=OPS_CATCH_LAST) return;
+    if(g_ops_catch_state==OPS_CATCH_WAIT_KEY) g_ops_catch_state=OPS_CATCH_IDLE;
+    straight_axis=0U;
+    g_ops_place_state=OPS_PLACE_WAIT_KEY;
+}
+static void place_poll(uint8_t ready) {
+    uint32_t next=0U;
+    if(g_ops_place_state==OPS_PLACE_WAIT_KEY) {
+        if(g_ops_debug_key_state>=3U) g_ops_place_state=OPS_PLACE_FAILED;
+        return;
+    }
+    if(g_ops_place_state<OPS_PLACE_ROTATE1 || g_ops_place_state>OPS_PLACE_ROTATE2) return;
+    if(!ready || !g_ops_pose.valid || g_ops_goal.request_id!=place_request_id) {
+        g_ops_place_state=OPS_PLACE_FAILED; return;
+    }
+    if(g_ops_nav.ack_id!=place_request_id) return;
+    if(g_ops_nav.state==OPS_NAV_RUNNING || g_ops_nav.state==OPS_NAV_ARMING) return;
+    if(g_ops_nav.state!=OPS_NAV_REACHED) {
+        g_ops_place_state=OPS_PLACE_FAILED; return;
+    }
+    if(g_ops_place_state==OPS_PLACE_ROTATE2) {
+        g_ops_place_state=OPS_PLACE_DONE; return;
+    }
+    if(g_ops_place_state==OPS_PLACE_ROTATE1)
+        next=ops_nav_move_to(Place_X_M,Place_Y_M,g_ops_nav.target_yaw_deg);
+    else next=ops_nav_move_relative(0.0f,0.0f,Place_rotate_Yaw2);
+    if(!next) { g_ops_place_state=OPS_PLACE_FAILED; return; }
+    place_request_id=next;
+    ++g_ops_place_state;
 }

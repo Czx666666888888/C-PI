@@ -94,4 +94,11 @@ typedef enum {
 } ops_catch_state_t;
 extern volatile uint32_t g_ops_catch_state;
 void ops_nav_Catch(void);
+/* KEY-gated boot: relative turn, absolute XY, relative turn, then stop. */
+typedef enum {
+    OPS_PLACE_IDLE=0, OPS_PLACE_WAIT_KEY, OPS_PLACE_ROTATE1, OPS_PLACE_MOVE,
+    OPS_PLACE_ROTATE2, OPS_PLACE_DONE, OPS_PLACE_FAILED
+} ops_place_state_t;
+extern volatile uint32_t g_ops_place_state;
+void ops_nav_Place(void);
 #endif
