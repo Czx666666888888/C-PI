@@ -2,7 +2,10 @@
 
 Source: user attachment, 第二部分 / 智能搬运赛项, 图3-1、图3-3、
 表3-2、3.3任务编码、4.1.3现场初赛. Dimensions mm.
-Map origin is bottom left; X up and Y right. Stops are proposed, UNVERIFIED.
+Display origin is field bottom right (start zone 2 outer corner).
+X up, Y right; display coordinates = (source X, source Y - 2400).
+Geometry is retained in the original bottom-left source frame.
+Stops are proposed, UNVERIFIED.
 The 75–85 dimension in Fig3-1 is interpreted as disk intrusion into field;
 nominal disk center X=2400+150-80=2470. This interpretation needs site checking.
 """
@@ -22,6 +25,7 @@ def box(rect,fill,outline=None,width=2,r=0):
     (d.rounded_rectangle if r else d.rectangle)(rect,fill=fill,outline=outline,width=width,**({'radius':r} if r else {}))
 L,T,S=170,320,.5
 def xy(x,y): return (L+y*S,T+(2400-x)*S)
+def display_coord(x,y): return x,y-2400
 def region(x0,y0,x1,y1,fill,outline=None):
     a=xy(x1,y0); b=xy(x0,y1); box((*a,*b),fill,outline)
 def line(points,color,width=7,dashed=False,arrow=True):
@@ -47,7 +51,7 @@ def badge(x,y,label,color):
 
 text((100,55),'智能搬运初赛｜XY 点位与作业流程',53,bold=True)
 text((100,132),'依据附件图 3-1、图 3-3、表 3-2 与现场初赛流程；本图不是决赛场地图',29)
-text((100,185),'单位 mm   ·   原点 O：场地左下角   ·   +X 向上 / +Y 向右   ·   停靠点为规划建议，UNVERIFIED',28,'#a45816')
+text((100,185),'单位 mm   ·   O：启停区2右下外角   ·   +X 向上 / +Y 向右   ·   停靠点为建议，UNVERIFIED',28,'#a45816')
 
 # Nominal schematic layout: preserve symmetric 450 squares and central 400 cross.
 region(0,0,2400,2400,'#dde3e8','#63758b')
@@ -63,11 +67,19 @@ for v in range(0,2401,200):
     p=xy(0,v); d.line((p[0],T,p[0],T+1200),fill='#c9d1dc',width=1)
     p=xy(v,0); d.line((L,p[1],L+1200,p[1]),fill='#c9d1dc',width=1)
 for v in range(0,2401,400):
-    p=xy(0,v); text((p[0],T+1230),str(v),24,anchor='mm')
+    p=xy(0,v); text((p[0],T+1230),str(v-2400),24,anchor='mm')
     p=xy(v,0); text((L-25,p[1]),str(v),24,anchor='rm')
 text((L+1200,T+1280),'+Y / mm',30,bold=True,anchor='rm')
 text((L-80,T-50),'+X / mm',30,bold=True)
-text((L-35,T+1240),'O',28,bold=True)
+# Highlight the user-selected corner and draw axes through the new origin.
+op=xy(0,2400)
+d.line((op[0],op[1],op[0],T-25),fill='#183b65',width=4)
+d.polygon([(op[0],T-40),(op[0]-9,T-18),(op[0]+9,T-18)],fill='#183b65')
+d.line((op[0],op[1],op[0]+72,op[1]),fill='#183b65',width=4)
+d.polygon([(op[0]+85,op[1]),(op[0]+63,op[1]-9),(op[0]+63,op[1]+9)],fill='#183b65')
+d.ellipse((op[0]-10,op[1]-10,op[0]+10,op[1]+10),fill='#db354b',outline='white',width=3)
+text((op[0]-235,op[1]+85),'O (0, 0)',29,'#b42338',True)
+text((op[0]+15,T-55),'+X',28,bold=True)
 text(xy(2250,2250),'启停 1',26,'white',True,'mm')
 text(xy(150,2250),'启停 2',26,'white',True,'mm')
 text(xy(1625,1625),'450 × 450',26,'#7b713a',anchor='mm')
@@ -109,7 +121,8 @@ def dock_label(x,y,name,left,top,color,width=310):
     d.line((p,nearest),fill=color,width=3)
     box((left,top,left+width,top+78),'#ffffff',color,2,r=10)
     text((left+12,top+6),name,24,color,True)
-    text((left+12,top+41),f'({x}, {y}) mm',24,color)
+    dx,dy=display_coord(x,y)
+    text((left+12,top+41),f'({dx}, {dy}) mm',24,color)
     stop(x,y,'',color=color)
 
 # All ten distinct vehicle stops. Labels identify vehicle points, not rings.
@@ -125,6 +138,11 @@ docks=[(2250,2250,'S1 启停 / 返回',980,325,blue),
        (1350,350,'T3 暂存 / 码垛',390,800,purple)]
 for args in docks: dock_label(*args)
 assert len({(x,y) for x,y,*_ in docks})==10
+assert display_coord(0,2400)==(0,0)
+assert display_coord(150,2250)==(150,-150)
+for x,y,*_ in docks:
+    dx,dy=display_coord(x,y)
+    assert (dx,dy+2400)==(x,y)
 text((170,1670),'2400 × 2400 mm（2.4 × 2.4 m）',35,bold=True)
 text((170,1725),'中心十字通道宽 400；蓝色启停区各 300 × 300',26)
 text((170,1775),'实线 A–D：首次搬运路线示意；红虚线 E：取第二批',26)
@@ -135,11 +153,11 @@ PX=1530
 box((1500,270,2710,1900),'white',r=24)
 text((PX,295),'建议车体参考点坐标  (X, Y)',35,bold=True)
 text((PX,350),'下列停靠点均为建议值；不等同物料中心',25,'#a45816')
-rows=[('S1 / S2','启停区中心','(2250,2250) / (150,2250)'),
-      ('Q','READ_QR 扫码','(1200,2200) *'),
-      ('R','PICK_RAW 原料取料','(2150,1200) *'),
-      ('C1 / C2 / C3','粗加工放料 / 再取料','(350,1350/1200/1050)'),
-      ('T1 / T2 / T3','暂存放料 / 同色码垛','(1050/1200/1350,350)')]
+rows=[('S1 / S2','启停区中心','(2250,-150) / (150,-150)'),
+      ('Q','READ_QR 扫码','(1200,-200) *'),
+      ('R','PICK_RAW 原料取料','(2150,-1200) *'),
+      ('C1 / C2 / C3','粗加工放料 / 再取料','(350,-1050/-1200/-1350)'),
+      ('T1 / T2 / T3','暂存放料 / 同色码垛','(1050/1200/1350,-2050)')]
 for i,(code,name,coord) in enumerate(rows):
     y=408+i*83
     text((PX,y),code,26,bold=True);text((PX+245,y),name,25)
@@ -161,10 +179,10 @@ for i,(num,name,desc) in enumerate(flow):
     text((PX+110,y),name,23,bold=True)
     text((PX+405,y),desc,24)
 text((PX,1570),'物料中心 ≠ 车体停靠点',31,bold=True)
-text((PX,1620),'粗加工环 1/2/3： (75,1350/1200/1050)',25)
-text((PX,1660),'暂存环 1/2/3： (1050/1200/1350,75)',25)
+text((PX,1620),'粗加工环 1/2/3： (75,-1050/-1200/-1350)',25)
+text((PX,1660),'暂存环 1/2/3： (1050/1200/1350,-2325)',25)
 text((PX,1700),'环距 150，首末环距 300；中心位置由示意图推算。',24)
-text((PX,1750),'原料盘横向 Y≈1100–1300；扫码板 X≈1100–1300。',24)
+text((PX,1750),'原料盘 Y≈-1300 至 -1100；扫码板 X≈1100–1300。',24)
 text((PX,1790),'取放姿态、车体参考点、夹爪偏置及台位需实测标定。',24)
 text((PX,1830),'跨区前物料须装车；离开启停区后车体只能走灰道。',24,'#a45816')
 
@@ -187,3 +205,4 @@ for path in paths:
                     assert not (x+150>ox and x-150<ox+450 and y+150>oy and y-150<oy+450)
 print('PASS: 2800x1960 PNG, schematic orthogonal routes clear nominal yellow zones with fixed 300x300 footprint.')
 print('UNVERIFIED: physical field, orientation changes, obstacles, reach and docking offsets.')
+print('PASS: origin (0,2400) -> (0,0); S2 -> (150,-150); all 10 docking coordinates round-trip.')
