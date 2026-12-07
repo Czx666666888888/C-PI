@@ -68,6 +68,9 @@ uint32_t ops_nav_forward(float distance_m); /* e.g. ops_nav_forward(0.10f) */
  * 不在RTOS启动前/ISR调用；失联或故障停止，恢复不自动续跑。实机UNVERIFIED。 */
 uint32_t ops_nav_rotate_in_place(float delta_yaw_deg);
 uint32_t ops_nav_rotate_90(void);
+/* main在调度器启动前选择：KEY后等待<=5秒，就绪/新鲜OPS稳定200ms且两帧更新，
+ * 仅提交一次rotate_90；完成/失联/故障/等待超时不自动重试。 */
+void ops_nav_test_rotate_90(void);
 /* Absolute OPS coordinates in metres, yaw in degrees. Uses 0.2m/s maximum,
  * 1.0rad/s maximum and 10s timeout. Returns request ID, or 0 if invalid/busy/no pose.
  * Call once from task context; UART_RX_Task remains the only motion owner. */

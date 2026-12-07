@@ -104,7 +104,7 @@ static uint8_t route_dwelling;
 static uint32_t route_submit(void);
 static void route_poll(uint32_t now, uint8_t ready);
 /* Boot configuration from main; consumed once after KEY and fresh OPS. */
-static uint8_t straight_axis;
+static uint8_t straight_axis; /* 0=位置/路线，1=世界Y直行，2=世界X直行，3=独立90度旋转测试 */
 static float key_hold_x=NAV_FALLBACK_HOLD_X_M,key_hold_y=NAV_FALLBACK_HOLD_Y_M;
 /* main启动时配置KEY保持测试目标，单位米；不在此处启动电机。 */
 uint8_t ops_nav_hold(float x, float y) {
@@ -115,6 +115,11 @@ uint8_t ops_nav_hold(float x, float y) {
     if(g_ops_stacking_state==OPS_STACKING_WAIT_KEY) g_ops_stacking_state=OPS_STACKING_IDLE;
     if(g_ops_route_state==OPS_ROUTE_WAIT_KEY) g_ops_route_state=OPS_ROUTE_IDLE;
     return 1U;
+}
+/* 只登记启动选择，运行请求由KEY就绪服务提交，不在main直接转动。 */
+void ops_nav_test_rotate_90(void) {
+    (void)ops_nav_hold(0.0f,0.0f); /* 撤销其他等待KEY的测试选择 */
+    straight_axis=3U;
 }
 static float straight_speed;
 static uint32_t straight_duration;
@@ -258,6 +263,9 @@ void ops_nav_debug_key_poll(uint32_t now, uint8_t ready) {
             catch_request_id=ops_nav_Catch_1();
             g_ops_debug_y10cm_request_id=catch_request_id;
             g_ops_catch_state=catch_request_id?OPS_CATCH_FIRST:OPS_CATCH_FAILED;
+        } else if(straight_axis==3U) {
+            straight_axis=0U; /* 本次复位只提交一次，不自动重试 */
+            g_ops_debug_y10cm_request_id=ops_nav_rotate_90();
         } else if(straight_axis) {
             g_ops_goal.forward_m=straight_axis==1U?straight_speed:0.0f;
             g_ops_goal.left_m=straight_axis==2U?straight_speed:0.0f;

@@ -200,8 +200,12 @@ int main(void)
    * 后退/左移/右移改用chassis_backward_for/left_for/right_for，不同时提交多个动作。 */
   (void)chassis_forward_for(BOOT_STRAIGHT_SPEED_MPS, BOOT_STRAIGHT_DURATION_MS);
 #elif CPI_OPS_NAV_ENABLE && CPI_OPS_KEY_Y10CM_TEST
-  /* KEY后等待底盘/新鲜OPS，由StartTask04内的ops_nav_hold_at提交一次持续保持目标。 */
+#if CPI_OPS_ROTATE_90_TEST
+  ops_nav_test_rotate_90(); /* KEY后就绪，单次逆时针90度，全程保持起始XY */
+#else
+  /* 保留完整流程；关闭独立旋转测试开关即可恢复。 */
   ops_nav_test_route(); /* KEY: QRCODE -> CATCH -> PLACE -> STACKING */
+#endif
 #endif
 
   /* Call init function for freertos objects (in cmsis_os2.c) */

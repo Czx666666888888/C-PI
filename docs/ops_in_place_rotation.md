@@ -1,6 +1,14 @@
 # OPS 原地旋转接口
 
-状态：实机 **UNVERIFIED**，未烧录。本次只增加接口，不替换 main 的启动动作或已有路线中的旋转调用。
+状态：实机 **UNVERIFIED**，未烧录。当前已打开独立KEY旋转测试；已有全流程测试与其中的旋转调用保留。
+
+## 当前启动选择
+
+`robot_control_config.h` 中 `CPI_OPS_ROTATE_90_TEST=1`，`main` 选择 `ops_nav_test_rotate_90()`。该接口仅登记启动选择，不直接提交运动请求。沿用原PA0 KEY门控，任务启动后最多等待5秒：底盘ready且OPS连续有效200ms、有两帧更新，再由StartTask04调用 `ops_nav_rotate_90()` 一次。锁定的是接收请求时的起始XY和航向，不是绝对(0,0)。到位后停车，故障/失联/等待超时不会自动重试；下次自动测试需复位并重新按KEY。
+
+需保持 `CPI_OPS_NAV_ENABLE=1`、`CPI_OPS_KEY_Y10CM_TEST=1`、`CPI_CHASSIS_STRAIGHT_TEST=0`。只将 `CPI_OPS_ROTATE_90_TEST` 改为0并重新构建，即恢复 `ops_nav_test_route()` 完整流程，无需删除或恢复路线代码。
+
+观察变量沿用现有 `g_ops_debug_key_state`（1等待、2已提交、3等待超时、4取消/拒绝），`g_ops_debug_y10cm_request_id` 记录本次旋转请求ID，实际完成/故障查看 `g_ops_nav.ack_id/state`。变量中的y10cm是历史命名。
 
 ```c
 uint32_t id = ops_nav_rotate_90();                 // 逆时针90度
@@ -25,3 +33,9 @@ uint32_t id = ops_nav_rotate_90();                 // 逆时针90度
 - `./tools/build_firmware.ps1`：沙箱内首次无法启动编译器；在沙箱外使用既有ARMCC 5.06u7重建通过，0 Errors / 14 Warnings。验证对象为当前工作区，包含用户原有未提交修改；未烧录。
 
 仓库原有未提交修改保持在工作区，本次提交仅包含新增接口、测试和说明。
+
+## 独立KEY入口验证（2026-12-07）
+
+- `python -m unittest discover -s tests/firmware -p test_ops_rotation.py -v`：9项通过，新增KEY等待/单次提交、不恢复、等待超时/手动取消及完整流程选择切换测试。
+- `python -m unittest discover -s tests/firmware -p test_ops_route.py -v`：6项通过，包含完整流程顺序、停留、最终保持及故障停车。
+- 本次修改：`main.c`、`robot_control_config.h`、`ops_navigation.c/.h`、旋转测试、本说明与README。`./tools/build_firmware.ps1` 使用既有ARMCC 5.06u7重建通过：0 Errors / 14 Warnings，验证当前工作区（含用户原有未提交修改）；未烧录。

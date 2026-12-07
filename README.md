@@ -1,5 +1,7 @@
 # C-PI 智能搬运机器人
 
+2026-12-07 当前已打开独立KEY原地逆时针90°测试：`CPI_OPS_ROTATE_90_TEST=1`。按KEY后等待底盘和OPS稳定就绪，单次旋转，全程保持起始OPS XY，到位停车；不自动重跑。完整QRCODE→CATCH→PLACE→STACKING测试保留，将该宏设为0即可恢复。未烧录，实机UNVERIFIED，见[旋转测试说明](docs/ops_in_place_rotation.md)。
+
 2026-12-06 当前KEY测试入口已改为QRCODE→CATCH→PLACE→STACKING，每个位置点到位保持3秒，最后持续保持位置/航向。地图参数由ops_navigation.c顶部定义，见[串联测试说明](docs/ops_full_route_test.md)。未烧录，实机UNVERIFIED。
 
 2026-12-06 坐标定义更新：OPS零航向时前进+X、右移+Y，航向仍逆时针为正；下文旧轴定义已被替代。当前C板导航已统一新变换，见[坐标定义与验证](docs/ops_forward_x_right_y.md)。实机运动UNVERIFIED，未烧录。
