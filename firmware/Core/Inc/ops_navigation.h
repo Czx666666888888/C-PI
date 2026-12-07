@@ -20,6 +20,7 @@ typedef struct {
  * command=1: immediate absolute goal; command=2: stop.
  * command=3: debugger/resume goal, wait <=2 s for 200 ms fresh pose stream.
  * command=4: immediate relative body move; command=5: debugger relative move.
+ * command=7: relative yaw only, lock starting XY throughout rotation.
  * Relative commands use forward_m/left_m/delta_yaw_deg, captured ONCE at start.
  * No automatic boot motion; only a NEW request_id authorizes a goal.
  * Axes at software origin: +X forward, +Y right; yaw CCW positive.
@@ -60,6 +61,13 @@ uint8_t ops_nav_motion_permitted(uint32_t now);
  * Distances are metres, +forward/+left; yaw delta is CCW degrees in [-180,180]. */
 uint32_t ops_nav_move_relative(float forward_m, float left_m, float delta_yaw_deg);
 uint32_t ops_nav_forward(float distance_m); /* e.g. ops_nav_forward(0.10f) */
+/* 原地旋转：任务中仅调用一次，接收请求时锁定起始XY/航向，全程位置纠偏。
+ * 正角度逆时针，负角度顺时针，范围[-180,180]度；90接口为逆时针90度。
+ * 默认0.4rad/s、位置纠偏最多0.10m/s、10秒超时；到位后停车，不持续保持。
+ * 返回请求ID；0=参数非法/忙/无有效位姿。等待ack_id匹配及REACHED才算完成。
+ * 不在RTOS启动前/ISR调用；失联或故障停止，恢复不自动续跑。实机UNVERIFIED。 */
+uint32_t ops_nav_rotate_in_place(float delta_yaw_deg);
+uint32_t ops_nav_rotate_90(void);
 /* Absolute OPS coordinates in metres, yaw in degrees. Uses 0.2m/s maximum,
  * 1.0rad/s maximum and 10s timeout. Returns request ID, or 0 if invalid/busy/no pose.
  * Call once from task context; UART_RX_Task remains the only motion owner. */

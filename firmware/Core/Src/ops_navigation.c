@@ -37,6 +37,9 @@
 #define NAV_FALLBACK_HOLD_Y_M 0.10f /* main未覆盖时的KEY保持Y，m */
 #define NAV_ROUTE_DWELL_MS 3000U /* Continuous in-tolerance hold at each XY waypoint */
 #define NAV_DEBUG_Y_STEP_M 0.10f /* debug_y10cm便捷目标Y，m */
+#define NAV_ROTATE_SPEED_MPS 0.10f /* 原地旋转中心位置纠偏速度上限，m/s */
+#define NAV_ROTATE_MIN_CORRECTION_MPS 0.02f /* 超出位置容差时克服底盘0.01死区 */
+#define NAV_ROTATE_WZ_RADPS 0.4f /* 原地旋转角速上限，rad/s */
 #define Catch_X_M_1 0.0f /* Catch目标第一段X，m */
 #define Catch_Y_M_1 0.0f /* Catch目标第一段Y，m */
 #define Catch_middle_rotate_Yaw 0.0f /* Catch中间旋转目标Yaw，deg */
@@ -153,19 +156,32 @@ static uint8_t valid_relative(float forward, float left, float yaw) {
         forward*forward+left*left<=(NAV_MAX_RELATIVE_DISTANCE_M*NAV_MAX_RELATIVE_DISTANCE_M) && fabsf(yaw)<=NAV_MAX_RELATIVE_YAW_DEG);
 }
 /* 提交相对车体的距离/转角目标；距离单位米，角度单位度，返回请求ID，0表示未接受提交。 */
-uint32_t ops_nav_move_relative(float forward, float left, float yaw) {
+static uint32_t submit_relative(float forward, float left, float yaw, uint32_t command) {
     uint32_t id=0U;
     if(!valid_relative(forward,left,yaw)) return 0U;
     taskENTER_CRITICAL();
     if(!running && !arming && g_ops_pose.valid && g_ops_goal.request_id==g_ops_nav.ack_id) {
         g_ops_goal.forward_m=forward; g_ops_goal.left_m=left; g_ops_goal.delta_yaw_deg=yaw;
-        g_ops_goal.command=4U; g_ops_goal.hold_position=0U;
+        g_ops_goal.command=command; g_ops_goal.hold_position=0U;
+        if(command==7U) {
+            g_ops_goal.max_speed_mps=NAV_ROTATE_SPEED_MPS;
+            g_ops_goal.max_wz_radps=NAV_ROTATE_WZ_RADPS;
+            g_ops_goal.timeout_ms=NAV_DEFAULT_TIMEOUT_MS;
+        }
         id=g_ops_goal.request_id+1U; if(!id) id=1U;
         __DMB(); g_ops_goal.request_id=id;
     }
     taskEXIT_CRITICAL();
     return id;
 }
+uint32_t ops_nav_move_relative(float forward, float left, float yaw) {
+    return submit_relative(forward,left,yaw,4U);
+}
+/* 起始XY/航向由唯一导航任务接收请求时锁定，全转角范围保持位置。 */
+uint32_t ops_nav_rotate_in_place(float delta_yaw_deg) {
+    return submit_relative(0.0f,0.0f,delta_yaw_deg,7U);
+}
+uint32_t ops_nav_rotate_90(void) { return ops_nav_rotate_in_place(90.0f); }
 uint32_t ops_nav_forward(float distance) { return ops_nav_move_relative(distance,0.0f,0.0f); }
 /* 向目标邮箱提交绝对OPS坐标及航向；只发布请求，不在本函数直接发电机命令。 */
 static uint32_t submit_absolute(float x, float y, float yaw_deg, uint32_t hold) {
@@ -265,6 +281,9 @@ static uint8_t valid_request(const ops_nav_command_t *r) {
     if(r->command==6U)
         return (uint8_t)(finite_float(r->forward_m)&&finite_float(r->left_m)&&finite_float(r->yaw_deg)&&
             r->forward_m*r->forward_m+r->left_m*r->left_m<=r->max_speed_mps*r->max_speed_mps+1e-8f);
+    if(r->command==7U)
+        return (uint8_t)(r->forward_m==0.0f && r->left_m==0.0f &&
+            valid_relative(r->forward_m,r->left_m,r->delta_yaw_deg));
     if(r->command==4U || r->command==5U)
         return valid_relative(r->forward_m,r->left_m,r->delta_yaw_deg);
     return (uint8_t)((r->command==1U || r->command==3U) &&
@@ -376,10 +395,10 @@ void ops_nav_step(uint32_t now, uint8_t ready, float *vx, float *vy, float *wz) 
             g_ops_nav.ack_id=id;
             if(request.command==2U) stop(OPS_NAV_STOPPED);
             else if(!valid_request(&request)) stop(OPS_NAV_BAD_COMMAND);
-            else if(!ready || ((request.command==1U || request.command==4U || request.command==6U) && !g_ops_pose.valid)) stop(OPS_NAV_LINK_LOST);
+            else if(!ready || ((request.command==1U || request.command==4U || request.command==6U || request.command==7U) && !g_ops_pose.valid)) stop(OPS_NAV_LINK_LOST);
             else {
                 goal=request; goal_at=now; settling=0U; holding=0U;
-                relative_pending=(uint8_t)(request.command==4U || request.command==5U);
+                relative_pending=(uint8_t)(request.command==4U || request.command==5U || request.command==7U);
                 arming=(uint8_t)(request.command==3U || request.command==5U); running=(uint8_t)!arming;
                 if(!arming) resolve_goal();
                 g_ops_nav.state=arming?OPS_NAV_ARMING:OPS_NAV_RUNNING;
@@ -432,11 +451,20 @@ void ops_nav_step(uint32_t now, uint8_t ready, float *vx, float *vy, float *wz) 
     settling=0U;
     *wz=limit(NAV_YAW_KP*ea,goal.max_wz_radps);
     /* Large heading errors: align first; small errors: translate and correct yaw together. */
-    if(fabsf(ea)>NAV_TRANSLATION_YAW_LIMIT_DEG*(PI_F/180.0f)) goto done;
+    if(goal.command!=7U && fabsf(ea)>NAV_TRANSLATION_YAW_LIMIT_DEG*(PI_F/180.0f)) goto done;
     vx_world=NAV_X_CORRECTION_SIGN*NAV_POSITION_KP*ex;
     vy_world=NAV_Y_CORRECTION_SIGN*NAV_POSITION_KP*ey;
     speed=sqrtf(vx_world*vx_world+vy_world*vy_world);
-    if(speed>goal.max_speed_mps) { vx_world*=goal.max_speed_mps/speed; vy_world*=goal.max_speed_mps/speed; }
+    if(goal.command==7U) {
+        /* 旋转时全程保持起始位置；容差内不追逐定位噪声。 */
+        float correction=0.0f;
+        if(ex*ex+ey*ey>POSITION_TOLERANCE_M*POSITION_TOLERANCE_M && speed>0.0f) {
+            correction=speed<NAV_ROTATE_MIN_CORRECTION_MPS?NAV_ROTATE_MIN_CORRECTION_MPS:speed;
+            if(correction>goal.max_speed_mps) correction=goal.max_speed_mps;
+        }
+        if(speed>0.0f) { vx_world*=correction/speed; vy_world*=correction/speed; }
+    }
+    else if(speed>goal.max_speed_mps) { vx_world*=goal.max_speed_mps/speed; vy_world*=goal.max_speed_mps/speed; }
     else if(speed>POSITION_TOLERANCE_M && speed<MIN_TRANSLATION_MPS) {
         vx_world*=MIN_TRANSLATION_MPS/speed; vy_world*=MIN_TRANSLATION_MPS/speed;
     }
