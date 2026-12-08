@@ -24,9 +24,4 @@
 #ifndef CPI_OPS_KEY_Y10CM_TEST
 #define CPI_OPS_KEY_Y10CM_TEST 1 /* 1启动main选定的KEY动作，0手动；宏名不代表当前距离 */
 #endif
-/* KEY测试选择：1=仅原地逆时针90度；0=恢复main中的完整路线测试。
- * 需CPI_OPS_NAV_ENABLE=1、CPI_OPS_KEY_Y10CM_TEST=1、CPI_CHASSIS_STRAIGHT_TEST=0。 */
-#ifndef CPI_OPS_ROTATE_90_TEST
-#define CPI_OPS_ROTATE_90_TEST 1
-#endif
 #endif

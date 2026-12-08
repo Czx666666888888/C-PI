@@ -1,5 +1,9 @@
 # OPS四任务串联测试（2026-12-06）
 
+2026-12-08：已移除独立90度测试开关与启动入口，main恢复只选择完整流程。四处原地转向（step 2/4/6/8）统一调用 `ops_nav_rotate_in_place()`（command=7），独立Catch/Place/Stacking中的四处转向也同步替换。转角继续使用各地图宏，旋转时全程保持该段起始OPS XY，位置点、停留、最终保持及失联/超时停车逻辑保留。未烧录，实机UNVERIFIED。
+
+本轮验证：`python -m unittest discover -s tests/firmware -p test_ops_route.py -v` 7项通过，包含四个旋转段在大航向误差时立即纠正位置漂移；Catch/Place/Stacking各5项通过。原地旋转API测试使用目标提交后的角速上限验证限幅，避免将用户调参误判为控制失败。`./tools/build_firmware.ps1` 重建0错误、14警告，未烧录。测试和构建使用当前工作区；原有调参和其他未提交修改保留。
+
 main已选择`ops_nav_test_route()`。仍经过原PA0 KEY、新鲜OPS连续有效200ms及底盘ready门控。
 函数为启动调度器前的配置入口；不阻塞、不另起线程，全部运动由原StartTask04中的ops_nav_step执行。
 测试每次复位只运行一次，失联/故障/超时/外部接管后终止且不自动恢复。未烧录，实机UNVERIFIED。
@@ -29,7 +33,7 @@ main已选择`ops_nav_test_route()`。仍经过原PA0 KEY、新鲜OPS连续有�
 外部新目标接管终止本流程，不覆盖外部指令。
 
 四个原函数是相互覆盖的启动选择接口，因此总流程不能直接连续调用它们；本次复用相同坐标、
-转角和原导航提交接口顺序执行，不改独立Catch/Place/Stacking任务的行为。
+转角和导航提交接口顺序执行；独立Catch/Place/Stacking的原地转向也使用同一个全程位置纠偏接口。
 QRCODE在本测试中只代表前往其导航位置；没有新增二维码识别、夹爪或物料动作。
 main默认动作已从单点hold切换为总测试，但实际烧录仍须用户确认。
 

@@ -104,7 +104,7 @@ static uint8_t route_dwelling;
 static uint32_t route_submit(void);
 static void route_poll(uint32_t now, uint8_t ready);
 /* Boot configuration from main; consumed once after KEY and fresh OPS. */
-static uint8_t straight_axis; /* 0=位置/路线，1=世界Y直行，2=世界X直行，3=独立90度旋转测试 */
+static uint8_t straight_axis; /* 0=位置/路线，1=世界Y直行，2=世界X直行 */
 static float key_hold_x=NAV_FALLBACK_HOLD_X_M,key_hold_y=NAV_FALLBACK_HOLD_Y_M;
 /* main启动时配置KEY保持测试目标，单位米；不在此处启动电机。 */
 uint8_t ops_nav_hold(float x, float y) {
@@ -115,11 +115,6 @@ uint8_t ops_nav_hold(float x, float y) {
     if(g_ops_stacking_state==OPS_STACKING_WAIT_KEY) g_ops_stacking_state=OPS_STACKING_IDLE;
     if(g_ops_route_state==OPS_ROUTE_WAIT_KEY) g_ops_route_state=OPS_ROUTE_IDLE;
     return 1U;
-}
-/* 只登记启动选择，运行请求由KEY就绪服务提交，不在main直接转动。 */
-void ops_nav_test_rotate_90(void) {
-    (void)ops_nav_hold(0.0f,0.0f); /* 撤销其他等待KEY的测试选择 */
-    straight_axis=3U;
 }
 static float straight_speed;
 static uint32_t straight_duration;
@@ -256,16 +251,13 @@ void ops_nav_debug_key_poll(uint32_t now, uint8_t ready) {
             g_ops_debug_y10cm_request_id=stacking_request_id;
             g_ops_stacking_state=stacking_request_id?OPS_STACKING_FIRST:OPS_STACKING_FAILED;
         } else if(g_ops_place_state==OPS_PLACE_WAIT_KEY) {
-            place_request_id=ops_nav_move_relative(0.0f,0.0f,Place_rotate_Yaw1);
+            place_request_id=ops_nav_rotate_in_place(Place_rotate_Yaw1);
             g_ops_debug_y10cm_request_id=place_request_id;
             g_ops_place_state=place_request_id?OPS_PLACE_ROTATE1:OPS_PLACE_FAILED;
         } else if(g_ops_catch_state==OPS_CATCH_WAIT_KEY) {
             catch_request_id=ops_nav_Catch_1();
             g_ops_debug_y10cm_request_id=catch_request_id;
             g_ops_catch_state=catch_request_id?OPS_CATCH_FIRST:OPS_CATCH_FAILED;
-        } else if(straight_axis==3U) {
-            straight_axis=0U; /* 本次复位只提交一次，不自动重试 */
-            g_ops_debug_y10cm_request_id=ops_nav_rotate_90();
         } else if(straight_axis) {
             g_ops_goal.forward_m=straight_axis==1U?straight_speed:0.0f;
             g_ops_goal.left_m=straight_axis==2U?straight_speed:0.0f;
@@ -526,7 +518,7 @@ static void catch_poll(uint8_t ready) {
         g_ops_catch_state=OPS_CATCH_DONE; return;
     }
     if(g_ops_catch_state==OPS_CATCH_FIRST)
-        next=ops_nav_move_relative(0.0f,0.0f,Catch_middle_rotate_Yaw);
+        next=ops_nav_rotate_in_place(Catch_middle_rotate_Yaw);
     else next=ops_nav_Catch_2();
     if(!next) { g_ops_catch_state=OPS_CATCH_FAILED; return; }
     catch_request_id=next;
@@ -564,7 +556,7 @@ static void place_poll(uint8_t ready) {
     }
     if(g_ops_place_state==OPS_PLACE_ROTATE1)
         next=ops_nav_move_to(Place_X_M,Place_Y_M,g_ops_nav.target_yaw_deg);
-    else next=ops_nav_move_relative(0.0f,0.0f,Place_rotate_Yaw2);
+    else next=ops_nav_rotate_in_place(Place_rotate_Yaw2);
     if(!next) { g_ops_place_state=OPS_PLACE_FAILED; return; }
     place_request_id=next;
     ++g_ops_place_state;
@@ -608,7 +600,7 @@ static void stacking_poll(uint8_t ready) {
         g_ops_stacking_state=OPS_STACKING_DONE; return;
     }
     if(g_ops_stacking_state==OPS_STACKING_FIRST)
-        next=ops_nav_move_relative(0.0f,0.0f,Stacking_middle_rotate_Yaw);
+        next=ops_nav_rotate_in_place(Stacking_middle_rotate_Yaw);
     else next=ops_nav_stacking_2();
     if(!next) { g_ops_stacking_state=OPS_STACKING_FAILED; return; }
     stacking_request_id=next;
@@ -632,13 +624,13 @@ static uint32_t route_submit(void) {
     switch(g_ops_route_step) {
         case 0: return ops_nav_hold_at(QRcode_X_M,QRcode_Y_M,yaw);
         case 1: return ops_nav_hold_at(Catch_X_M_1,Catch_Y_M_1,yaw);
-        case 2: return ops_nav_move_relative(0.0f,0.0f,Catch_middle_rotate_Yaw);
+        case 2: return ops_nav_rotate_in_place(Catch_middle_rotate_Yaw);
         case 3: return ops_nav_hold_at(Catch_X_M_2,Catch_Y_M_2,yaw);
-        case 4: return ops_nav_move_relative(0.0f,0.0f,Place_rotate_Yaw1);
+        case 4: return ops_nav_rotate_in_place(Place_rotate_Yaw1);
         case 5: return ops_nav_hold_at(Place_X_M,Place_Y_M,yaw);
-        case 6: return ops_nav_move_relative(0.0f,0.0f,Place_rotate_Yaw2);
+        case 6: return ops_nav_rotate_in_place(Place_rotate_Yaw2);
         case 7: return ops_nav_hold_at(Stacking_X_M_1,Stacking_Y_M_1,yaw);
-        case 8: return ops_nav_move_relative(0.0f,0.0f,Stacking_middle_rotate_Yaw);
+        case 8: return ops_nav_rotate_in_place(Stacking_middle_rotate_Yaw);
         case 9: return ops_nav_hold_at(Stacking_X_M_2,Stacking_Y_M_2,yaw);
         default: return 0U;
     }

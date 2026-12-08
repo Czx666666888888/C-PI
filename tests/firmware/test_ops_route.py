@@ -82,7 +82,7 @@ class RouteTests(unittest.TestCase):
         tick,x,y,yaw,dwells,requests=self.run_to(4)
         self.assertEqual(dwells,{0,1,3,5,7,9})
         self.assertEqual(self.goal.request,10)
-        self.assertEqual([requests[i][0] for i in range(10)],[1,1,4,1,4,1,4,1,4,1])
+        self.assertEqual([requests[i][0] for i in range(10)],[1,1,7,1,7,1,7,1,7,1])
         for i,point in {0:(.02,0),1:(.04,0),3:(.04,.02),5:(.02,.02),7:(.02,0),9:(0,0)}.items():
             self.assertAlmostEqual(requests[i][1],point[0],places=5)
             self.assertAlmostEqual(requests[i][2],point[1],places=5)
@@ -97,6 +97,30 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.goal.request,10)
         self.assertAlmostEqual(self.debug.target_x,0)
         self.assertAlmostEqual(self.debug.target_y,0)
+
+    def test_all_four_turns_correct_drift_while_heading_error_is_large(self):
+        self.launch()
+        x=y=yaw=0.; injected=set(); corrected=set()
+        for tick in range(220,60001,10):
+            self.feed(nav.packet(x,y,yaw),tick)
+            vx,vy,wz=self.step(tick)
+            index=self.index()
+            dx=math.cos(yaw)*vx-math.sin(yaw)*vy
+            dy=-math.sin(yaw)*vx-math.cos(yaw)*vy
+            if index in injected and index not in corrected:
+                self.assertGreater(abs(self.debug.eyaw),20)
+                self.assertLess(dx,0);self.assertGreater(dy,0)
+                corrected.add(index)
+            x+=dx*.01;y+=dy*.01;yaw+=wz*.01
+            if (index in (2,4,6,8) and index not in injected and
+                    self.debug.ack==self.goal.request):
+                self.assertEqual(self.goal.command,7)
+                self.assertEqual((self.goal.forward,self.goal.left),(0,0))
+                x+=.02;y-=.01;injected.add(index)
+            self.assertNotEqual(self.state(),5)
+            if self.state()==4:break
+        self.assertEqual(self.state(),4)
+        self.assertEqual(corrected,{2,4,6,8})
 
     def test_failures_during_move_dwell_and_final_hold_never_resume(self):
         for phase in (2,3,4):
