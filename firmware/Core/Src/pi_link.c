@@ -126,6 +126,7 @@ static void filter_target(const pi_target_t *target)
     if (!target->valid) { reset_filter(); return; }
     if (!fresh(target, now, timeout)) {
         ++g_pi_filter_info.stale_rejects;
+        reset_filter(); /* A stale newest observation must not leave old motion armed. */
         return;
     }
     if (distance(target->dx, 0) > filter_config.max_abs_dx ||
@@ -210,7 +211,7 @@ void pi_link_get_control_target(pi_target_t *target)
     *target = g_pi_control_target;
     fault = rx_fault;
     taskEXIT_CRITICAL();
-    if (fault || task_mailbox != 0xFFU || (task_managed &&
+    if (fault || !pi_link_heartbeat_online() || task_mailbox != 0xFFU || (task_managed &&
         (g_pi_task_info.state != PI_TASK_ACTIVE || !g_pi_task_info.active_known ||
          (g_pi_task_info.active_task != PI_TASK_BLOCK && g_pi_task_info.active_task != PI_TASK_RING) ||
          target->source_type != 7U || target->task != g_pi_task_info.active_task ||
@@ -504,7 +505,7 @@ static void flush_tx(void)
 
 static void service_tasks(void)
 {
-    uint8_t connected = USB_CPI_IsConfigured(), requested;
+    uint8_t connected = USB_CPI_IsConfigured() && pi_link_heartbeat_online(), requested;
     uint32_t now = HAL_GetTick();
     if (!connected) {
         if (was_connected) {
@@ -586,30 +587,48 @@ static uint8_t utf8_next(const uint8_t *text, uint16_t length, uint16_t *at, uin
 static void select_localization_target(void)
 {
     pi_target_t target;
-    uint8_t i, count, best=0U, task=g_pi_task_info.active_task;
-    uint32_t best_distance=0xFFFFFFFFU;
-    if (!task_managed || !result_allowed(7U)) return;
+    uint8_t i, task=g_pi_task_info.active_task;
+    if (!task_managed || !result_allowed(7U) || !g_pi_filter_info.configured) return;
     memset(&target,0,sizeof(target));
     target.received=1U; target.source_type=7U; target.task=task;
     target.task_generation=g_pi_task_info.generation;
     target.seq=loc_scratch.seq; target.age_ms=loc_scratch.age_ms; target.last_rx_tick=loc_scratch.last_rx_tick;
-    count=task==PI_TASK_BLOCK ? loc_scratch.block_count : loc_scratch.ring_count;
-    if (loc_scratch.valid && count) {
-        for (i=0U; i<count; ++i) {
-            int32_t dx=task==PI_TASK_BLOCK?loc_scratch.blocks[i].dx:loc_scratch.rings[i].dx;
-            int32_t dy=task==PI_TASK_BLOCK?loc_scratch.blocks[i].dy:loc_scratch.rings[i].dy;
-            uint32_t d=(uint32_t)(dx*dx+dy*dy);
-            if (d<best_distance) { best_distance=d; best=i; }
+    if (task==PI_TASK_BLOCK) {
+        if (loc_scratch.valid && loc_scratch.block_count) {
+            const pi_block_t *block=&loc_scratch.blocks[0];
+            if (block->color>=1U && block->color<=6U) {
+                target.valid=1U; target.color=block->color;
+                target.dx=block->dx; target.dy=block->dy;
+            }
         }
-        target.valid=1U;
-        if (task==PI_TASK_BLOCK) {
-            target.color=loc_scratch.blocks[best].color;
-            target.dx=loc_scratch.blocks[best].dx; target.dy=loc_scratch.blocks[best].dy;
-        } else {
-            target.dx=loc_scratch.rings[best].dx; target.dy=loc_scratch.rings[best].dy;
+    } else if (loc_scratch.valid && loc_scratch.ring_count==3U) {
+        /* The transmitted order is distance to the camera center. The ring
+         * outside the farthest pair is the middle ring of the row. */
+        uint32_t longest=0U;
+        uint8_t middle=0U;
+        for (i=0U; i<3U; ++i) {
+            const pi_ring_t *a=&loc_scratch.rings[(i+1U)%3U];
+            const pi_ring_t *b=&loc_scratch.rings[(i+2U)%3U];
+            int32_t dx=(int32_t)a->dx-b->dx, dy=(int32_t)a->dy-b->dy;
+            uint32_t span=(uint32_t)(dx*dx+dy*dy);
+            if (span>longest) { longest=span; middle=i; }
+        }
+        {
+            const pi_ring_t *a=&loc_scratch.rings[(middle+1U)%3U];
+            const pi_ring_t *b=&loc_scratch.rings[(middle+2U)%3U];
+            const pi_ring_t *m=&loc_scratch.rings[middle];
+            int32_t dx=(int32_t)b->dx-a->dx, dy=(int32_t)b->dy-a->dy;
+            int32_t mx=(int32_t)m->dx-a->dx, my=(int32_t)m->dy-a->dy;
+            int32_t along=dx*mx+dy*my, cross=dx*my-dy*mx;
+            if (along>(int32_t)(longest/8U) && along<(int32_t)(7U*longest/8U) &&
+                (int64_t)cross*cross<=(int64_t)longest*longest/25) {
+                target.valid=1U;
+                target.dx=m->dx;
+                target.dy=m->dy;
+            }
         }
     }
-    /* Never fabricate a ring color/ID or merge legacy TARGET into this stream. */
+    /* Keep C-board temporal consensus as well as the Pi confirmation. */
     filter_target(&target);
 }
 
@@ -669,7 +688,7 @@ static void accept_extended(uint16_t seq)
         for (i=0U; i<blocks; ++i,offset+=5U) {
             pi_block_t *b=&loc_scratch.blocks[i];
             b->color=payload[offset]; b->dx=(int16_t)get16(payload+offset+1U); b->dy=(int16_t)get16(payload+offset+3U);
-            if (b->color<1U || b->color>6U || distance(b->dx,0)>320U || distance(b->dy,0)>240U) {
+            if (b->color>7U || distance(b->dx,0)>320U || distance(b->dy,0)>240U) {
                 ++g_pi_frame_errors; return;
             }
         }
@@ -810,6 +829,8 @@ void pi_link_process(void)
     uint16_t flags;
     uint16_t budget = RX_SIZE; /* 每拍有界，噪声洪泛也不占满任务。 */
     uint32_t now;
+    /* Retire a timed-out session before parsing a reconnect heartbeat. */
+    if (was_connected && !pi_link_heartbeat_online()) service_tasks();
     while (budget-- && pop_byte(&item)) parse_byte(item);
     service_tasks();
     pi_link_get_target(&target);

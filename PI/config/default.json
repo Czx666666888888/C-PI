@@ -1,9 +1,133 @@
 {
+  "snapshot_path": "/dev/shm/cpi-vision-preview.jpg",
+  "snapshot_seconds": 0.05,
+  "video_path": "/dev/shm/cpi-vision-video.jpg",
+  "lock_video_fps": true,
   "camera": "/dev/v4l/by-id/usb-Alcorlink_Corp._USB_2.0_Camera-video-index0",
   "serial_device": "/dev/serial0",
   "baud": 115200,
   "target_color": null,
   "retry_seconds": 2.0,
   "max_age_ms": 500,
-  "log_seconds": 5.0
+  "log_seconds": 5.0,
+  "color_detection": {
+    "reference": [
+      290,
+      260
+    ],
+    "roi": [
+      0,
+      0,
+      640,
+      480
+    ],
+    "min_area": 500,
+    "max_area_ratio": 0.6,
+    "min_fill_ratio": 0.55,
+    "hsv": {
+      "Red": [
+        [
+          [
+            0,
+            100,
+            50
+          ],
+          [
+            10,
+            255,
+            255
+          ]
+        ],
+        [
+          [
+            170,
+            100,
+            50
+          ],
+          [
+            179,
+            255,
+            255
+          ]
+        ]
+      ],
+      "Yellow": [
+        [
+          [
+            20,
+            100,
+            80
+          ],
+          [
+            34,
+            255,
+            255
+          ]
+        ]
+      ],
+      "Blue": [
+        [
+          [
+            100,
+            80,
+            60
+          ],
+          [
+            130,
+            255,
+            255
+          ]
+        ]
+      ],
+      "Green": [
+        [
+          [
+            35,
+            80,
+            60
+          ],
+          [
+            84,
+            255,
+            255
+          ]
+        ]
+      ],
+      "Black": [
+        [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            179,
+            255,
+            45
+          ]
+        ]
+      ],
+      "Light Blue": [
+        [
+          [
+            85,
+            60,
+            80
+          ],
+          [
+            99,
+            255,
+            255
+          ]
+        ]
+      ]
+    }
+  },
+  "stable_frames": 3,
+  "stable_tolerance_px": 35,
+  "qr_enabled": true,
+  "qr_every_frames": 3,
+  "qr_stable_frames": 3,
+  "qr_interval_seconds": 1.0,
+  "qr_max_age_ms": 1500
 }

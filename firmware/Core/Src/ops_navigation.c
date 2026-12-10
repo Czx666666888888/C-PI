@@ -59,10 +59,12 @@
 /* ===== 参数区结束；以下为接口依赖和实现 ===== */
 
 #include "ops_navigation.h"
+#include "pi_link.h"
 #include "stm32f4xx.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define PI_F 3.14159265358979323846f
@@ -77,6 +79,13 @@ static uint8_t holding;
 static volatile uint32_t control_tick;
 static uint32_t goal_at, settle_at, settle_frame;
 static ops_nav_command_t goal;
+static pi_target_t visual_binding;
+static uint32_t visual_request_id;
+volatile uint32_t g_ops_visual_align_trigger, g_ops_visual_align_request_id;
+#define NAV_VISUAL_LIMIT_PX 10
+#define NAV_VISUAL_KP 0.0014f
+#define NAV_VISUAL_MAX_SPEED 0.07f
+#define NAV_VISUAL_TIMEOUT_MS 10000U
 volatile ops_nav_pose_t g_ops_pose;
 volatile ops_nav_command_t g_ops_goal = NAV_DEBUG_GOAL_INITIALIZER;
 volatile ops_nav_debug_t g_ops_nav;
@@ -183,6 +192,28 @@ uint32_t ops_nav_rotate_in_place(float delta_yaw_deg) {
 }
 uint32_t ops_nav_rotate_90(void) { return ops_nav_rotate_in_place(90.0f); }
 uint32_t ops_nav_forward(float distance) { return ops_nav_move_relative(distance,0.0f,0.0f); }
+uint32_t ops_nav_align_visual(void) {
+    pi_target_t target;
+    uint32_t id=0U;
+    taskENTER_CRITICAL();
+    pi_link_get_control_target(&target);
+    if(!running && !arming && g_ops_pose.valid && pi_link_heartbeat_online() &&
+       target.valid && target.source_type==7U &&
+       (target.task==PI_TASK_BLOCK || target.task==PI_TASK_RING) &&
+       g_ops_goal.request_id==g_ops_nav.ack_id) {
+        g_ops_goal.x_m=g_ops_pose.x_m; g_ops_goal.y_m=g_ops_pose.y_m;
+        g_ops_goal.yaw_deg=g_ops_pose.yaw_deg;
+        g_ops_goal.max_speed_mps=NAV_VISUAL_MAX_SPEED; g_ops_goal.max_wz_radps=0.3f;
+        g_ops_goal.timeout_ms=NAV_VISUAL_TIMEOUT_MS;
+        g_ops_goal.command=8U; g_ops_goal.hold_position=0U;
+        visual_binding=target;
+        id=g_ops_goal.request_id+1U; if(!id) id=1U;
+        visual_request_id=id;
+        __DMB(); g_ops_goal.request_id=id;
+    }
+    taskEXIT_CRITICAL();
+    return id;
+}
 /* 向目标邮箱提交绝对OPS坐标及航向；只发布请求，不在本函数直接发电机命令。 */
 static uint32_t submit_absolute(float x, float y, float yaw_deg, uint32_t hold) {
     uint32_t id=0U;
@@ -211,6 +242,10 @@ uint32_t ops_nav_debug_y10cm(void) {
     return ops_nav_hold_at(0.0f,NAV_DEBUG_Y_STEP_M,g_ops_pose.yaw_deg);
 }
 void ops_nav_debug_poll(void) {
+    if(g_ops_visual_align_trigger==1U) {
+        g_ops_visual_align_trigger=0U;
+        g_ops_visual_align_request_id=ops_nav_align_visual();
+    }
     if(g_ops_debug_y10cm_trigger==1U) {
         g_ops_debug_y10cm_trigger=0U; /* one shot, including a rejected request */
         g_ops_debug_y10cm_request_id=ops_nav_debug_y10cm();
@@ -278,6 +313,11 @@ static uint8_t valid_request(const ops_nav_command_t *r) {
     if(!finite_float(r->max_speed_mps)||!finite_float(r->max_wz_radps)||
        r->max_speed_mps<NAV_MIN_SPEED_MPS||r->max_speed_mps>NAV_MAX_SPEED_MPS||r->max_wz_radps<NAV_MIN_WZ_RADPS||r->max_wz_radps>NAV_MAX_WZ_RADPS||
        r->timeout_ms<NAV_MIN_DURATION_MS||r->timeout_ms>NAV_MAX_DURATION_MS||r->hold_position>1U) return 0U;
+    if(r->command==8U)
+        return (uint8_t)(r->request_id==visual_request_id && r->hold_position==0U &&
+            r->max_speed_mps<=NAV_VISUAL_MAX_SPEED && r->max_wz_radps<=0.3f &&
+            r->timeout_ms<=NAV_VISUAL_TIMEOUT_MS && finite_float(r->x_m) &&
+            finite_float(r->y_m) && finite_float(r->yaw_deg));
     if(r->command==6U)
         return (uint8_t)(finite_float(r->forward_m)&&finite_float(r->left_m)&&finite_float(r->yaw_deg)&&
             r->forward_m*r->forward_m+r->left_m*r->left_m<=r->max_speed_mps*r->max_speed_mps+1e-8f);
@@ -395,7 +435,7 @@ void ops_nav_step(uint32_t now, uint8_t ready, float *vx, float *vy, float *wz) 
             g_ops_nav.ack_id=id;
             if(request.command==2U) stop(OPS_NAV_STOPPED);
             else if(!valid_request(&request)) stop(OPS_NAV_BAD_COMMAND);
-            else if(!ready || ((request.command==1U || request.command==4U || request.command==6U || request.command==7U) && !g_ops_pose.valid)) stop(OPS_NAV_LINK_LOST);
+            else if(!ready || ((request.command==1U || request.command==4U || request.command==6U || request.command==7U || request.command==8U) && !g_ops_pose.valid)) stop(OPS_NAV_LINK_LOST);
             else {
                 goal=request; goal_at=now; settling=0U; holding=0U;
                 relative_pending=(uint8_t)(request.command==4U || request.command==5U || request.command==7U);
@@ -417,6 +457,44 @@ void ops_nav_step(uint32_t now, uint8_t ready, float *vx, float *vy, float *wz) 
     }
     if(!running) {
         if(g_ops_nav.state<=OPS_NAV_IDLE) g_ops_nav.state=g_ops_pose.valid?OPS_NAV_IDLE:OPS_NAV_WAIT_POSE;
+        goto done;
+    }
+    if(goal.command==8U) {
+        pi_target_t target;
+        float lateral, side_speed, forward, start_s, start_c;
+        pi_link_get_control_target(&target);
+        if(!pi_link_heartbeat_online() || !target.valid || target.source_type!=7U ||
+           target.task_generation!=visual_binding.task_generation ||
+           target.task!=visual_binding.task || target.color!=visual_binding.color) {
+            stop(OPS_NAV_LINK_LOST); goto done;
+        }
+        if((uint32_t)(now-goal_at)>=goal.timeout_ms) { stop(OPS_NAV_GOAL_TIMEOUT); goto done; }
+        start_s=sinf(goal.yaw_deg*(PI_F/180.0f)); start_c=cosf(goal.yaw_deg*(PI_F/180.0f));
+        ex=goal.x_m-g_ops_pose.x_m; ey=goal.y_m-g_ops_pose.y_m;
+        lateral=-start_s*ex-start_c*ey;
+        ea=wrap(goal.yaw_deg*(PI_F/180.0f)-g_ops_pose.yaw_rad);
+        g_ops_nav.error_x_m=ex; g_ops_nav.error_y_m=ey;
+        g_ops_nav.error_yaw_deg=ea*(180.0f/PI_F);
+        if(abs(target.dx)<NAV_VISUAL_LIMIT_PX && fabsf(lateral)<=POSITION_TOLERANCE_M &&
+           fabsf(ea)<=NAV_YAW_TOLERANCE_DEG*(PI_F/180.0f)) {
+            if(!settling) { settling=1U; settle_at=now; settle_frame=g_ops_pose.frames; }
+            if((uint32_t)(now-settle_at)>=NAV_STABLE_MS && g_ops_pose.frames-settle_frame>=NAV_STABLE_FRAMES)
+                stop(OPS_NAV_REACHED);
+            goto done;
+        }
+        settling=0U;
+        *wz=limit(NAV_YAW_KP*ea,goal.max_wz_radps);
+        if(fabsf(ea)>NAV_TRANSLATION_YAW_LIMIT_DEG*(PI_F/180.0f)) goto done;
+        forward=abs(target.dx)<NAV_VISUAL_LIMIT_PX?0.0f:limit(NAV_VISUAL_KP*target.dx,goal.max_speed_mps);
+        side_speed=fabsf(lateral)<=POSITION_TOLERANCE_M?0.0f:limit(NAV_POSITION_KP*lateral,goal.max_speed_mps);
+        if(side_speed!=0.0f && fabsf(side_speed)<MIN_TRANSLATION_MPS)
+            side_speed=side_speed>0.0f?MIN_TRANSLATION_MPS:-MIN_TRANSLATION_MPS;
+        /* Hold the OPS line perpendicular to the latched heading. Image X is
+         * the package's camera-dependent forward error, never OPS world X. */
+        s=sinf(ea); c=cosf(ea);
+        *vx=c*forward-s*side_speed; *vy=s*forward+c*side_speed;
+        speed=sqrtf((*vx)*(*vx)+(*vy)*(*vy));
+        if(speed>goal.max_speed_mps) { *vx*=goal.max_speed_mps/speed; *vy*=goal.max_speed_mps/speed; }
         goto done;
     }
     if(goal.command==6U) {

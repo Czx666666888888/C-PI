@@ -16,8 +16,22 @@ CRC-16/CCITT-FALSE：poly 0x1021、init 0xFFFF、非反射、xorout 0，覆盖 S
 | 02 | TARGET | color:u8 valid:u8 dx:i16 dy:i16 age_ms:u16 | 8 |
 | 03 | TARGET_ACK | target_seq:u16 result:u8（0 接收，其他保留） | 3 |
 | 04 | STATUS | state:u8 flags:u16 error:u16（定义见下文） | 5 |
-| 05 | DETECT_REQUEST | 保留，不执行 | 0–255 |
-| 06 | QR_RESULT | 保留，不执行 | 0–255 |
+| 05 | TASK_CONTROL（DETECT_REQUEST 兼容别名） | task_code:u8，0 STOP / 1 QR / 2 BLOCK / 3 RING | 1 |
+| 06 | QR_RESULT | valid:u8 age_ms:u16，valid=1 时跟 1–240 字节 UTF-8 | 3–243 |
+| 07 | LOCALIZATION | age_ms:u16 block_count:u8 ring_count:u8，随后 block 和 ring 记录 | 4–76 |
+| 08 | TASK_ACK | request_seq:u16 task_code:u8 active_task:u8 status:u8 | 5 |
+
+2026-12-10 扩展协议已两端合入，当前说明见 [USB＋OPS视觉集成](vision_ops_integration_20261210.md)。
+下文早期颜色选择、USART3/CRSF和“dx/dy不参与运动”是历史实现；本轮 USART1 只接 OPS9，
+Pi 使用 USB CDC，不照下文旧 GPIO 表接线。历史颜色动作分支仅 CPI_OPS_NAV_ENABLE=0 启用。
+
+LOCALIZATION 每类最多 8 个；block 为 color:u8 dx:i16 dy:i16，ring 为 dx:i16 dy:i16。
+先 blocks 后 rings，长度必须严格匹配计数。block color=0 未知、7 白色允许显示，只有 1–6 可授权对位。
+偏差为图像中心 (320,240) 的像素，右正、上正；TARGET 仍使用夹爪点 (290,260)，禁止混用或重复计算。
+BLOCK 第一项为 Pi 跟踪的主目标；RING 仅三点通过行列几何检验时取中间点。
+任务必须先得到匹配请求序号和任务码的成功 ACK；status=0 成功、1 未知、2 禁用。
+C板三帧共识后才授权控制，LOCALIZATION 源年龄加本地等待超过400ms失效；心跳1500ms失联。
+重复/逆序观测不刷新寿命；任务切换清旧数据并递增 generation。恢复通信可重新请求 QR，绝不恢复旧运动目标。
 
 用户已规定 TARGET；其余载荷现已在STM32软件端按同一格式实现，硬件联调待验。
 ACK 回显被确认 TARGET 的序号；STATUS 字段只解析和记录，不触发动作。

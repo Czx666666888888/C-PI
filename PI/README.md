@@ -1,5 +1,9 @@
 > Windows 迁移（2026-11-07）：代码目录由 raspberry_pi 改为 PI，以下早期“未实现”描述为历史状态，当前以“V1 联合服务”和 docs/pi_uart_v1_validation.md 为准。Windows 使用 ../tools/deploy_pi.ps1 与 pull_pi.ps1；原 deploy.sh 仅作历史保留。当前 SSH/硬件状态见 ../docs/windows_migration.md。
 
+2026-12-10：新视觉、QR/多目标定位、任务切换与预览使用 [RECOGNITION.md](RECOGNITION.md)，
+当前物理通信固定USB CDC＋OPS，见[集成说明](../docs/vision_ops_integration_20261210.md)。
+以下旧串口/算法描述仅为历史记录；默认serial0记录待确认稳定CDC路径后替换，未部署或重启服务。
+
 # 树莓派源码迁移
 
 `legacy/` 是从树莓派 `/home/pi/opencv_test/*.py` 原样复制的 10 个源文件。

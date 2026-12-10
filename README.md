@@ -1,5 +1,9 @@
 # C-PI 智能搬运机器人
 
+2026-12-10：已合入《初版_V1.0_视觉X对位》的Pi视觉/任务协议，并新增USB CDC＋OPS辅助视觉对位接口。
+保留原底盘/KEY路线；视觉运动须明确下发一次，失联取消且不自动续跑。
+使用、验证与部署限制见[本次集成说明](docs/vision_ops_integration_20261210.md)。实机UNVERIFIED，未烧录。
+
 2026-12-08 已移除独立旋转测试开关与启动入口，KEY恢复QRCODE→CATCH→PLACE→STACKING完整流程。流程内所有原地转向统一调用`ops_nav_rotate_in_place()`，转动全程保持各段起始OPS XY；原转角、位置点停留及最终保持行为保留。未烧录，实机UNVERIFIED，见[串联测试说明](docs/ops_full_route_test.md)与[旋转说明](docs/ops_in_place_rotation.md)。
 
 2026-12-06 当前KEY测试入口已改为QRCODE→CATCH→PLACE→STACKING，每个位置点到位保持3秒，最后持续保持位置/航向。地图参数由ops_navigation.c顶部定义，见[串联测试说明](docs/ops_full_route_test.md)。未烧录，实机UNVERIFIED。

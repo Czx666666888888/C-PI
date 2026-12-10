@@ -1,0 +1,207 @@
+"""Synthetic checks; field accuracy requires labeled camera samples."""
+import json
+import struct
+import threading
+import tempfile
+import time
+from pathlib import Path
+from unittest.mock import patch
+from main import camera_worker, run, LocalizationObservation, Observation, SerialTasks
+import unittest
+import cv2
+import numpy as np
+from main import QRObservation
+from vision.detector import detect, COLORS
+from vision.qr import QRDetector
+from vision.stability import PositionAverager, StableValue
+from communication.protocol import Parser, TaskCode, Type, encode, crc16
+
+class RecognitionTests(unittest.TestCase):
+    def test_six_colors(self):
+        hues = {'Red': (0,255,255), 'Yellow': (27,255,255),
+                'Blue': (115,255,255), 'Green': (60,255,255),
+                'Black': (0,0,20), 'Light Blue': (92,200,255)}
+        for name, hsv in hues.items():
+            image = np.full((480,640,3), 255, np.uint8)
+            bgr = cv2.cvtColor(np.uint8([[hsv]]), cv2.COLOR_HSV2BGR)[0,0]
+            image[255:296,300:341] = bgr
+            before = image.copy()
+            result, _, _ = detect(image, name)
+            self.assertEqual(result, (COLORS[name],1,30,-15), name)
+            self.assertTrue(np.array_equal(image, before))
+
+    def test_noise_and_black_background(self):
+        for background in (0,255):
+            image = np.full((480,640,3), background, np.uint8)
+            self.assertEqual(detect(image)[0], (0,0,0,0))
+        image[10:15,10:15] = (0,0,255)
+        self.assertEqual(detect(image)[0], (0,0,0,0))
+
+    def test_stability_loss_change_and_jump(self):
+        gate = StableValue(3, 10)
+        self.assertIsNone(gate.update((1,1,5,5)))
+        self.assertIsNone(gate.update((1,1,7,5)))
+        self.assertEqual(gate.update((1,1,8,5)), (1,1,7,5))
+        self.assertIsNone(gate.update((1,1,80,5)))
+        self.assertIsNone(gate.update((2,1,80,5)))
+        self.assertIsNone(gate.update((0,0,0,0)))
+        self.assertIsNone(gate.update((1,1,8,5)))
+
+    def test_multiple_targets_follow_position_through_order_changes(self):
+        gate = PositionAverager(3, 10)
+        self.assertEqual(gate.update([('Blue', -30, 9), ('Blue', 60, -22)]), [])
+        self.assertEqual(gate.update([('Blue', 62, -19), ('Blue', -28, 12)]), [])
+        self.assertEqual(gate.update([('Blue', 64, -16), ('Blue', -26, 15)]),
+                         [('Blue', 62, -19), ('Blue', -28, 12)])
+        self.assertEqual(gate.update([]), [])
+        self.assertEqual(gate.update([('Blue', -26, 15)]), [])
+
+    def test_ring_confirmation_requires_three_mutually_close_positions(self):
+        gate = PositionAverager(3, 10)
+        for x in (0, 8, 16):
+            self.assertEqual(gate.update([(None, x, -20)]), [])
+        self.assertEqual(gate.update([(None, 19, -22)]), [])
+        self.assertEqual(gate.update([(None, 22, -24)]), [(None, 19, -22)])
+
+    def test_qr_requires_three_consecutive_identical_reads(self):
+        gate = StableValue(3)
+        for text in ('123+321', '123+321', None, '123+321', '321+123', '321+123'):
+            self.assertIsNone(gate.update(text))
+        self.assertEqual(gate.update('321+123'), '321+123')
+        self.assertIsNone(gate.update(None))
+        self.assertIsNone(gate.update('321+123'))
+
+    def test_worker_discards_detection_if_task_is_stopped_during_processing(self):
+        observation = Observation()
+        stop = threading.Event()
+        tasks = SerialTasks()
+        allowed = {TaskCode.BLOCK, TaskCode.STOP}
+        tasks.command(TaskCode.BLOCK, allowed, lambda: None)
+        image = np.zeros((480, 640, 3), dtype=np.uint8)
+
+        def detect_then_stop(frame, *args, **kwargs):
+            tasks.command(TaskCode.STOP, allowed, lambda: None)
+            return (3, 1, 29, 20), {}, frame
+
+        with (patch('cv2.VideoCapture'), patch('vision.capture.LatestCapture') as capture,
+              patch('vision.detector.detect', side_effect=detect_then_stop) as detector,
+              patch('vision.qr.QRDetector.detect') as qr_detector):
+            capture.return_value.next.side_effect = [(1, image, time.monotonic(), time.time()), None]
+            config = dict(camera='fake', target_color=None, log_seconds=5, retry_seconds=.01, stable_frames=1)
+            camera_worker(config, observation, stop, qr_observation=QRObservation(), tasks=tasks)
+        detector.assert_called_once()
+        qr_detector.assert_not_called()
+        self.assertEqual(observation.value, (0, 0, 0, 0))
+
+    def test_block_task_publishes_both_outputs_from_one_frame(self):
+        observation, positions = Observation(), LocalizationObservation()
+        tasks = SerialTasks()
+        tasks.command(TaskCode.BLOCK, {TaskCode.BLOCK}, lambda: None)
+        image = np.full((480, 640, 3), 215, np.uint8)
+        cv2.circle(image, (360, 220), 31, (230, 0, 0), -1)
+        with patch('cv2.VideoCapture'), patch('vision.capture.LatestCapture') as capture:
+            capture.return_value.next.side_effect = [(1, image, time.monotonic(), time.time()), None]
+            config = dict(camera='fake', target_color=None, log_seconds=5, stable_frames=3)
+            camera_worker(config, observation, threading.Event(), position_observation=positions, tasks=tasks)
+        self.assertEqual(observation.value, (3, 1, 70, 40))
+        self.assertEqual(struct.unpack('<HBBBhh', positions.payload(time.monotonic(), 1500))[1:],
+                         (1, 0, 3, 40, 20))
+
+    def test_standalone_block_debug_publishes_without_serial_or_other_detectors(self):
+        stop = threading.Event()
+        image = np.full((480, 640, 3), 215, np.uint8)
+        cv2.circle(image, (360, 220), 31, (230, 0, 0), -1)
+
+        def next_frame(previous, _stop):
+            if previous == 0:
+                return 1, image, time.monotonic(), time.time()
+            stop.set()
+            return None
+
+        with tempfile.TemporaryDirectory() as folder:
+            snapshot = Path(folder)/'camera.jpg'
+            config = dict(camera='fake', target_color=None, log_seconds=5, retry_seconds=.1,
+                          snapshot_path=str(snapshot))
+            with (patch('cv2.VideoCapture'), patch('vision.capture.LatestCapture') as capture,
+                  patch('serial.Serial') as serial_port, patch('vision.qr.QRDetector') as qr_detector,
+                  patch('vision.localization.Localization.update_printed') as printed_rings):
+                capture.return_value.next.side_effect = next_frame
+                run(config, 'block-debug', stop, duration=2)
+            serial_port.assert_not_called()
+            qr_detector.assert_not_called()
+            printed_rings.assert_not_called()
+            result = json.loads(snapshot.with_suffix('.json').read_text())
+            self.assertTrue(result['block_debug'])
+            self.assertEqual(result['task_code'], TaskCode.BLOCK)
+            self.assertEqual(result['selected_color'], 3)
+            self.assertEqual((result['block']['dx'], result['block']['dy']), (40, 20))
+
+    def test_qr_decode_and_blank(self):
+        detector = QRDetector()
+        self.assertIsNone(detector.detect(np.full((480,640,3),255,np.uint8))[0])
+        encoder = cv2.QRCodeEncoder_create()
+        qr = encoder.encode('123+321')
+        qr = cv2.copyMakeBorder(qr, 4,4,4,4, cv2.BORDER_CONSTANT, value=255)
+        qr = cv2.resize(qr, None, fx=8, fy=8, interpolation=cv2.INTER_NEAREST)
+        image = cv2.cvtColor(qr, cv2.COLOR_GRAY2BGR)
+        self.assertEqual(detector.detect(image)[0], '123+321')
+
+    def test_qr_payload_age_utf8_and_stream(self):
+        observation = QRObservation()
+        observation.set('red/123+321', 10)
+        payload = observation.payload(10.1,1500)
+        self.assertEqual(struct.unpack('<BH',payload[:3])[0],1)
+        self.assertEqual(payload[3:].decode(), 'red/123+321')
+        frame = encode(Type.QR_RESULT, 7, payload)
+        parser = Parser()
+        self.assertEqual(parser.feed(frame[:8]), [])
+        self.assertEqual(parser.feed(frame[8:]), [(6,7,payload)])
+        self.assertEqual(observation.payload(12,1500)[0],0)
+        for invalid in (b'', b'\x02\x00\x00', b'\x01\x00\x00\xff',
+                        b'\x00\x00\x00x', b'\x01\x00\x00'+b'x'*241):
+            with self.assertRaises(ValueError):
+                encode(Type.QR_RESULT, 0, invalid)
+        # Even valid CRC must not admit invalid UTF-8.
+        raw = struct.pack('<2sBBHB', b'\xa5\x5a', 1, 6, 0, 4) + b'\x01\x00\x00\xff'
+        bad = raw + struct.pack('<H',crc16(raw))
+        self.assertEqual(parser.feed(bad+frame), [(6,7,payload)])
+
+
+    def test_camera_worker_qr_localization_and_snapshot(self):
+        qr = cv2.QRCodeEncoder_create().encode('123+321')
+        qr = cv2.copyMakeBorder(qr,4,4,4,4,cv2.BORDER_CONSTANT,value=255)
+        qr = cv2.resize(qr,None,fx=8,fy=8,interpolation=cv2.INTER_NEAREST)
+        image = np.full((480,640,3),255,np.uint8)
+        h,w = qr.shape
+        image[100:100+h,200:200+w] = cv2.cvtColor(qr,cv2.COLOR_GRAY2BGR)
+        cv2.circle(image, (500, 300), 28, (230, 0, 0), -1)
+        stop = threading.Event()
+        observation, qr_observation = Observation(), QRObservation()
+        positions = LocalizationObservation()
+        class Camera:
+            count = 0
+            def isOpened(self): return True
+            def set(self,*args): pass
+            def release(self): pass
+            def read(self):
+                stop.wait(.03)
+                self.count += 1
+                if qr_observation.text == '123+321' or self.count >= 100:
+                    stop.set()
+                return True, image.copy()
+        with tempfile.TemporaryDirectory() as folder:
+            snapshot = Path(folder)/'camera.jpg'
+            config = dict(camera='fake', target_color=None, log_seconds=5,
+                          retry_seconds=.01, qr_every_frames=1,
+                          snapshot_path=str(snapshot))
+            with patch('cv2.VideoCapture', return_value=Camera()):
+                camera_worker(config, observation, stop, qr_observation=qr_observation,
+                              position_observation=positions)
+            self.assertEqual(qr_observation.text, '123+321')
+            self.assertEqual(struct.unpack('<HBBBhh', positions.payload(time.monotonic(), 1500))[1:],
+                             (1, 0, 3, 180, -60))
+            self.assertTrue(snapshot.is_file())
+            self.assertEqual(cv2.imread(str(snapshot)).shape, (480,640,3))
+
+if __name__ == '__main__':
+    unittest.main()

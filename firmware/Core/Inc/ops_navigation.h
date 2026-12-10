@@ -21,6 +21,7 @@ typedef struct {
  * command=3: debugger/resume goal, wait <=2 s for 200 ms fresh pose stream.
  * command=4: immediate relative body move; command=5: debugger relative move.
  * command=7: relative yaw only, lock starting XY throughout rotation.
+ * command=8: explicit visual X alignment, OPS lateral/yaw hold; use API below.
  * Relative commands use forward_m/left_m/delta_yaw_deg, captured ONCE at start.
  * No automatic boot motion; only a NEW request_id authorizes a goal.
  * Axes at software origin: +X forward, +Y right; yaw CCW positive.
@@ -42,6 +43,16 @@ typedef struct {
 extern volatile ops_nav_pose_t g_ops_pose;
 extern volatile ops_nav_command_t g_ops_goal;
 extern volatile ops_nav_debug_t g_ops_nav;
+
+/* Call ONCE after BLOCK/RING TASK_ACK and fresh control data, while navigation
+ * is idle. Image dx controls body-forward (pixels, not metres); OPS holds the
+ * starting lateral line/yaw. At |dx|<10, stable OPS/yaw finishes the goal.
+ * Max 0.07m/s, 0.3rad/s, 10s. Loss/change cancels; never auto-resumes.
+ * command=8 is reserved for this API; do not submit it through the mailbox.
+ * Debug trigger is consumed once by StartTask04; result=0 means rejected.
+ * Hardware direction/calibration UNVERIFIED. */
+uint32_t ops_nav_align_visual(void);
+extern volatile uint32_t g_ops_visual_align_trigger, g_ops_visual_align_request_id;
 
 /* Configure ONE boot test from main before starting the scheduler.
  * Nonblocking: after physical KEY + ready/fresh pose, task drives for duration_ms.

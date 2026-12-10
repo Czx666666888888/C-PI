@@ -1,0 +1,12 @@
+[Unit]
+Description=C-PI standalone block recognition debug mode
+Conflicts=cpi-vision.service
+After=cpi-vision.service
+Wants=cpi-preview.service
+
+[Service]
+User=pi
+SupplementaryGroups=video
+WorkingDirectory=/home/pi/cpi-vision
+ExecStart=/home/pi/opencv_test/.venv/bin/python -u /home/pi/cpi-vision/recognize.py --mode block-debug
+TimeoutStopSec=8

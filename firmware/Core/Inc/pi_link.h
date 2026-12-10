@@ -118,7 +118,8 @@ void pi_link_get_target(pi_target_t *target);
 void pi_link_get_rx_info(pi_rx_info_t *info);
 /* Only MAIN_Task may configure/change filter parameters. Invalid config disables it. */
 void pi_link_configure_filter(const pi_filter_config_t *config);
-/* Managed tasks use only nearest-to-centre 0x07 records, filtered at 10Hz.
+/* Managed tasks use the Pi primary block or the geometric middle of three
+ * rings from 0x07, retaining temporal consensus. Unknown/white blocks do not authorize motion.
  * A task switch, lost source, empty result or expired observation invalidates it. */
 void pi_link_get_control_target(pi_target_t *target);
 uint8_t pi_link_heartbeat_online(void);
