@@ -798,6 +798,9 @@ void StartTask06(void const * argument)
   float voltage;
   uint8_t lift_initialized = 0U;
   uint8_t tower_active = 0U;
+  uint8_t yaw_feedback_fault = 0U;
+  uint32_t yaw_feedback_epoch = 0U, current_yaw_epoch;
+  moto_info_t yaw_feedback;
   float   yaw_unwrapped = 0.0f;   /* 连续(解缠绕)角度, 可超 8191 */
   float   hold_unwrapped = 0.0f;  /* 锁位目标(解缠绕角度) */
   int32_t yaw_prev = 0;           /* 上一拍转子角度, 计算增量用 */
@@ -855,6 +858,32 @@ void StartTask06(void const * argument)
       continue;
     }
 
+    /* Stale 6020 feedback cancels the old hold. Fresh data alone cannot restart
+     * rotation: require the rotation stick centred, then latch the new pose. */
+    ch_rot = crsf_get_channel(REMOTE_CH_ROTATE);
+    REMOTE_NORM(ch_rot, nrot);
+    if (!gm6020_get_feedback(&yaw_feedback, &current_yaw_epoch) ||
+        (tower_active && current_yaw_epoch != yaw_feedback_epoch))
+      yaw_feedback_fault = 1U;
+    if (yaw_feedback_fault && (!gm6020_get_feedback(&yaw_feedback, &current_yaw_epoch) ||
+                               nrot > 0.01f || nrot < -0.01f))
+    {
+      if (lift_initialized) X_V2_Stop_Now(TOWER_LIFT_MOTOR_ADDR, false);
+      set_GM6020_motor_voltage(&hcan1, 0);
+      g_6020_voltage_cmd = 0;
+      pid_reset(&gimbal_yaw_speed_pid);
+      pid_reset(&gimbal_yaw_angle_pid);
+      tower_active = 0U;
+      g_tower_mode_active = 0U;
+      osDelay(TASK_TOWER_PERIOD_MS);
+      continue;
+    }
+    if (yaw_feedback_fault) {
+      yaw_feedback_fault = 0U;
+      tower_active = 0U;
+    }
+    yaw_feedback_epoch = current_yaw_epoch;
+
     /* ── 塔吊模式 ── */
     if (!lift_initialized)
     {
@@ -866,8 +895,8 @@ void StartTask06(void const * argument)
     if (!tower_active)
     {
       /* 刚进入塔吊模式: 用当前 6020 角度作为回中锁位目标(解缠绕角度) */
-      yaw_unwrapped = (float)motor_yaw_info.rotor_angle;
-      yaw_prev      = (int32_t)motor_yaw_info.rotor_angle;
+      yaw_unwrapped = (float)yaw_feedback.rotor_angle;
+      yaw_prev      = (int32_t)yaw_feedback.rotor_angle;
       hold_unwrapped = yaw_unwrapped;
       pid_reset(&gimbal_yaw_speed_pid);
       rot_mode_active = 0U;
@@ -902,7 +931,7 @@ void StartTask06(void const * argument)
     /* 解缠绕: 累计角度增量, 正确处理 0/8191 跨越。
      * 锁位误差用连续角度 → 推过 180° 也沿"原路返回", 不会突然反向(刚度突降)。 */
     {
-      int32_t cur   = (int32_t)motor_yaw_info.rotor_angle;
+      int32_t cur   = (int32_t)yaw_feedback.rotor_angle;
       int32_t delta = cur - yaw_prev;
       if (delta > 4096)       { delta -= 8192; }
       else if (delta < -4096) { delta += 8192; }
@@ -924,7 +953,7 @@ void StartTask06(void const * argument)
     {
       /* 摇杆偏离: 速度模式, 并同步把锁位目标更新到当前角度(松杆就锁在这里) */
       rot_ref_rpm = nrot * TOWER_ROTATE_SIGN * TOWER_ROTATE_MAX_RPM;
-      voltage = pid_calc(&gimbal_yaw_speed_pid, rot_ref_rpm, (float)motor_yaw_info.rotor_speed);
+      voltage = pid_calc(&gimbal_yaw_speed_pid, rot_ref_rpm, (float)yaw_feedback.rotor_speed);
       hold_unwrapped = yaw_unwrapped;
     }
     else
@@ -937,11 +966,11 @@ void StartTask06(void const * argument)
       else if (ang_err < -TOWER_HOLD_ERR_MAX) { ang_err = -TOWER_HOLD_ERR_MAX; }
 
       /* 外环速度阻尼: 用实测转速直接压低转速指令, 额外吸振(拨动激振/来回摆) */
-      rot_ref_rpm = TOWER_HOLD_ANGLE_KP * ang_err - TOWER_HOLD_DAMP * (float)motor_yaw_info.rotor_speed;
+      rot_ref_rpm = TOWER_HOLD_ANGLE_KP * ang_err - TOWER_HOLD_DAMP * (float)yaw_feedback.rotor_speed;
       if (rot_ref_rpm > TOWER_HOLD_MAX_SPEED)       { rot_ref_rpm = TOWER_HOLD_MAX_SPEED; }
       else if (rot_ref_rpm < -TOWER_HOLD_MAX_SPEED) { rot_ref_rpm = -TOWER_HOLD_MAX_SPEED; }
 
-      voltage = pid_calc(&gimbal_yaw_speed_pid, rot_ref_rpm, (float)motor_yaw_info.rotor_speed);
+      voltage = pid_calc(&gimbal_yaw_speed_pid, rot_ref_rpm, (float)yaw_feedback.rotor_speed);
     }
 
     g_6020_voltage_cmd = (int16_t)voltage;   /* 诊断: 记录本拍 6020 电压指令 */

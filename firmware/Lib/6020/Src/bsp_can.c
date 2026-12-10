@@ -9,6 +9,39 @@
 volatile moto_info_t motor_yaw_info;
 volatile uint16_t can_cnt;
 volatile uint16_t g_6020_tx_drop_count = 0;  /* set_GM6020_motor_voltage 超时丢弃计数(诊断: 0x1FF 命令是否因 mailbox 满被丢) */
+static volatile uint32_t feedback_tick, feedback_epoch;
+static volatile uint8_t feedback_seen;
+
+void gm6020_accept_feedback(CAN_HandleTypeDef *hcan, const CAN_RxHeaderTypeDef *header,
+                            const uint8_t data[8])
+{
+  uint16_t angle;
+  uint32_t now;
+  if (hcan->Instance != CAN1 || header->IDE != CAN_ID_STD ||
+      header->RTR != CAN_RTR_DATA || header->StdId != 0x208U || header->DLC != 8U) return;
+  angle = (uint16_t)((data[0] << 8) | data[1]);
+  if (angle > 8191U) return;
+  now = HAL_GetTick();
+  if (!feedback_seen || (uint32_t)(now-feedback_tick) >= GM6020_FEEDBACK_TIMEOUT_MS) ++feedback_epoch;
+  motor_yaw_info.rotor_angle = angle;
+  motor_yaw_info.rotor_speed = (int16_t)((data[2] << 8) | data[3]);
+  motor_yaw_info.torque_current = (int16_t)((data[4] << 8) | data[5]);
+  motor_yaw_info.temp = data[6];
+  feedback_tick = now;
+  feedback_seen = 1U;
+}
+
+uint8_t gm6020_get_feedback(moto_info_t *info, uint32_t *epoch)
+{
+  uint32_t mask = __get_PRIMASK();
+  uint8_t valid;
+  __disable_irq();
+  if (info) *info = motor_yaw_info;
+  if (epoch) *epoch = feedback_epoch;
+  valid = (uint8_t)(feedback_seen && (uint32_t)(HAL_GetTick()-feedback_tick) < GM6020_FEEDBACK_TIMEOUT_MS);
+  __set_PRIMASK(mask);
+  return valid;
+}
  
 void can_filter_init(void)//筛选器配置
 {
@@ -40,13 +73,7 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
       break;
 
     can_cnt++;
-    if (rx_header.StdId == 0x208)
-    {
-      motor_yaw_info.rotor_angle    = (uint16_t)((rx_data[0] << 8) | rx_data[1]);
-      motor_yaw_info.rotor_speed    = (int16_t)((rx_data[2] << 8) | rx_data[3]);
-      motor_yaw_info.torque_current = (int16_t)((rx_data[4] << 8) | rx_data[5]);
-      motor_yaw_info.temp           = rx_data[6];
-    }
+    gm6020_accept_feedback(hcan, &rx_header, rx_data);
   }
 }
 
@@ -56,6 +83,10 @@ void set_GM6020_motor_voltage(CAN_HandleTypeDef* hcan,int16_t v1)
   uint8_t             tx_data[8] = {0};
   uint32_t            tx_mailbox = 0;
   uint32_t            start_tick = HAL_GetTick();
+
+  if (!gm6020_get_feedback(0, 0)) v1 = 0;
+  if (v1 > GM6020_VOLTAGE_LIMIT) v1 = GM6020_VOLTAGE_LIMIT;
+  if (v1 < -GM6020_VOLTAGE_LIMIT) v1 = -GM6020_VOLTAGE_LIMIT;
     
   tx_header.StdId = 0x1FF;
   tx_header.IDE   = CAN_ID_STD;
@@ -74,8 +105,13 @@ void set_GM6020_motor_voltage(CAN_HandleTypeDef* hcan,int16_t v1)
     }
   }
 
-  while (HAL_CAN_AddTxMessage(hcan, &tx_header, tx_data, &tx_mailbox) != HAL_OK)
+  for (;;)
   {
+    /* Recheck after mailbox waiting and before every retry. */
+    if (!gm6020_get_feedback(0, 0)) v1 = 0;
+    tx_data[6] = (uint8_t)((uint16_t)v1 >> 8);
+    tx_data[7] = (uint8_t)v1;
+    if (HAL_CAN_AddTxMessage(hcan, &tx_header, tx_data, &tx_mailbox) == HAL_OK) break;
     if ((HAL_GetTick() - start_tick) >= GM6020_CAN_TX_TIMEOUT_MS)
     {
       g_6020_tx_drop_count++;

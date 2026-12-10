@@ -1,0 +1,93 @@
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include <limits.h>
+#include "bsp_can.h"
+#include "6020_pid.h"
+#include "chassis_can.h"
+
+extern pid_struct_t gimbal_yaw_speed_pid, gimbal_yaw_angle_pid;
+void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *);
+CAN_HandleTypeDef hcan1={CAN1};
+uint32_t host_primask, tick=1000, mailbox_wait, failed_sends;
+static uint8_t pending, packet[8];
+static uint32_t fifo;
+static CAN_RxHeaderTypeDef header;
+static int16_t sent;
+uint32_t HAL_GetTick(void) { return tick; }
+int HAL_CAN_ConfigFilter(CAN_HandleTypeDef *h,CAN_FilterTypeDef *f) { (void)h;(void)f;return HAL_OK; }
+uint32_t HAL_CAN_GetRxFifoFillLevel(CAN_HandleTypeDef *h,uint32_t f) { (void)h;return pending && f==fifo; }
+int HAL_CAN_GetRxMessage(CAN_HandleTypeDef *h,uint32_t f,CAN_RxHeaderTypeDef *r,uint8_t *b) {
+ (void)h;(void)f;*r=header;memcpy(b,packet,8);pending=0;return HAL_OK;
+}
+uint32_t HAL_CAN_GetTxMailboxesFreeLevel(CAN_HandleTypeDef *h) {
+ (void)h;if(mailbox_wait){mailbox_wait--;tick++;return 0;}return 1;
+}
+int HAL_CAN_AddTxMessage(CAN_HandleTypeDef *h,CAN_TxHeaderTypeDef *r,uint8_t *b,uint32_t *m) {
+ (void)h;(void)m;assert(r->StdId==0x1ff && r->DLC==8);
+ if(failed_sends){failed_sends--;tick++;return 1;}
+ sent=(int16_t)((b[6]<<8)|b[7]);return HAL_OK;
+}
+void lift_can_parse_xv2_feedback(uint32_t id,const uint8_t *p,uint8_t n) { (void)id;(void)p;(void)n; }
+static void receive(unsigned f,unsigned angle) {
+ fifo=f;pending=1;packet[0]=(uint8_t)(angle>>8);packet[1]=(uint8_t)angle;
+ if(f==0)HAL_CAN_RxFifo0MsgPendingCallback(&hcan1);else chassis_can_rx_fifo1_callback(&hcan1);
+}
+static void valid(unsigned f,unsigned angle) {
+ header=(CAN_RxHeaderTypeDef){0};header.StdId=0x208;header.DLC=8;receive(f,angle);
+}
+#ifndef HOST_TASK_TEST
+int main(int argc,char **argv) {
+ const char *mode=argc>1?argv[1]:"clamp";moto_info_t info;uint32_t epoch,after;
+ assert(!gm6020_get_feedback(&info,&epoch));
+ set_GM6020_motor_voltage(&hcan1,20000);assert(sent==0);
+ gimbal_PID_init();gimbal_goto_30deg();assert(!gimbal_update(0,0));
+ valid(0,1000);assert(gm6020_get_feedback(&info,&epoch) && info.rotor_angle==1000);
+ if(!strcmp(mode,"clamp")) {
+   int values[]={INT16_MIN,-30000,-25000,-123,0,123,25000,30000,INT16_MAX};unsigned i;
+   for(i=0;i<sizeof(values)/sizeof(values[0]);i++) {
+     int expected=values[i]>25000?25000:values[i]<-25000?-25000:values[i];
+     set_GM6020_motor_voltage(&hcan1,(int16_t)values[i]);assert(sent==expected);
+   }
+   assert(gimbal_yaw_speed_pid.out_max==25000);
+   assert(pid_calc(&gimbal_yaw_speed_pid,10000,-10000)==25000);
+   assert(pid_calc(&gimbal_yaw_speed_pid,-10000,10000)==-25000);
+ } else if(!strcmp(mode,"deadline")) {
+   tick+=99;assert(gm6020_get_feedback(0,0));set_GM6020_motor_voltage(&hcan1,123);assert(sent==123);
+   tick++;assert(!gm6020_get_feedback(0,0));set_GM6020_motor_voltage(&hcan1,123);assert(sent==0);
+ } else if(!strcmp(mode,"mailbox")) {
+   tick+=99;mailbox_wait=1;set_GM6020_motor_voltage(&hcan1,123);assert(sent==0);
+ } else if(!strcmp(mode,"retry")) {
+   tick+=99;failed_sends=1;set_GM6020_motor_voltage(&hcan1,123);assert(sent==0);
+ } else if(!strcmp(mode,"resume")) {
+   gimbal_goto_30deg();assert(gimbal_update(1000,0)!=0);
+   tick+=100;assert(!gimbal_update(1000,0));assert(!gimbal_is_target_reached(683,0));
+   valid(0,1000);assert(!gimbal_update(1000,0));
+   gimbal_goto_30deg();assert(gimbal_update(1000,0)!=0);
+ } else if(!strcmp(mode,"gap")) {
+   gimbal_goto_30deg();tick+=100;valid(1,1000);
+   assert(gm6020_get_feedback(0,&after) && after!=epoch);
+   assert(!gimbal_update(1000,0));gimbal_goto_30deg();assert(gimbal_update(1000,0)!=0);
+ } else if(!strcmp(mode,"fifo1")) {
+   tick+=99;valid(1,4096);assert(gm6020_get_feedback(&info,&after));assert(info.rotor_angle==4096 && epoch==after);
+   tick+=99;assert(gm6020_get_feedback(0,0));
+ } else if(!strcmp(mode,"invalid")) {
+   unsigned f,k;for(f=0;f<2;f++)for(k=0;k<5;k++) {
+     tick+=99;header=(CAN_RxHeaderTypeDef){0};header.StdId=0x208;header.DLC=8;
+     if(k==0)header.DLC=7;
+     if(k==1)header.RTR=CAN_RTR_REMOTE;
+     if(k==2)header.IDE=CAN_ID_EXT;
+     if(k==3)header.StdId=0x209;
+     receive(f,k==4?8192:1000);tick++;assert(!gm6020_get_feedback(0,0));valid(0,1000);
+   }
+ } else if(!strcmp(mode,"wrap")) {
+   tick=UINT32_MAX-50;valid(0,1000);tick=48;assert(gm6020_get_feedback(0,0));tick=49;assert(!gm6020_get_feedback(0,0));
+ } else if(!strcmp(mode,"irq")) {
+   host_primask=1;assert(gm6020_get_feedback(0,0));assert(host_primask==1);
+   host_primask=0;assert(gm6020_get_feedback(0,0));assert(host_primask==0);
+ } else assert(!"unknown scenario");
+ puts(mode);return 0;
+}
+#else
+#include "tower_test.inc"
+#endif

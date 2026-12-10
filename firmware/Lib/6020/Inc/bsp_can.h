@@ -19,6 +19,16 @@ typedef struct
 extern volatile moto_info_t motor_yaw_info;
 extern volatile uint16_t can_cnt;
 extern volatile uint16_t g_6020_tx_drop_count;  /* 0x1FF 命令超时丢弃计数(诊断) */
+
+#define GM6020_VOLTAGE_LIMIT 25000
+#define GM6020_FEEDBACK_TIMEOUT_MS 100U
+/* Both CAN FIFOs use this validator. Only CAN1 standard DATA 0x208/DLC8,
+ * encoder 0..8191, refreshes the feedback deadline. ISR context only. */
+void gm6020_accept_feedback(CAN_HandleTypeDef *hcan, const CAN_RxHeaderTypeDef *header,
+                            const uint8_t data[8]);
+/* Atomic snapshot, optional outputs. False before first feedback or at >=100ms.
+ * epoch changes after a gap even if fresh feedback returns before task polling. */
+uint8_t gm6020_get_feedback(moto_info_t *info, uint32_t *epoch);
  
 void can_filter_init(void);
 void set_GM6020_motor_voltage(CAN_HandleTypeDef* hcan,int16_t v1);

@@ -6,7 +6,7 @@
 #define GIMBAL_SPEED_KI 0.0f /* SPEED环KI；输出单位速度环为电压协议值、角度环为RPM */
 #define GIMBAL_SPEED_KD 0.2f /* SPEED环KD；输出单位速度环为电压协议值、角度环为RPM */
 #define GIMBAL_SPEED_I_MAX 0.0f /* SPEED环I_MAX；输出单位速度环为电压协议值、角度环为RPM */
-#define GIMBAL_SPEED_OUT_MAX 30000.0f /* SPEED环OUT_MAX；输出单位速度环为电压协议值、角度环为RPM */
+#define GIMBAL_SPEED_OUT_MAX 25000.0f /* GM6020 CAN voltage protocol limit */
 #define GIMBAL_ANGLE_KP 8.0f /* ANGLE环KP；输出单位速度环为电压协议值、角度环为RPM */
 #define GIMBAL_ANGLE_KI 0.0f /* ANGLE环KI；输出单位速度环为电压协议值、角度环为RPM */
 #define GIMBAL_ANGLE_KD 0.5f /* ANGLE环KD；输出单位速度环为电压协议值、角度环为RPM */
@@ -15,6 +15,7 @@
 /* ===== 参数区结束；以下为接口依赖和实现 ===== */
 
 #include "6020_pid.h"
+#include "bsp_can.h"
  
 pid_struct_t gimbal_yaw_speed_pid;
 pid_struct_t gimbal_yaw_angle_pid;
@@ -84,6 +85,8 @@ typedef enum
 
 static float gimbal_target_cnt = 0.0f; /* 当前目标，单位：有符号 encoder count */
 static gimbal_dir_mode_t gimbal_dir_mode = GIMBAL_DIR_AUTO;
+static uint8_t gimbal_goal_armed;
+static uint32_t gimbal_feedback_epoch;
 
 static float wrap_encoder_err(float err)
 {
@@ -128,17 +131,22 @@ void gimbal_PID_init(void)
   pid_init(&gimbal_yaw_angle_pid, GIMBAL_ANGLE_KP, GIMBAL_ANGLE_KI, GIMBAL_ANGLE_KD, GIMBAL_ANGLE_I_MAX, GIMBAL_ANGLE_OUT_MAX);
     gimbal_target_cnt = 0.0f;
     gimbal_dir_mode = GIMBAL_DIR_AUTO;
+    gimbal_goal_armed = 0U;
 }
 
 /* ---------- 目标设定函数 ---------- */
-void gimbal_goto_zero(void)      { gimbal_target_cnt = DEG_TO_CNT(  0.0f); gimbal_dir_mode = GIMBAL_DIR_AUTO; }
-void gimbal_goto_angle(float deg){ gimbal_target_cnt = DEG_TO_CNT(   deg); gimbal_dir_mode = GIMBAL_DIR_AUTO; }
-void gimbal_goto_30deg(void)     { gimbal_target_cnt = DEG_TO_CNT( 30.0f); gimbal_dir_mode = GIMBAL_DIR_AUTO; }
-void gimbal_goto_60deg(void)     { gimbal_target_cnt = DEG_TO_CNT( 60.0f); gimbal_dir_mode = GIMBAL_DIR_AUTO; }
-void gimbal_goto_neg150deg(void) { gimbal_target_cnt = DEG_TO_CNT(-150.0f); gimbal_dir_mode = GIMBAL_DIR_AUTO; }
+void gimbal_goto_angle(float deg){
+  gimbal_target_cnt = DEG_TO_CNT(deg); gimbal_dir_mode = GIMBAL_DIR_AUTO;
+  pid_reset(&gimbal_yaw_speed_pid); pid_reset(&gimbal_yaw_angle_pid);
+  gimbal_goal_armed = gm6020_get_feedback(0, &gimbal_feedback_epoch);
+}
+void gimbal_goto_zero(void)      { gimbal_goto_angle(0.0f); }
+void gimbal_goto_30deg(void)     { gimbal_goto_angle(30.0f); }
+void gimbal_goto_60deg(void)     { gimbal_goto_angle(60.0f); }
+void gimbal_goto_neg150deg(void) { gimbal_goto_angle(-150.0f); }
 void gimbal_goto_neg150deg_reverse(void)
 {
-  gimbal_target_cnt = DEG_TO_CNT(-150.0f);
+  gimbal_goto_angle(-150.0f);
   gimbal_dir_mode = GIMBAL_DIR_FORCE_NEG;
 }
 
@@ -165,6 +173,12 @@ void gimbal_step_to_neg150deg(void)
 /* ---------- 主循环调用：输入当前角度和转速，返回电压指令 ---------- */
 int16_t gimbal_update(uint16_t raw_angle, int16_t raw_speed)
 {
+  uint32_t epoch;
+  if (!gm6020_get_feedback(0, &epoch) || epoch != gimbal_feedback_epoch || !gimbal_goal_armed) {
+    gimbal_goal_armed = 0U;
+    pid_reset(&gimbal_yaw_speed_pid); pid_reset(&gimbal_yaw_angle_pid);
+    return 0;
+  }
   float angle_fdb = (float)raw_angle;
   if (angle_fdb > 4095.0f) angle_fdb -= 8192.0f;
 
@@ -181,6 +195,11 @@ int16_t gimbal_update(uint16_t raw_angle, int16_t raw_speed)
 
 uint8_t gimbal_is_target_reached(uint16_t raw_angle, int16_t raw_speed)
 {
+    uint32_t epoch;
+    if (!gm6020_get_feedback(0, &epoch) || epoch != gimbal_feedback_epoch || !gimbal_goal_armed) {
+      gimbal_goal_armed = 0U;
+      return 0U;
+    }
     float angle_fdb = (float)raw_angle;
     if (angle_fdb > 4095.0f) angle_fdb -= 8192.0f;
     float err = wrap_encoder_err(gimbal_target_cnt - angle_fdb);

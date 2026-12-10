@@ -259,10 +259,7 @@ void chassis_can_rx_fifo1_callback(CAN_HandleTypeDef *hcan)
 			if (rx_header.StdId == 0x208U)
 			{
 				/* 6020 反馈回退: 若滤波器意外把 0x208 送到了 FIFO1, 这里同样解析, 保证锁位有反馈 */
-				motor_yaw_info.rotor_angle    = (uint16_t)((rx_data[0] << 8) | rx_data[1]);
-				motor_yaw_info.rotor_speed    = (int16_t)((rx_data[2] << 8) | rx_data[3]);
-				motor_yaw_info.torque_current = (int16_t)((rx_data[4] << 8) | rx_data[5]);
-				motor_yaw_info.temp           = rx_data[6];
+				gm6020_accept_feedback(hcan, &rx_header, rx_data);
 			}
 			else if (rx_header.StdId >= 0x201U && rx_header.StdId <= 0x204U)
 			{

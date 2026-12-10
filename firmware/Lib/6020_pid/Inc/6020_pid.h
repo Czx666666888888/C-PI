@@ -35,6 +35,8 @@ float pid_calc(pid_struct_t *pid, float ref, float fdb);
 void pid_reset(pid_struct_t *pid);
 
 void    gimbal_goto_zero(void);
+/* Explicit one-shot target. Requires fresh CAN feedback; a feedback gap cancels
+ * the target. Fresh data alone cannot rearm it; submit a new target after recovery. */
 void    gimbal_goto_angle(float deg);    /* 通用: 转到任意角度(°) */
 void    gimbal_goto_30deg(void);
 void    gimbal_goto_60deg(void);
