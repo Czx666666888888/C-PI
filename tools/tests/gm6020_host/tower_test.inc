@@ -1,6 +1,7 @@
 /* Compile and execute the real StartTask06 body under both compile switches. */
 #include <setjmp.h>
 #include "pi_link.h"
+#include "robot_control_config.h"
 #define CRSF_CH_CENTER 992
 #define taskENTER_CRITICAL() ((void)0)
 #define taskEXIT_CRITICAL() ((void)0)
@@ -25,7 +26,10 @@ static void X_V2_Vel_Control(unsigned a,unsigned b,unsigned c,float d,bool e) {
 }
 static void SG90_SetAngle(int16_t angle) { (void)angle; }
 static void osDelay(unsigned ms) {
-#if CPI_OPS_NAV_ENABLE
+#if CPI_GM6020_POSITION_TEST
+ if(cycle==1 || cycle==5)assert(sent!=0);
+ else assert(sent==0);
+#elif CPI_OPS_NAV_ENABLE
  assert(sent==0);
 #else
  if(cycle==1 || cycle==5)assert(sent!=0);
@@ -35,6 +39,9 @@ static void osDelay(unsigned ms) {
  tick+=ms;
  if(cycle==2) { tick+=100;if(hidden_gap)valid(0,2000); }
  else if(cycle>=3)valid(0,2000);
+#if CPI_GM6020_POSITION_TEST
+ if(cycle==1 || cycle==5)assert(gimbal_test_move_to(90,500));
+#endif
 }
 #include "tower_actual.inc"
 int main(int argc,char **argv) {

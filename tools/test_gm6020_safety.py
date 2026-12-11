@@ -14,6 +14,7 @@ if not gcc:
 exe = out / ('gm6020.exe' if sys.platform == 'win32' else 'gm6020')
 includes = [stub] + [root / 'firmware/Lib' / name / 'Inc'
                      for name in ('6020', '6020_pid', 'chassis_can', 'Lift')]
+includes += [root / 'firmware/Core/Inc']
 sources = [stub / 'harness.c'] + [root / 'firmware/Lib' / name / 'Src' / file
            for name, file in [('6020', 'bsp_can.c'), ('6020_pid', '6020_pid.c'), ('chassis_can', 'chassis_can.c')]]
 command = [gcc, '-std=c99', '-Wall', '-Wextra', '-Wno-unused-function']
@@ -40,3 +41,30 @@ for ops in (0, 1):
     subprocess.run([str(task_exe)], check=True)
     if ops == 0:
         subprocess.run([str(task_exe), 'gap-before-poll'], check=True)
+
+for enabled in (0, 1):
+    test_exe = out / f'position_{enabled}.exe'
+    subprocess.run(command + ['-DHOST_POSITION_TEST', f'-DCPI_GM6020_POSITION_TEST={enabled}']
+                   + list(map(str, sources)) + ['-o', str(test_exe)], check=True)
+    for scenario in (('move', 'invalid', 'prekey', 'stop_pending', 'stale', 'gap', 'timeout', 'wrap', 'stop')
+                     if enabled else ('disabled',)):
+        subprocess.run([str(test_exe), scenario], check=True)
+
+test_task_exe = out / 'tower_position.exe'
+subprocess.run(task_command + ['-DCPI_OPS_NAV_ENABLE=1', '-DCPI_GM6020_POSITION_TEST=1']
+               + list(map(str, sources)) + ['-o', str(test_task_exe)], check=True)
+subprocess.run([str(test_task_exe)], check=True)
+subprocess.run([str(test_task_exe), 'gap-before-poll'], check=True)
+
+# Check the actual boot selection: switch=0 retains the original OPS route;
+# switch=1 queues neither that route nor a timed chassis move.
+boot = (root / 'firmware/Core/Src/main.c').read_text(encoding='utf-8-sig')
+selection = boot.split('/* USER CODE END 2 */', 1)[1].split('/* Call init function', 1)[0]
+for enabled in (0, 1):
+    result = subprocess.run([gcc, '-E', '-P', '-x', 'c', '-I', str(root / 'firmware/Core/Inc'),
+                             f'-DCPI_GM6020_POSITION_TEST={enabled}', '-'],
+                            input='#include "robot_control_config.h"\n' + selection,
+                            text=True, capture_output=True, check=True).stdout
+    assert result.count('ops_nav_test_route()') == (0 if enabled else 1), result
+    assert 'chassis_forward_for(' not in result, result
+print('PASS: both boot selections preserve exclusive motion ownership')

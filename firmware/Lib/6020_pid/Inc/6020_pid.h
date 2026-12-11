@@ -50,5 +50,36 @@ void    gimbal_step_to_neg150deg(void);
 
 int16_t gimbal_update(uint16_t raw_angle, int16_t raw_speed);
 uint8_t gimbal_is_target_reached(uint16_t raw_angle, int16_t raw_speed);
+
+typedef enum {
+  GM6020_TEST_DISABLED=0, GM6020_TEST_IDLE, GM6020_TEST_RUNNING,
+  GM6020_TEST_REACHED, GM6020_TEST_STOPPED, GM6020_TEST_NO_FEEDBACK,
+  GM6020_TEST_TIMEOUT, GM6020_TEST_BAD_REQUEST
+} gm6020_test_state_t;
+typedef struct {
+  float angle_deg;         /* Absolute encoder angle, -180..180, shortest path. */
+  uint32_t timeout_ms;     /* 500..30000ms, includes settling. */
+  uint32_t command;        /* 1=move, 2=stop. Write request_id LAST. */
+  uint32_t request_id;
+} gm6020_test_command_t;
+typedef struct {
+  uint32_t state, ack_id, elapsed_ms;
+  float target_deg, feedback_deg;
+  int16_t speed_rpm, voltage_cmd;
+  uint16_t raw_angle;
+  uint8_t feedback_valid;
+} gm6020_test_debug_t;
+extern volatile gm6020_test_command_t g_gm6020_test_command;
+extern volatile gm6020_test_debug_t g_gm6020_test;
+/* Nonblocking task-context APIs, test switch only, after KEY/task init.
+ * move returns request ID (queue accepted), 0=disabled/busy/bad/stale feedback.
+ * Check ack_id and state; REACHED ends motion (no indefinite position hold).
+ * Stop can supersede a queued/running request. Recovery never resumes a goal. */
+uint32_t gimbal_test_move_to(float angle_deg, uint32_t timeout_ms);
+uint32_t gimbal_test_stop(void);
+/* Owner: existing StartTask06 only. init disarms pre-KEY mailbox requests.
+ * step returns voltage for the existing guarded CAN send; no extra motor writer. */
+void gimbal_test_init(void);
+int16_t gimbal_test_step(uint32_t now);
  
 #endif // __PID_H_

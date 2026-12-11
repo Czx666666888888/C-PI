@@ -186,7 +186,9 @@ int main(void)
   chassis_can_filter_init();                                /* Chassis/lift motors: filter bank 1 → FIFO1 */
   /* CAN Start / ActivateNotification 已移至 Chassis_Task 开头（FreeRTOS 启动后执行）*/
   gimbal_PID_init();                                        /* GM6020 云台 PID 初始化 */
+#if !CPI_GM6020_POSITION_TEST
   SG90_Init();                                              /* SG90 夹爪舵机初始化 (TIM1_CH1, PE9, 50Hz) */
+#endif
   OLED_Init();                                              /* 2.42吋 OLED 初始化 (PF1/PF0 软件 I2C) */
   init_vrefint_reciprocal();                                /* ADC 内部基准电压校准 */
   ist8310_init_status = ist8310_init();                     /* IST8310 磁力计初始化 (I2C3, DRDY PG3), 保存返回值 */
@@ -195,7 +197,9 @@ int main(void)
 #endif
   /* USER CODE END 2 */
 
-#if CPI_CHASSIS_STRAIGHT_TEST
+#if CPI_GM6020_POSITION_TEST
+  /* Test task waits for an explicit angle command; original KEY gate retained. */
+#elif CPI_CHASSIS_STRAIGHT_TEST
   /* 非阻塞提交一次：底盘/OPS就绪后前进，定时和航向保持在chassis.c中执行。
    * 后退/左移/右移改用chassis_backward_for/left_for/right_for，不同时提交多个动作。 */
   (void)chassis_forward_for(BOOT_STRAIGHT_SPEED_MPS, BOOT_STRAIGHT_DURATION_MS);

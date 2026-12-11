@@ -435,6 +435,12 @@ void StartTask02(void const * argument)
   HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING);
   HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO1_MSG_PENDING);
 
+#if CPI_GM6020_POSITION_TEST
+  /* CAN RX remains available to GM6020. Do not enable/update chassis motors. */
+  g_chassis_ready = 0U;
+  for (;;) { osDelay(TASK_CHASSIS_PERIOD_MS); }
+#else
+
   uint32_t heartbeat_cnt = 0U;
   uint32_t diag_cnt = 0U;
   extern uint32_t g_chassis_can_tx_drop_count;
@@ -547,6 +553,7 @@ void StartTask02(void const * argument)
 
     osDelay(TASK_CHASSIS_PERIOD_MS);
   }
+#endif /* CPI_GM6020_POSITION_TEST */
   /* USER CODE END StartTask02 */
 }
 
@@ -578,7 +585,15 @@ void StartTask03(void const * argument)
 void StartTask04(void const * argument)
 {
   /* USER CODE BEGIN StartTask04 */
-#if CPI_CHASSIS_STRAIGHT_TEST
+#if CPI_GM6020_POSITION_TEST
+  g_control_mode = CONTROL_MODE_AUTO;
+  for (;;)
+  {
+    OPS_UART_ServiceReceive();
+    (void)ops_nav_receive_pose(HAL_GetTick()); /* Diagnostics only: no goal consumer. */
+    osDelay(TASK_NAV_PERIOD_MS);
+  }
+#elif CPI_CHASSIS_STRAIGHT_TEST
   /* 独占目标写入：本分支只取OPS航向，不执行OPS导航或历史遥控/颜色底盘动作。 */
   g_control_mode = CONTROL_MODE_AUTO;
   g_tower_mode_active = 0U;
@@ -774,7 +789,16 @@ void StartTask05(void const * argument)
 void StartTask06(void const * argument)
 {
   /* USER CODE BEGIN StartTask06 */
-#if CPI_OPS_NAV_ENABLE
+#if CPI_GM6020_POSITION_TEST
+  g_tower_mode_active = 0U;
+  gimbal_test_init(); /* Scheduler starts only after the physical KEY gate. */
+  for (;;)
+  {
+    g_6020_voltage_cmd = gimbal_test_step(HAL_GetTick());
+    set_GM6020_motor_voltage(&hcan1, g_6020_voltage_cmd);
+    osDelay(TASK_TOWER_PERIOD_MS);
+  }
+#elif CPI_OPS_NAV_ENABLE
   /* Commissioning: CRSF and colour-triggered actuator actions are disabled.
      No competing chassis writer; keep tower rotation commanded off. */
   for (;;)

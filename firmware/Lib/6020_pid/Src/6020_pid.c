@@ -16,6 +16,9 @@
 
 #include "6020_pid.h"
 #include "bsp_can.h"
+#include "robot_control_config.h"
+#include "FreeRTOS.h"
+#include "task.h"
  
 pid_struct_t gimbal_yaw_speed_pid;
 pid_struct_t gimbal_yaw_angle_pid;
@@ -211,4 +214,91 @@ uint8_t gimbal_is_target_reached(uint16_t raw_angle, int16_t raw_speed)
       return 1U;
     }
     return 0U;
+}
+
+/* KEY-gated commissioning mailbox. Only StartTask06 consumes/updates the PID. */
+volatile gm6020_test_command_t g_gm6020_test_command = {0.0f,10000U,0U,0U};
+volatile gm6020_test_debug_t g_gm6020_test;
+static uint8_t test_ready, test_settling;
+static uint32_t test_started, test_settle_at, test_timeout, test_epoch;
+static uint8_t test_request_valid(float angle, uint32_t timeout) {
+  return (uint8_t)(angle==angle && angle>=-180.0f && angle<=180.0f &&
+                  timeout>=500U && timeout<=30000U);
+}
+static void test_finish(gm6020_test_state_t state) {
+  gimbal_goal_armed=0U; test_settling=0U;
+  pid_reset(&gimbal_yaw_angle_pid); pid_reset(&gimbal_yaw_speed_pid);
+  g_gm6020_test.state=(uint32_t)state; g_gm6020_test.voltage_cmd=0;
+}
+void gimbal_test_init(void) {
+  test_ready=(uint8_t)(CPI_GM6020_POSITION_TEST!=0);
+  g_gm6020_test.ack_id=g_gm6020_test_command.request_id;
+  g_gm6020_test.elapsed_ms=0U;
+  test_finish(test_ready?GM6020_TEST_IDLE:GM6020_TEST_DISABLED);
+}
+static uint32_t test_submit(float angle, uint32_t timeout, uint32_t command) {
+  uint32_t id=0U;
+  taskENTER_CRITICAL();
+  if (CPI_GM6020_POSITION_TEST && test_ready && (command==2U ||
+      (test_request_valid(angle,timeout) && gm6020_get_feedback(0,0) &&
+       g_gm6020_test.state!=GM6020_TEST_RUNNING &&
+       g_gm6020_test_command.request_id==g_gm6020_test.ack_id))) {
+    g_gm6020_test_command.angle_deg=angle;
+    g_gm6020_test_command.timeout_ms=timeout;
+    g_gm6020_test_command.command=command;
+    id=g_gm6020_test_command.request_id+1U; if (!id) id=1U;
+    __DMB(); g_gm6020_test_command.request_id=id;
+  }
+  taskEXIT_CRITICAL();
+  return id;
+}
+uint32_t gimbal_test_move_to(float angle, uint32_t timeout) { return test_submit(angle,timeout,1U); }
+uint32_t gimbal_test_stop(void) { return test_submit(0.0f,10000U,2U); }
+int16_t gimbal_test_step(uint32_t now) {
+  gm6020_test_command_t request;
+  moto_info_t feedback;
+  uint32_t epoch, id;
+  uint8_t valid;
+  int16_t voltage=0;
+  if (!CPI_GM6020_POSITION_TEST || !test_ready) {
+    test_finish(GM6020_TEST_DISABLED); return 0;
+  }
+  valid=gm6020_get_feedback(&feedback,&epoch);
+  g_gm6020_test.feedback_valid=valid;
+  g_gm6020_test.raw_angle=feedback.rotor_angle;
+  g_gm6020_test.feedback_deg=(float)feedback.rotor_angle*360.0f/8192.0f;
+  g_gm6020_test.speed_rpm=feedback.rotor_speed;
+  id=g_gm6020_test_command.request_id;
+  if (id!=g_gm6020_test.ack_id) {
+    __DMB(); request=g_gm6020_test_command; __DMB();
+    if (id==g_gm6020_test_command.request_id) {
+      g_gm6020_test.ack_id=id;
+      g_gm6020_test.elapsed_ms=0U;
+      test_finish(GM6020_TEST_STOPPED);
+      if (request.command==2U) return 0;
+      if (request.command!=1U || !test_request_valid(request.angle_deg,request.timeout_ms)) {
+        test_finish(GM6020_TEST_BAD_REQUEST); return 0;
+      }
+      if (!valid) { test_finish(GM6020_TEST_NO_FEEDBACK); return 0; }
+      gimbal_goto_angle(request.angle_deg);
+      if (!gimbal_goal_armed || gimbal_feedback_epoch!=epoch) {
+        test_finish(GM6020_TEST_NO_FEEDBACK); return 0;
+      }
+      test_started=now; test_timeout=request.timeout_ms; test_epoch=epoch;
+      g_gm6020_test.target_deg=request.angle_deg;
+      g_gm6020_test.state=GM6020_TEST_RUNNING;
+    }
+  }
+  if (g_gm6020_test.state!=GM6020_TEST_RUNNING) return 0;
+  g_gm6020_test.elapsed_ms=(uint32_t)(now-test_started);
+  if (!valid || epoch!=test_epoch) { test_finish(GM6020_TEST_NO_FEEDBACK); return 0; }
+  if (g_gm6020_test.elapsed_ms>=test_timeout) { test_finish(GM6020_TEST_TIMEOUT); return 0; }
+  voltage=gimbal_update(feedback.rotor_angle,feedback.rotor_speed);
+  if (!gimbal_goal_armed) { test_finish(GM6020_TEST_NO_FEEDBACK); return 0; }
+  if (gimbal_is_target_reached(feedback.rotor_angle,feedback.rotor_speed)) {
+    if (!test_settling) { test_settling=1U; test_settle_at=now; }
+    if ((uint32_t)(now-test_settle_at)>=200U) { test_finish(GM6020_TEST_REACHED); return 0; }
+  } else test_settling=0U;
+  g_gm6020_test.voltage_cmd=voltage;
+  return voltage;
 }

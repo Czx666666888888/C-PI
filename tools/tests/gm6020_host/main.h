@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #define __IO volatile
+#define __DMB() ((void)0)
 #include "stm32f4xx_hal_can.h"
 uint32_t HAL_GetTick(void);
 extern uint32_t host_primask;

@@ -36,7 +36,9 @@ static void receive(unsigned f,unsigned angle) {
 static void valid(unsigned f,unsigned angle) {
  header=(CAN_RxHeaderTypeDef){0};header.StdId=0x208;header.DLC=8;receive(f,angle);
 }
-#ifndef HOST_TASK_TEST
+#if defined(HOST_POSITION_TEST)
+#include "position_test.inc"
+#elif !defined(HOST_TASK_TEST)
 int main(int argc,char **argv) {
  const char *mode=argc>1?argv[1]:"clamp";moto_info_t info;uint32_t epoch,after;
  assert(!gm6020_get_feedback(&info,&epoch));
