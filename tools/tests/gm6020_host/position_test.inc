@@ -33,11 +33,33 @@ int main(int argc,char **argv) {
    assert(gimbal_test_step(tick)!=0);assert(g_gm6020_test.ack_id==id);
    assert(g_gm6020_test.state==GM6020_TEST_RUNNING);
    assert(!gimbal_test_move_to(30,10000));
-   if(!strcmp(mode,"move")) {
+   if(!strcmp(mode,"move") || !strcmp(mode,"hold_stop") || !strcmp(mode,"hold_loss") ||
+      !strcmp(mode,"hold_timeout")) {
      assert(g_gm6020_test.target_deg==90 && g_gm6020_test.raw_angle==1000);
      for(i=0;i<5;i++){test_tick(50,2048);assert(!gimbal_test_step(tick));}
      assert(g_gm6020_test.state==GM6020_TEST_REACHED);
-     test_tick(50,1000);assert(!gimbal_test_step(tick));
+     /* Remain settled beyond the original deadline, without cancelling hold. */
+     for(i=0;i<20;i++){test_tick(50,2048);assert(!gimbal_test_step(tick));}
+     assert(g_gm6020_test.state==GM6020_TEST_REACHED);
+     if(!strcmp(mode,"hold_stop")) {
+       assert(gimbal_test_stop());assert(!gimbal_test_step(tick));
+       test_tick(10,1000);assert(!gimbal_test_step(tick));
+       assert(g_gm6020_test.state==GM6020_TEST_STOPPED);
+     } else if(!strcmp(mode,"hold_loss")) {
+       tick+=100;assert(!gimbal_test_step(tick));
+       assert(g_gm6020_test.state==GM6020_TEST_NO_FEEDBACK);
+       valid(0,1000);assert(!gimbal_test_step(tick));
+     } else {
+       test_tick(50,1000);assert(gimbal_test_step(tick)!=0);
+       assert(g_gm6020_test.state==GM6020_TEST_RUNNING && g_gm6020_test.target_deg==90);
+       if(!strcmp(mode,"hold_timeout")) {
+         for(i=0;i<10;i++){test_tick(50,1000);(void)gimbal_test_step(tick);}
+         assert(g_gm6020_test.state==GM6020_TEST_TIMEOUT);
+       } else {
+         for(i=0;i<5;i++){test_tick(50,2048);assert(!gimbal_test_step(tick));}
+         assert(g_gm6020_test.state==GM6020_TEST_REACHED);
+       }
+     }
    } else if(!strcmp(mode,"stale") || !strcmp(mode,"gap")) {
      tick+=100;if(!strcmp(mode,"gap"))valid(0,1000);
      assert(!gimbal_test_step(tick));assert(g_gm6020_test.state==GM6020_TEST_NO_FEEDBACK);

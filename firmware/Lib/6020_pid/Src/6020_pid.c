@@ -258,7 +258,7 @@ int16_t gimbal_test_step(uint32_t now) {
   gm6020_test_command_t request;
   moto_info_t feedback;
   uint32_t epoch, id;
-  uint8_t valid;
+  uint8_t valid, reached;
   int16_t voltage=0;
   if (!CPI_GM6020_POSITION_TEST || !test_ready) {
     test_finish(GM6020_TEST_DISABLED); return 0;
@@ -289,15 +289,27 @@ int16_t gimbal_test_step(uint32_t now) {
       g_gm6020_test.state=GM6020_TEST_RUNNING;
     }
   }
-  if (g_gm6020_test.state!=GM6020_TEST_RUNNING) return 0;
-  g_gm6020_test.elapsed_ms=(uint32_t)(now-test_started);
+  if (g_gm6020_test.state!=GM6020_TEST_RUNNING && g_gm6020_test.state!=GM6020_TEST_REACHED) return 0;
   if (!valid || epoch!=test_epoch) { test_finish(GM6020_TEST_NO_FEEDBACK); return 0; }
-  if (g_gm6020_test.elapsed_ms>=test_timeout) { test_finish(GM6020_TEST_TIMEOUT); return 0; }
+  reached=gimbal_is_target_reached(feedback.rotor_angle,feedback.rotor_speed);
+  if (!gimbal_goal_armed) { test_finish(GM6020_TEST_NO_FEEDBACK); return 0; }
+  /* Settled hold has no overall deadline. A disturbance starts one bounded
+   * correction of the SAME absolute target, never a newly latched position. */
+  if (g_gm6020_test.state==GM6020_TEST_REACHED && !reached) {
+    test_started=now; test_settling=0U; g_gm6020_test.state=GM6020_TEST_RUNNING;
+  }
+  g_gm6020_test.elapsed_ms=g_gm6020_test.state==GM6020_TEST_REACHED?0U:(uint32_t)(now-test_started);
+  if (g_gm6020_test.state==GM6020_TEST_RUNNING && g_gm6020_test.elapsed_ms>=test_timeout) {
+    test_finish(GM6020_TEST_TIMEOUT); return 0;
+  }
   voltage=gimbal_update(feedback.rotor_angle,feedback.rotor_speed);
   if (!gimbal_goal_armed) { test_finish(GM6020_TEST_NO_FEEDBACK); return 0; }
-  if (gimbal_is_target_reached(feedback.rotor_angle,feedback.rotor_speed)) {
+  if (reached) {
     if (!test_settling) { test_settling=1U; test_settle_at=now; }
-    if ((uint32_t)(now-test_settle_at)>=200U) { test_finish(GM6020_TEST_REACHED); return 0; }
+    if ((uint32_t)(now-test_settle_at)>=200U) {
+      g_gm6020_test.state=GM6020_TEST_REACHED;
+      g_gm6020_test.elapsed_ms=0U;
+    }
   } else test_settling=0U;
   g_gm6020_test.voltage_cmd=voltage;
   return voltage;

@@ -58,7 +58,7 @@ typedef enum {
 } gm6020_test_state_t;
 typedef struct {
   float angle_deg;         /* Absolute encoder angle, -180..180, shortest path. */
-  uint32_t timeout_ms;     /* 500..30000ms, includes settling. */
+  uint32_t timeout_ms;     /* 500..30000ms per arrival/correction, includes settling. */
   uint32_t command;        /* 1=move, 2=stop. Write request_id LAST. */
   uint32_t request_id;
 } gm6020_test_command_t;
@@ -73,7 +73,8 @@ extern volatile gm6020_test_command_t g_gm6020_test_command;
 extern volatile gm6020_test_debug_t g_gm6020_test;
 /* Nonblocking task-context APIs, test switch only, after KEY/task init.
  * move returns request ID (queue accepted), 0=disabled/busy/bad/stale feedback.
- * Check ack_id and state; REACHED ends motion (no indefinite position hold).
+ * Check ack_id and state; REACHED means active position hold. A disturbance
+ * resumes RUNNING with a fresh bounded correction of the same target.
  * Stop can supersede a queued/running request. Recovery never resumes a goal. */
 uint32_t gimbal_test_move_to(float angle_deg, uint32_t timeout_ms);
 uint32_t gimbal_test_stop(void);
