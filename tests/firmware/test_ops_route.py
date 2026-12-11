@@ -13,12 +13,12 @@ class RouteTests(unittest.TestCase):
         nav.OpsNavigationTests.setUpClass()
         out=nav.ROOT/'.local/ops-navigation-tests'
         text=(nav.ROOT/'firmware/Core/Src/ops_navigation.c').read_text(encoding='utf-8')
-        values={'QRcode_X_M':'.02f','QRcode_Y_M':'0.0f',
-                'Catch_X_M_1':'.04f','Catch_Y_M_1':'0.0f','Catch_middle_rotate_Yaw':'90.0f',
-                'Catch_X_M_2':'.04f','Catch_Y_M_2':'.02f',
-                'Place_rotate_Yaw1':'90.0f','Place_X_M':'.02f','Place_Y_M':'.02f',
-                'Place_rotate_Yaw2':'90.0f','Stacking_X_M_1':'.02f','Stacking_Y_M_1':'0.0f',
-                'Stacking_middle_rotate_Yaw':'-90.0f','Stacking_X_M_2':'0.0f','Stacking_Y_M_2':'0.0f'}
+        values={'QRcode_X_MM':'20.00f','QRcode_Y_MM':'0.0f',
+                'Catch_X_MM_1':'40.00f','Catch_Y_MM_1':'0.0f','Catch_middle_rotate_Yaw':'90.0f',
+                'Catch_X_MM_2':'40.00f','Catch_Y_MM_2':'20.00f',
+                'Place_rotate_Yaw1':'90.0f','Place_X_MM':'20.00f','Place_Y_MM':'20.00f',
+                'Place_rotate_Yaw2':'90.0f','Stacking_X_MM_1':'20.00f','Stacking_Y_MM_1':'0.0f',
+                'Stacking_middle_rotate_Yaw':'-90.0f','Stacking_X_MM_2':'0.0f','Stacking_Y_MM_2':'0.0f'}
         for key,value in values.items():
             text=re.sub(r'(#define '+key+r')\s+[^\s]+',r'\g<1> '+value,text)
         (out/'route_fixture.c').write_text(text,encoding='utf-8')
@@ -154,7 +154,7 @@ class RouteTests(unittest.TestCase):
 
     def test_motion_timeout_and_key_timeout_abort(self):
         self.launch();self.step(220)
-        for t in range(230,10221,10):
+        for t in range(230,221+self.goal.timeout,10):
             self.feed(nav.packet(),t);self.step(t)
         self.assertEqual(self.state(),5)
         self.assertEqual(self.goal.request,1)

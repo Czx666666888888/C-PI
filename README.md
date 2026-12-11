@@ -1,3 +1,5 @@
+2026-12-12：OPS地图点位参数现按毫米填写（`_MM`），内部自动换算为米，实际目标位置保持不变；见[填写位置与验证](docs/ops_full_route_test.md#点位改为毫米填写2026-12-12)。未烧录，实机UNVERIFIED。
+
 2026-12-12：用户当前接线改为Pi GPIO UART→C板USART6（115200 8N1），OPS仍用USART1。
 固件默认已选UART6，USB保留为可选后端；[接线、配置及验证](docs/pi_uart6_20261212.md)。实机UNVERIFIED，未烧录。
 

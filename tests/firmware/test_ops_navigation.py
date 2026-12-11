@@ -47,6 +47,9 @@ class OpsNavigationTests(unittest.TestCase):
         out.mkdir(exist_ok=True)
         source = out / 'harness.c'
         source.write_text('''#include "ops_navigation.c"
+/* Navigation fixtures intentionally have no active Pi visual task. */
+void pi_link_get_control_target(pi_target_t *target) { memset(target,0,sizeof(*target)); }
+uint8_t pi_link_heartbeat_online(void) { return 0U; }
 void test_reset(void) {
  key_hold_x=0;key_hold_y=.10f;straight_axis=0;
  key_waiting=key_stable=0; key_at=key_stable_at=key_frames=key_request=key_rx_errors=0;

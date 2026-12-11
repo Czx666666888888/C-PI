@@ -1,9 +1,9 @@
 /* ===== 实际可调参数区：修改下面的值即可生效；保持现有初值 ===== */
 #define BOOT_STRAIGHT_SPEED_MPS 0.2f /* 四向定时动作速度大小，m/s；方向由所调函数决定 */
 #define BOOT_STRAIGHT_DURATION_MS 3000U /* 直行持续时间，ms；到时停车 */
-/* 当前OPS保持测试：绝对世界坐标X=0.10m、Y=0，起步航向保持。 */
-#define BOOT_HOLD_X_M -1.00f /* KEY保持目标X，m，世界+X向左 *///目前最新实测12.6，车头前进为负数
-#define BOOT_HOLD_Y_M 1.00f /* KEY保持目标Y，m，世界+Y前进 *///目前最新实测12.6，车头左侧为正数
+/* 预留KEY保持目标（mm）；当前启动分支未调用此组参数。 */
+#define BOOT_HOLD_X_MM -1000.0f /* KEY保持目标X，mm，世界+X向左 *///目前最新实测12.6，车头前进为负数
+#define BOOT_HOLD_Y_MM 1000.0f /* KEY保持目标Y，mm，世界+Y前进 *///目前最新实测12.6，车头左侧为正数
 #define BOOT_KEY_DEBOUNCE_MS 20 /* 启动按键消抖，ms */
 #define BOOT_SETTLE_MS 300 /* 启动等待，ms */
 #define CHASSIS_LOOP_DT_S      0.002f /* 底盘更新dt，s；与底盘任务周期同步 */

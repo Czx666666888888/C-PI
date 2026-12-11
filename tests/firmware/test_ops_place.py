@@ -14,8 +14,8 @@ class PlaceTests(unittest.TestCase):
         nav.OpsNavigationTests.setUpClass()
         out=nav.ROOT/'.local/ops-navigation-tests'
         source=(nav.ROOT/'firmware/Core/Src/ops_navigation.c').read_text(encoding='utf-8')
-        for key,value in {'Place_rotate_Yaw1':'90.0f','Place_X_M':'.03f',
-                          'Place_Y_M':'-.03f','Place_rotate_Yaw2':'90.0f'}.items():
+        for key,value in {'Place_rotate_Yaw1':'90.0f','Place_X_MM':'30.00f',
+                          'Place_Y_MM':'-30.00f','Place_rotate_Yaw2':'90.0f'}.items():
             source=re.sub(r'(#define '+key+r')\s+[^\s]+',r'\g<1> '+value,source)
         (out/'place_fixture.c').write_text(source,encoding='utf-8')
         harness=(out/'harness.c').read_text(encoding='utf-8')
@@ -82,12 +82,12 @@ class PlaceTests(unittest.TestCase):
             if fault=='stop':self.goal.command=2;self.goal.request+=1
             if fault=='override':self.start(.5,0)
             if fault=='timeout':
-                for t in range(230,10221,10):
+                for t in range(230,221+self.goal.timeout,10):
                     self.feed(nav.packet(),t);self.step(t)
             else:self.step(400 if fault=='link' else 230,0 if fault=='ready' else 1)
             self.assertEqual(self.stage(),6,fault)
             request=self.goal.request
-            for t in (10300,10400):
+            for t in (230+self.goal.timeout,330+self.goal.timeout):
                 self.feed(nav.packet(),t);self.step(t)
             self.assertEqual(self.goal.request,request,fault)
 

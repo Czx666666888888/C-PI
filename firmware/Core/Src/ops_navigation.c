@@ -33,30 +33,32 @@
 #define NAV_JUMP_SPEED_MPS 3.0f /* 位移跳变随时间增加量，m/s */
 #define NAV_JUMP_WZ_RADPS 8.0f /* 航向跳变随时间增加量，rad/s */
 #define NAV_DEBUG_GOAL_INITIALIZER {0,0,0,0.15f,0.4f,10000U,0,0,0.10f,0,0,0} /* 调试邮箱初值，字段顺序见ops_navigation.h；运行时最后递增request_id提交 */
-#define NAV_FALLBACK_HOLD_X_M 0.0f /* main未覆盖时的KEY保持X，m */
-#define NAV_FALLBACK_HOLD_Y_M 0.10f /* main未覆盖时的KEY保持Y，m */
+#define NAV_FALLBACK_HOLD_X_MM 0.0f /* main未覆盖时的KEY保持X，mm */
+#define NAV_FALLBACK_HOLD_Y_MM 100.0f /* main未覆盖时的KEY保持Y，mm */
 #define NAV_ROUTE_DWELL_MS 3000U /* Continuous in-tolerance hold at each XY waypoint */
-#define NAV_DEBUG_Y_STEP_M 0.10f /* debug_y10cm便捷目标Y，m */
+#define NAV_DEBUG_Y_STEP_MM 100.0f /* debug_y10cm便捷目标Y，mm */
 #define NAV_ROTATE_SPEED_MPS 0.30f /* 原地旋转中心位置纠偏速度上限，m/s */
 #define NAV_ROTATE_MIN_CORRECTION_MPS 0.02f /* 超出位置容差时克服底盘0.01死区 */
 #define NAV_ROTATE_WZ_RADPS 1.8f /* 原地旋转角速上限，rad/s */
-/* ===== 导航基础参数区结束；以下为任务地图坐标 ===== */
-#define QRcode_X_M -1.05f /* QR码识别目标X，m */
-#define QRcode_Y_M 0.05f /* QR码识别目标Y，m */
-#define Catch_X_M_1 -2.00f /* Catch目标第一段X，m */
-#define Catch_Y_M_1 0.05f /* Catch目标第一段Y，m */
+/* ===== 导航基础参数区结束；以下为任务地图坐标（mm，OPS绝对工作坐标） ===== */
+#define QRcode_X_MM -1050.0f /* QR码识别目标X，mm */
+#define QRcode_Y_MM 50.0f /* QR码识别目标Y，mm */
+#define Catch_X_MM_1 -2000.0f /* Catch目标第一段X，mm */
+#define Catch_Y_MM_1 50.0f /* Catch目标第一段Y，mm */
 #define Catch_middle_rotate_Yaw 90.0f /* Catch中间旋转目标Yaw，deg */
-#define Catch_X_M_2 -2.00f /* Catch目标第二段X，m */
-#define Catch_Y_M_2 1.05f /* Catch目标第二段Y，m */
+#define Catch_X_MM_2 -2000.0f /* Catch目标第二段X，mm */
+#define Catch_Y_MM_2 1050.0f /* Catch目标第二段Y，mm */
 #define Place_rotate_Yaw1 90.0f /* Place旋转目标Yaw，deg */
-#define Place_X_M -0.20f /* Place目标X，m */
-#define Place_Y_M 1.05f /* Place目标Y，m */
+#define Place_X_MM -200.0f /* Place目标X，mm */
+#define Place_Y_MM 1050.0f /* Place目标Y，mm */
 #define Place_rotate_Yaw2 90.0f /* Place旋转目标Yaw，deg */
-#define Stacking_X_M_1 -0.20f /* Catch目标第一段X，m */
-#define Stacking_Y_M_1 1.90f /* Catch目标第一段Y，m */
+#define Stacking_X_MM_1 -200.0f /* Catch目标第一段X，mm */
+#define Stacking_Y_MM_1 1900.0f /* Catch目标第一段Y，mm */
 #define Stacking_middle_rotate_Yaw -90.0f /* Catch中间旋转目标Yaw，deg */
-#define Stacking_X_M_2 -1.05f /* Catch目标第二段X，m */
-#define Stacking_Y_M_2 1.90f /* Catch目标第二段Y，m */
+#define Stacking_X_MM_2 -1050.0f /* Catch目标第二段X，mm */
+#define Stacking_Y_MM_2 1900.0f /* Catch目标第二段Y，mm */
+/* 点位参数按mm填写；仅在进入米制导航逻辑时换算一次。 */
+#define NAV_MM_TO_M(mm) ((float)(mm) / 1000.0f)
 /* ===== 参数区结束；以下为接口依赖和实现 ===== */
 
 #include "ops_navigation.h"
@@ -115,7 +117,7 @@ static uint32_t route_submit(void);
 static void route_poll(uint32_t now, uint8_t ready);
 /* Boot configuration from main; consumed once after KEY and fresh OPS. */
 static uint8_t straight_axis; /* 0=位置/路线，1=世界Y直行，2=世界X直行 */
-static float key_hold_x=NAV_FALLBACK_HOLD_X_M,key_hold_y=NAV_FALLBACK_HOLD_Y_M;
+static float key_hold_x=NAV_MM_TO_M(NAV_FALLBACK_HOLD_X_MM),key_hold_y=NAV_MM_TO_M(NAV_FALLBACK_HOLD_Y_MM);
 /* main启动时配置KEY保持测试目标，单位米；不在此处启动电机。 */
 uint8_t ops_nav_hold(float x, float y) {
     if(x!=x || y!=y || fabsf(x)>NAV_MAX_ABS_POSITION_M || fabsf(y)>NAV_MAX_ABS_POSITION_M) return 0U;
@@ -250,7 +252,7 @@ uint32_t ops_nav_hold_at(float x, float y, float yaw_deg) {
     return submit_absolute(x,y,yaw_deg,1U);
 }
 uint32_t ops_nav_debug_y10cm(void) {
-    return ops_nav_hold_at(0.0f,NAV_DEBUG_Y_STEP_M,g_ops_pose.yaw_deg);
+    return ops_nav_hold_at(0.0f,NAV_MM_TO_M(NAV_DEBUG_Y_STEP_MM),g_ops_pose.yaw_deg);
 }//此函数用于在Y轴上移动10cm
 void ops_nav_debug_poll(void) {
     if(g_ops_visual_align_trigger==1U) {
@@ -572,7 +574,7 @@ done:
     g_ops_nav.vx_forward_mps=*vx; g_ops_nav.vy_left_mps=*vy; g_ops_nav.wz_ccw_radps=*wz;
 }
 void ops_nav_QRcode(void){
-    ops_nav_hold(QRcode_X_M,QRcode_Y_M);
+    ops_nav_hold(NAV_MM_TO_M(QRcode_X_MM),NAV_MM_TO_M(QRcode_Y_MM));
 }
 /* Boot selection only: call once in main, before starting the scheduler.
  * KEY readiness service and ops_nav_step own every actual request. */
@@ -587,10 +589,10 @@ void ops_nav_Catch(void) {
     g_ops_catch_state=OPS_CATCH_WAIT_KEY;
 }
 static uint32_t ops_nav_Catch_1(void) {
-    return ops_nav_move_to(Catch_X_M_1,Catch_Y_M_1,g_ops_pose.yaw_deg);
+    return ops_nav_move_to(NAV_MM_TO_M(Catch_X_MM_1),NAV_MM_TO_M(Catch_Y_MM_1),g_ops_pose.yaw_deg);
 }
 static uint32_t ops_nav_Catch_2(void) {
-    return ops_nav_move_to(Catch_X_M_2,Catch_Y_M_2,g_ops_nav.target_yaw_deg);
+    return ops_nav_move_to(NAV_MM_TO_M(Catch_X_MM_2),NAV_MM_TO_M(Catch_Y_MM_2),g_ops_nav.target_yaw_deg);
 }
 /* Called only by the existing navigation owner. No blocking waits or new task. */
 static void catch_poll(uint8_t ready) {
@@ -648,7 +650,7 @@ static void place_poll(uint8_t ready) {
         g_ops_place_state=OPS_PLACE_DONE; return;
     }
     if(g_ops_place_state==OPS_PLACE_ROTATE1)
-        next=ops_nav_move_to(Place_X_M,Place_Y_M,g_ops_nav.target_yaw_deg);
+        next=ops_nav_move_to(NAV_MM_TO_M(Place_X_MM),NAV_MM_TO_M(Place_Y_MM),g_ops_nav.target_yaw_deg);
     else next=ops_nav_rotate_in_place(Place_rotate_Yaw2);
     if(!next) { g_ops_place_state=OPS_PLACE_FAILED; return; }
     place_request_id=next;
@@ -671,10 +673,10 @@ void ops_nav_stacking(void) {
     g_ops_stacking_state=OPS_STACKING_WAIT_KEY;
 }
 static uint32_t ops_nav_stacking_1(void) {
-    return ops_nav_move_to(Stacking_X_M_1,Stacking_Y_M_1,g_ops_pose.yaw_deg);
+    return ops_nav_move_to(NAV_MM_TO_M(Stacking_X_MM_1),NAV_MM_TO_M(Stacking_Y_MM_1),g_ops_pose.yaw_deg);
 }
 static uint32_t ops_nav_stacking_2(void) {
-    return ops_nav_move_to(Stacking_X_M_2,Stacking_Y_M_2,g_ops_nav.target_yaw_deg);
+    return ops_nav_move_to(NAV_MM_TO_M(Stacking_X_MM_2),NAV_MM_TO_M(Stacking_Y_MM_2),g_ops_nav.target_yaw_deg);
 }
 /* Called only by the existing navigation owner. No blocking waits or new task. */
 static void stacking_poll(uint8_t ready) {
@@ -718,16 +720,16 @@ void ops_nav_test_route(void) {
 static uint32_t route_submit(void) {
     float yaw=g_ops_route_step?g_ops_nav.target_yaw_deg:g_ops_pose.yaw_deg;
     switch(g_ops_route_step) {
-        case 0: return ops_nav_hold_at(QRcode_X_M,QRcode_Y_M,yaw);
-        case 1: return ops_nav_hold_at(Catch_X_M_1,Catch_Y_M_1,yaw);
+        case 0: return ops_nav_hold_at(NAV_MM_TO_M(QRcode_X_MM),NAV_MM_TO_M(QRcode_Y_MM),yaw);
+        case 1: return ops_nav_hold_at(NAV_MM_TO_M(Catch_X_MM_1),NAV_MM_TO_M(Catch_Y_MM_1),yaw);
         case 2: return ops_nav_rotate_in_place(Catch_middle_rotate_Yaw);
-        case 3: return ops_nav_hold_at(Catch_X_M_2,Catch_Y_M_2,yaw);
+        case 3: return ops_nav_hold_at(NAV_MM_TO_M(Catch_X_MM_2),NAV_MM_TO_M(Catch_Y_MM_2),yaw);
         case 4: return ops_nav_rotate_in_place(Place_rotate_Yaw1);
-        case 5: return ops_nav_hold_at(Place_X_M,Place_Y_M,yaw);
+        case 5: return ops_nav_hold_at(NAV_MM_TO_M(Place_X_MM),NAV_MM_TO_M(Place_Y_MM),yaw);
         case 6: return ops_nav_rotate_in_place(Place_rotate_Yaw2);
-        case 7: return ops_nav_hold_at(Stacking_X_M_1,Stacking_Y_M_1,yaw);
+        case 7: return ops_nav_hold_at(NAV_MM_TO_M(Stacking_X_MM_1),NAV_MM_TO_M(Stacking_Y_MM_1),yaw);
         case 8: return ops_nav_rotate_in_place(Stacking_middle_rotate_Yaw);
-        case 9: return ops_nav_hold_at(Stacking_X_M_2,Stacking_Y_M_2,yaw);
+        case 9: return ops_nav_hold_at(NAV_MM_TO_M(Stacking_X_MM_2),NAV_MM_TO_M(Stacking_Y_MM_2),yaw);
         default: return 0U;
     }
 }
