@@ -1,5 +1,8 @@
 # 6020位置环测试开关与接口（2026-12-11）
 
+KEY入口现已升级为210°→0°→30°→60°→210°串联流程：前四点各连续保持3秒，最后持续保持。
+当前入口与故障规则以[串联测试说明](gm6020_sequence_test.md)为准。
+
 ## 开关与启动
 
 `firmware/Core/Inc/robot_control_config.h`：
@@ -10,25 +13,25 @@
 
 - `0`：恢复原底盘/OPS测试选择。要运行OPS全流程，另将 `CPI_CHASSIS_STRAIGHT_TEST=0`；原地图、旋转与停留逻辑不改。
 - `1`（本次已启用）：原PA0 KEY门控后，最多等待5秒；有效反馈连续稳定200ms后，在StartTask06实际调用
-  `gimbal_test_move_to(CPI_GM6020_KEY_ANGLE_DEG,10000U)`一次，转到初始位绝对210°并持续保持。Chassis_Task只启动CAN接收后等待，
+  `gimbal_test_move_initial(10000U)`一次，然后按[串联测试说明](gm6020_sequence_test.md)执行后续位置。Chassis_Task只启动CAN接收后等待，
   不初始化或更新底盘电机；StartTask04只接收OPS作诊断，不处理导航目标；原TOWER_Task消费6020测试请求。
   不启用升降/机械臂动作，也不启动SG90 PWM。树莓派通信仍可运行，但不能触发底盘运动。
 
 不要删掉原 `ops_nav_test_route()` 或关闭 `CPI_OPS_NAV_ENABLE`。
 6020测试模式优先于直行测试，用户现有 `CPI_CHASSIS_STRAIGHT_TEST=1` 保留但不会同时运行。
-目标角和超时在同一配置文件的 `CPI_GM6020_KEY_ANGLE_DEG` / `CPI_GM6020_KEY_GOAL_TIMEOUT_MS` 修改。
+位置、每段超时和3秒停留在同一配置文件的四个具名位置宏、`CPI_GM6020_KEY_GOAL_TIMEOUT_MS`、`CPI_GM6020_KEY_DWELL_MS` 修改。
 KEY等待中若反馈中断、手动提交/停止或等待超时，本次启动测试取消；运动失联/停止后不自动重试。
-每次复位最多自动提交一次，不在循环中重复调用move，更没有紧接着调用stop。
+每次复位只执行一遍序列，每段只提交一次，不在循环中重复调用move，更没有紧接着调用stop。
 改开关需重新编译；当前工作区6020开关为1。未烧录，真实运动 **UNVERIFIED**。
 
-观察 `g_gm6020_key_test_state`：0关闭、1等待反馈、2已提交、3等待超时、4取消/拒绝；
-`g_gm6020_key_test_request_id` 为本次自动目标ID。
+观察 `g_gm6020_key_test_state`：0关闭、1等待反馈、2运动、3等待超时、4人工取消/拒绝、5停留、6最终保持、7目标故障；
+`g_gm6020_key_test_request_id` 为当前段目标ID，`g_gm6020_key_test_step` 为0..4。
 
 初始位210°与放置位0°/30°/60°的具名接口，以及保持抖动分析和调参步骤，见[位置与调参说明](gm6020_positions_tuning.md)。
 
 ## C函数接口
 
-头文件：`6020_pid.h`。下面是手动接口示例；默认KEY测试已自动提交初始位210°，无需再写这段。
+头文件：`6020_pid.h`。下面是手动接口示例；默认KEY测试已自动启动串联流程，无需再写这段。
 如需手动换目标，先停止自动目标，再由任务上下文**调用一次**：
 
 ```c

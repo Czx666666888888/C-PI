@@ -198,7 +198,7 @@ int main(void)
   /* USER CODE END 2 */
 
 #if CPI_GM6020_POSITION_TEST
-  /* KEY task submits ONE configured initial-pose hold after stable feedback. */
+  /* KEY task runs the GM6020 pose sequence; the original OPS route stays below. */
 #elif CPI_CHASSIS_STRAIGHT_TEST
   /* 非阻塞提交一次：底盘/OPS就绪后前进，定时和航向保持在chassis.c中执行。
    * 后退/左移/右移改用chassis_backward_for/left_for/right_for，不同时提交多个动作。 */

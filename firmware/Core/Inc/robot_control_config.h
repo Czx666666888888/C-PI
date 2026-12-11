@@ -1,7 +1,7 @@
 /* 实际编译参数见下方宏定义；运行调用参数及默认值在对应.c文件顶部。 */
 #ifndef ROBOT_CONTROL_CONFIG_H
 #define ROBOT_CONTROL_CONFIG_H
-/* 0: original chassis/OPS selection. 1: KEY-gated GM6020 initial-pose hold test,
+/* 0: original chassis/OPS selection. 1: KEY-gated GM6020 pose sequence,
  * takes priority over chassis tests; no chassis initialization/update or OPS goals. */
 #ifndef CPI_GM6020_POSITION_TEST
 #define CPI_GM6020_POSITION_TEST 1
@@ -11,8 +11,9 @@
 #define CPI_GM6020_PLACE1_ANGLE_DEG 0.0f
 #define CPI_GM6020_PLACE2_ANGLE_DEG 30.0f
 #define CPI_GM6020_PLACE3_ANGLE_DEG 60.0f
-#define CPI_GM6020_KEY_ANGLE_DEG CPI_GM6020_INITIAL_ANGLE_DEG
+#define CPI_GM6020_KEY_ANGLE_DEG CPI_GM6020_INITIAL_ANGLE_DEG /* compatibility alias; route starts/ends at INITIAL */
 #define CPI_GM6020_KEY_GOAL_TIMEOUT_MS 10000U
+#define CPI_GM6020_KEY_DWELL_MS 3000U
 /* 1：四向定时底盘测试；0：使用OPS导航分支（当前KEY启动绝对XY持续保持）。 */
 #ifndef CPI_CHASSIS_STRAIGHT_TEST
 #define CPI_CHASSIS_STRAIGHT_TEST 0

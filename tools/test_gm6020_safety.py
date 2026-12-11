@@ -20,11 +20,6 @@ sources = [stub / 'harness.c'] + [root / 'firmware/Lib' / name / 'Src' / file
 command = [gcc, '-std=c99', '-Wall', '-Wextra', '-Wno-unused-function', '-DCPI_GM6020_POSITION_TEST=0']
 for include in includes:
     command += ['-I', str(include)]
-subprocess.run(command + list(map(str, sources)) + ['-o', str(exe)], check=True)
-for scenario in ('brake', 'soft_band', 'speed_cap', 'arrival_speed', 'clamp', 'deadline', 'mailbox', 'retry', 'resume', 'gap', 'fifo1', 'invalid', 'wrap', 'irq'):
-    subprocess.run([str(exe), scenario], check=True)
-print('PASS: GM6020 host checks; hardware UNVERIFIED')
-
 # The default OPS build excludes the legacy tower branch. Compile and exercise
 # that exact task separately, without changing any project configuration.
 text = (root / 'firmware/Core/Src/freertos.c').read_text(encoding='utf-8-sig')
@@ -34,26 +29,32 @@ end = text.index('/* Private application code', start)
 (out / 'tower_actual.inc').write_text(params + text[start:end], encoding='utf-8')
 task_command = command + ['-I', str(out), '-I', str(root / 'firmware/Core/Inc'),
                           '-DHOST_TASK_TEST', '-Wno-unused-parameter']
-for ops in (0, 1):
-    task_exe = out / f'tower_{ops}.exe'
-    subprocess.run(task_command + [f'-DCPI_OPS_NAV_ENABLE={ops}'] + list(map(str, sources))
-                   + ['-o', str(task_exe)], check=True)
-    subprocess.run([str(task_exe)], check=True)
-    if ops == 0:
-        subprocess.run([str(task_exe), 'gap-before-poll'], check=True)
+if '--route-only' not in sys.argv:
+    subprocess.run(command + list(map(str, sources)) + ['-o', str(exe)], check=True)
+    for scenario in ('brake', 'soft_band', 'speed_cap', 'arrival_speed', 'clamp', 'deadline', 'mailbox', 'retry', 'resume', 'gap', 'fifo1', 'invalid', 'wrap', 'irq'):
+        subprocess.run([str(exe), scenario], check=True)
+    print('PASS: GM6020 host checks; hardware UNVERIFIED')
 
-for enabled in (0, 1):
-    test_exe = out / f'position_{enabled}.exe'
-    subprocess.run(command + ['-DHOST_POSITION_TEST', '-UCPI_GM6020_POSITION_TEST', f'-DCPI_GM6020_POSITION_TEST={enabled}']
-                   + list(map(str, sources)) + ['-o', str(test_exe)], check=True)
-    for scenario in (('pose0', 'pose1', 'pose2', 'pose3', 'move', 'hold_brake', 'hold_stop', 'hold_loss', 'hold_timeout', 'invalid', 'prekey', 'stop_pending', 'stale', 'gap', 'timeout', 'wrap', 'stop')
-                     if enabled else ('disabled',)):
-        subprocess.run([str(test_exe), scenario], check=True)
+    for ops in (0, 1):
+        task_exe = out / f'tower_{ops}.exe'
+        subprocess.run(task_command + [f'-DCPI_OPS_NAV_ENABLE={ops}'] + list(map(str, sources))
+                       + ['-o', str(task_exe)], check=True)
+        subprocess.run([str(task_exe)], check=True)
+        if ops == 0:
+            subprocess.run([str(task_exe), 'gap-before-poll'], check=True)
+
+    for enabled in (0, 1):
+        test_exe = out / f'position_{enabled}.exe'
+        subprocess.run(command + ['-DHOST_POSITION_TEST', '-UCPI_GM6020_POSITION_TEST', f'-DCPI_GM6020_POSITION_TEST={enabled}']
+                       + list(map(str, sources)) + ['-o', str(test_exe)], check=True)
+        for scenario in (('pose0', 'pose1', 'pose2', 'pose3', 'move', 'hold_brake', 'hold_stop', 'hold_loss', 'hold_timeout', 'invalid', 'prekey', 'stop_pending', 'stale', 'gap', 'timeout', 'wrap', 'stop')
+                         if enabled else ('disabled',)):
+            subprocess.run([str(test_exe), scenario], check=True)
 
 test_task_exe = out / 'tower_position.exe'
 subprocess.run(task_command + ['-DCPI_OPS_NAV_ENABLE=1', '-UCPI_GM6020_POSITION_TEST', '-DCPI_GM6020_POSITION_TEST=1', '-DHOST_KEY_TEST']
                + list(map(str, sources)) + ['-o', str(test_task_exe)], check=True)
-for scenario in ('hold', 'gap', 'wait_timeout', 'stop_before', 'stop_after', 'delayed', 'arming_loss'):
+for scenario in ('route', 'at_initial', 'disturb_dwell', 'disturb_final', 'gap_move', 'gap_dwell', 'gap_final', 'stop_before', 'stop_dwell', 'stop_final', 'timeout_move', 'timeout_final', 'manual_takeover', 'wait_timeout', 'delayed', 'arming_loss', 'tick_wrap', 'id_wrap'):
     subprocess.run([str(test_task_exe), scenario], check=True)
 
 # Check the actual boot selection: switch=0 retains the original OPS route;

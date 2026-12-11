@@ -825,11 +825,13 @@ void StartTask06(void const * argument)
 #if CPI_GM6020_POSITION_TEST
   uint32_t key_started = HAL_GetTick(), key_stable_at = 0U, key_epoch = 0U;
   uint32_t key_initial_request;
+  uint32_t key_dwell_at = 0U;
   uint8_t key_seen_feedback = 0U;
   g_tower_mode_active = 0U;
   gimbal_test_init(); /* Scheduler starts only after the physical KEY gate. */
   key_initial_request = g_gm6020_test_command.request_id;
   g_gm6020_key_test_request_id = 0U;
+  g_gm6020_key_test_step = 0U;
   g_gm6020_key_test_state = 1U;
   for (;;)
   {
@@ -852,13 +854,65 @@ void StartTask06(void const * argument)
         g_gm6020_key_test_state = 4U;
       else if ((uint32_t)(now-key_stable_at) >= 200U)
       {
-        /* Actual one-shot boot motion: do NOT put gimbal_test_stop() here. */
-        g_gm6020_key_test_request_id = gimbal_test_move_to(CPI_GM6020_KEY_ANGLE_DEG,
-                                                        CPI_GM6020_KEY_GOAL_TIMEOUT_MS);
+        /* Submit the initial pose ONCE; later steps wait for bounded arrival. */
+        g_gm6020_key_test_request_id = gimbal_test_move_initial(CPI_GM6020_KEY_GOAL_TIMEOUT_MS);
         g_gm6020_key_test_state = g_gm6020_key_test_request_id ? 2U : 4U;
       }
     }
-    g_6020_voltage_cmd = gimbal_test_step(HAL_GetTick());
+    /* Manual requests (including STOP) retire the route before consuming them. */
+    if ((g_gm6020_key_test_state == 2U || g_gm6020_key_test_state == 5U ||
+         g_gm6020_key_test_state == 6U) &&
+        g_gm6020_test_command.request_id != g_gm6020_key_test_request_id)
+      g_gm6020_key_test_state = 4U;
+    /* Bind the WHOLE route to its initial feedback session, including the gap
+     * between queueing a next goal and its acceptance on the next task cycle. */
+    if ((g_gm6020_key_test_state == 2U || g_gm6020_key_test_state == 5U ||
+         g_gm6020_key_test_state == 6U) &&
+        (!gm6020_get_feedback(0, &epoch) || epoch != key_epoch))
+    {
+      taskENTER_CRITICAL();
+      if (g_gm6020_test_command.request_id == g_gm6020_key_test_request_id)
+        (void)gimbal_test_stop();
+      g_gm6020_key_test_state = 7U;
+      taskEXIT_CRITICAL();
+    }
+    g_6020_voltage_cmd = gimbal_test_step(now);
+    if (g_gm6020_key_test_state == 2U || g_gm6020_key_test_state == 5U ||
+        g_gm6020_key_test_state == 6U)
+    {
+      if (g_gm6020_test.ack_id != g_gm6020_key_test_request_id ||
+          (g_gm6020_test.state != GM6020_TEST_RUNNING && g_gm6020_test.state != GM6020_TEST_REACHED))
+        g_gm6020_key_test_state = 7U;
+      else if (g_gm6020_test.state == GM6020_TEST_RUNNING)
+      {
+        if (g_gm6020_key_test_step < 4U) g_gm6020_key_test_state = 2U;
+      }
+      else if (g_gm6020_key_test_step == 4U)
+        g_gm6020_key_test_state = 6U; /* Same final goal keeps holding indefinitely. */
+      else if (g_gm6020_key_test_state != 5U)
+      {
+        key_dwell_at = now;
+        g_gm6020_key_test_state = 5U;
+      }
+      else if ((uint32_t)(now-key_dwell_at) >= CPI_GM6020_KEY_DWELL_MS)
+      {
+        uint32_t next = g_gm6020_key_test_step + 1U, request;
+        /* Queue and check ownership atomically so STOP cannot be overwritten. */
+        taskENTER_CRITICAL();
+        request = 0U;
+        if (g_gm6020_test_command.request_id == g_gm6020_key_test_request_id)
+          request = next == 4U ? gimbal_test_move_initial(CPI_GM6020_KEY_GOAL_TIMEOUT_MS) :
+                                 gimbal_test_move_place((uint8_t)next, CPI_GM6020_KEY_GOAL_TIMEOUT_MS);
+        if (request)
+        {
+          g_gm6020_key_test_step = next;
+          g_gm6020_key_test_request_id = request;
+          g_gm6020_key_test_state = 2U;
+        }
+        else g_gm6020_key_test_state = 4U;
+        taskEXIT_CRITICAL();
+      }
+    }
     set_GM6020_motor_voltage(&hcan1, g_6020_voltage_cmd);
     osDelay(TASK_TOWER_PERIOD_MS);
   }
