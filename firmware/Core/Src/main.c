@@ -2,8 +2,8 @@
 #define BOOT_STRAIGHT_SPEED_MPS 0.2f /* 四向定时动作速度大小，m/s；方向由所调函数决定 */
 #define BOOT_STRAIGHT_DURATION_MS 3000U /* 直行持续时间，ms；到时停车 */
 /* 当前OPS保持测试：绝对世界坐标X=0.10m、Y=0，起步航向保持。 */
-#define BOOT_HOLD_X_M 0.10f /* KEY保持目标X，m，世界+X向左 */
-#define BOOT_HOLD_Y_M 0.0f /* KEY保持目标Y，m，世界+Y前进 */
+#define BOOT_HOLD_X_M -1.00f /* KEY保持目标X，m，世界+X向左 *///目前最新实测12.6，车头前进为负数
+#define BOOT_HOLD_Y_M 1.00f /* KEY保持目标Y，m，世界+Y前进 *///目前最新实测12.6，车头左侧为正数
 #define BOOT_KEY_DEBOUNCE_MS 20 /* 启动按键消抖，ms */
 #define BOOT_SETTLE_MS 300 /* 启动等待，ms */
 #define CHASSIS_LOOP_DT_S      0.002f /* 底盘更新dt，s；与底盘任务周期同步 */
@@ -88,9 +88,6 @@ void MX_FREERTOS_Init(void);
 /* USER CODE BEGIN 0 */
 fp32  ist8310_mag[3];              /* IST8310 磁力计三轴数据 (μT), DefaultTask 中更新 */
 volatile uint8_t ist8310_data_ready = 0;  /* DRDY 中断标志, ISR 置位 / 任务清0 */
-uint8_t ist8310_init_status;        /* ist8310_init() 返回值, 0=正常 */
-uint8_t bmi088_init_status;         /* BMI088_init() 返回值, 0=正常 */
-
 /**
   * @brief  GPIO 外部中断回调 (IST8310 DRDY / KEY)
   * @param  GPIO_Pin: 触发中断的引脚号
@@ -120,6 +117,10 @@ int main(void)
   /* MCU Configuration--------------------------------------------------------*/
 
   /* Reset of all peripherals, Initializes the Flash interface and the Systick. */
+
+
+
+
   HAL_Init();
 
   /* USER CODE BEGIN Init */
@@ -191,10 +192,6 @@ int main(void)
 #endif
   OLED_Init();                                              /* 2.42吋 OLED 初始化 (PF1/PF0 软件 I2C) */
   init_vrefint_reciprocal();                                /* ADC 内部基准电压校准 */
-  ist8310_init_status = ist8310_init();                     /* IST8310 磁力计初始化 (I2C3, DRDY PG3), 保存返回值 */
-#if !CPI_CHASSIS_STRAIGHT_TEST && !CPI_OPS_NAV_ENABLE
-  bmi088_init_status = BMI088_init();                       /* BMI088 陀螺仪+加速度计初始化 (SPI1, CS=PA4/PB0), 保存返回值 */
-#endif
   /* USER CODE END 2 */
 
 #if CPI_VISUAL_XY_TEST

@@ -463,14 +463,17 @@ void StartDefaultTask(void const * argument)
       for (; i < 21U; i++) { OLED_ShowChar_6x8(6, (uint8_t)(1U + i), ' '); }
     }
 
-    /* Line 7: 电机回包地址(诊断后轮)。
-     * can_id=0 → 该电机从未回包(没响应/地址错/没上电);
-     * can_id=3/4 且实测=0 → 电机已响应但卡死/负载太重/扭矩不够。 */
-    snprintf(line, sizeof(line), "ID:%u %u %u %u",
-             (unsigned)g_chassis_motors[0].can_id,
-             (unsigned)g_chassis_motors[1].can_id,
-             (unsigned)g_chassis_motors[2].can_id,
-             (unsigned)g_chassis_motors[3].can_id);
+    /* Line 7: OPS9 回传坐标，单位为 mm；横线表示尚未收到有效位姿。 */
+    if (g_ops_pose.valid)
+    {
+      snprintf(line, sizeof(line), "X:%+6ld Y:%+6ld",
+               (long)(g_ops_pose.x_m * 1000.0f),
+               (long)(g_ops_pose.y_m * 1000.0f));
+    }
+    else
+    {
+      snprintf(line, sizeof(line), "X:------ Y:------");
+    }
     OLED_ShowString_6x8(7, 1, line);
     for (i = 0; line[i] != '\0'; i++);
     for (; i < 21U; i++) { OLED_ShowChar_6x8(7, (uint8_t)(1U + i), ' '); }

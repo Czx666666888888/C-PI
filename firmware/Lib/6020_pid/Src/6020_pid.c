@@ -5,14 +5,14 @@
 #define DIR_SWITCH_CNT   300.0f /* 6020近目标切换最短路径距离，count */
 #define GIMBAL_SPEED_KP 50.0f /* SPEED环KP；输出单位速度环为电压协议值、角度环为RPM */
 #define GIMBAL_SPEED_KI 0.0f /* SPEED环KI；输出单位速度环为电压协议值、角度环为RPM */
-#define GIMBAL_SPEED_KD 0.0f /* Start with unfiltered D disabled. */
+#define GIMBAL_SPEED_KD 0.1f /* Start with unfiltered D disabled. */
 #define GIMBAL_SPEED_I_MAX 0.0f /* SPEED环I_MAX；输出单位速度环为电压协议值、角度环为RPM */
 #define GIMBAL_SPEED_OUT_MAX 25000.0f /* GM6020 CAN voltage protocol limit */
-#define GIMBAL_ANGLE_KP 0.3f /* Position gain, RPM per encoder count. */
+#define GIMBAL_ANGLE_KP 4.0f /* Position gain, RPM per encoder count. */
 #define GIMBAL_ANGLE_KI 0.0f /* ANGLE环KI；输出单位速度环为电压协议值、角度环为RPM */
-#define GIMBAL_ANGLE_KD 0.0f /* Start with unfiltered D disabled. */
+#define GIMBAL_ANGLE_KD 0.3f /* Start with unfiltered D disabled. */
 #define GIMBAL_ANGLE_I_MAX 0.0f /* ANGLE环I_MAX；输出单位速度环为电压协议值、角度环为RPM */
-#define GIMBAL_ANGLE_OUT_MAX 20.0f /* Position loop speed request limit, RPM. */
+#define GIMBAL_ANGLE_OUT_MAX 100.0f /* Position loop speed request limit, RPM. */
 /* ===== 参数区结束；以下为接口依赖和实现 ===== */
 
 #include "6020_pid.h"

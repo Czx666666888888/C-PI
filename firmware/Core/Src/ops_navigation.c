@@ -3,20 +3,20 @@
 #define POSE_TIMEOUT_MS 150U /* OPS位姿失联时间，ms */
 #define PARTIAL_TIMEOUT_MS 30U /* OPS半帧字节间隔，ms */
 #define POSITION_TOLERANCE_M 0.005f /* 位置到位容差，m */
-#define MIN_TRANSLATION_MPS 0.02f /* above the existing chassis 0.01m/s stop deadband */
-#define NAV_POSITION_KP 1.0f /* 位置比例，1/s */
-#define NAV_X_CORRECTION_SIGN (1.0f) /* +1 follows target error */
-#define NAV_Y_CORRECTION_SIGN (1.0f) /* +1 follows target error */
-#define NAV_YAW_KP 2.0f /* 航向比例，1/s */
+#define MIN_TRANSLATION_MPS 0.03f /* above the existing chassis 0.01m/s stop deadband */
+#define NAV_POSITION_KP 2.0f /* 位置比例，1/s */
+#define NAV_X_CORRECTION_SIGN (1.0f) /* +1时按目标位置误差方向纠偏 */
+#define NAV_Y_CORRECTION_SIGN (1.0f) /* Y位置纠偏试验方向；+1原方向，-1反转，实机UNVERIFIED */
+#define NAV_YAW_KP 3.0f /* 航向比例，1/s */
 #define NAV_YAW_TOLERANCE_DEG 2.0f /* 到位航向容差，度 */
-#define NAV_TRANSLATION_YAW_LIMIT_DEG 15.0f /* 允许平移的最大航向误差，度 */
-#define NAV_DEFAULT_SPEED_MPS 0.2f /* 绝对目标API默认速度上限，m/s */
-#define NAV_DEFAULT_WZ_RADPS 1.0f /* 绝对目标API默认角速上限，rad/s */
-#define NAV_DEFAULT_TIMEOUT_MS 10000U /* 绝对目标API超时/每次保持纠偏超时，ms */
-#define NAV_MIN_SPEED_MPS 0.02f /* 目标速度合法下限，m/s */
+#define NAV_TRANSLATION_YAW_LIMIT_DEG 20.0f /* 允许平移的最大航向误差，度 */
+#define NAV_DEFAULT_SPEED_MPS 0.5f /* 绝对目标API默认速度上限，m/s *///这个就是我们的默认速度，后续可以通过函数修改
+#define NAV_DEFAULT_WZ_RADPS 2.0f /* 绝对目标API默认角速上限，rad/s */
+#define NAV_DEFAULT_TIMEOUT_MS 20000U /* 绝对目标API超时/每次保持纠偏超时，ms */
+#define NAV_MIN_SPEED_MPS 0.00f /* 目标速度合法下限，m/s */
 #define NAV_MAX_SPEED_MPS 2.0f /* 目标速度合法上限，m/s */
 #define NAV_MIN_WZ_RADPS 0.05f /* 角速上限字段合法下限，rad/s */
-#define NAV_MAX_WZ_RADPS 1.0f /* 角速上限字段合法上限，rad/s */
+#define NAV_MAX_WZ_RADPS 3.0f /* 角速上限字段合法上限，rad/s 这一个数字必须要大于目标速度和角速的最大值，否则会出现无法运动的情况 */
 #define NAV_MIN_DURATION_MS 500U /* 目标持续时间合法下限，ms */
 #define NAV_MAX_DURATION_MS 60000U /* 目标持续时间合法上限，ms */
 #define NAV_MAX_ABS_POSITION_M 100.0f /* 绝对XY合法范围，±m */
@@ -37,25 +37,26 @@
 #define NAV_FALLBACK_HOLD_Y_M 0.10f /* main未覆盖时的KEY保持Y，m */
 #define NAV_ROUTE_DWELL_MS 3000U /* Continuous in-tolerance hold at each XY waypoint */
 #define NAV_DEBUG_Y_STEP_M 0.10f /* debug_y10cm便捷目标Y，m */
-#define NAV_ROTATE_SPEED_MPS 0.10f /* 原地旋转中心位置纠偏速度上限，m/s */
+#define NAV_ROTATE_SPEED_MPS 0.30f /* 原地旋转中心位置纠偏速度上限，m/s */
 #define NAV_ROTATE_MIN_CORRECTION_MPS 0.02f /* 超出位置容差时克服底盘0.01死区 */
-#define NAV_ROTATE_WZ_RADPS 0.4f /* 原地旋转角速上限，rad/s */
-#define Catch_X_M_1 0.0f /* Catch目标第一段X，m */
-#define Catch_Y_M_1 0.0f /* Catch目标第一段Y，m */
-#define Catch_middle_rotate_Yaw 0.0f /* Catch中间旋转目标Yaw，deg */
-#define Catch_X_M_2 0.0f /* Catch目标第二段X，m */
-#define Catch_Y_M_2 0.0f /* Catch目标第二段Y，m */
+#define NAV_ROTATE_WZ_RADPS 1.8f /* 原地旋转角速上限，rad/s */
+/* ===== 导航基础参数区结束；以下为任务地图坐标 ===== */
+#define QRcode_X_M -1.05f /* QR码识别目标X，m */
+#define QRcode_Y_M 0.05f /* QR码识别目标Y，m */
+#define Catch_X_M_1 -2.00f /* Catch目标第一段X，m */
+#define Catch_Y_M_1 0.05f /* Catch目标第一段Y，m */
+#define Catch_middle_rotate_Yaw 90.0f /* Catch中间旋转目标Yaw，deg */
+#define Catch_X_M_2 -2.00f /* Catch目标第二段X，m */
+#define Catch_Y_M_2 1.05f /* Catch目标第二段Y，m */
 #define Place_rotate_Yaw1 90.0f /* Place旋转目标Yaw，deg */
-#define Place_X_M 0.0f /* Place目标X，m */
-#define Place_Y_M 0.0f /* Place目标Y，m */
+#define Place_X_M -0.20f /* Place目标X，m */
+#define Place_Y_M 1.05f /* Place目标Y，m */
 #define Place_rotate_Yaw2 90.0f /* Place旋转目标Yaw，deg */
-#define Stacking_X_M_1 0.0f /* Stacking first absolute X, m */
-#define Stacking_Y_M_1 0.0f /* Stacking first absolute Y, m */
-#define Stacking_middle_rotate_Yaw -90.0f /* Relative yaw, deg; negative is clockwise */
-#define Stacking_X_M_2 0.0f /* Stacking last absolute X, m */
-#define Stacking_Y_M_2 0.0f /* Stacking last absolute Y, m */
-#define QRcode_X_M 0.0f /* QR码识别目标X，m */
-#define QRcode_Y_M 0.0f /* QR码识别目标Y，m */
+#define Stacking_X_M_1 -0.20f /* Catch目标第一段X，m */
+#define Stacking_Y_M_1 1.90f /* Catch目标第一段Y，m */
+#define Stacking_middle_rotate_Yaw -90.0f /* Catch中间旋转目标Yaw，deg */
+#define Stacking_X_M_2 -1.05f /* Catch目标第二段X，m */
+#define Stacking_Y_M_2 1.90f /* Catch目标第二段Y，m */
 /* ===== 参数区结束；以下为接口依赖和实现 ===== */
 
 #include "ops_navigation.h"
@@ -87,7 +88,7 @@ volatile uint32_t g_ops_visual_align_trigger, g_ops_visual_align_request_id;
 #define NAV_VISUAL_MAX_SPEED 0.07f
 #define NAV_VISUAL_TIMEOUT_MS 10000U
 volatile ops_nav_pose_t g_ops_pose;
-volatile ops_nav_command_t g_ops_goal = NAV_DEBUG_GOAL_INITIALIZER;
+volatile ops_nav_command_t g_ops_goal = NAV_DEBUG_GOAL_INITIALIZER;// 默认目标，后续由调试邮箱或相对移动函数覆盖
 volatile ops_nav_debug_t g_ops_nav;
 volatile uint32_t g_ops_debug_y10cm_trigger;
 volatile uint32_t g_ops_debug_y10cm_request_id;
@@ -129,7 +130,7 @@ static float straight_speed;
 static uint32_t straight_duration;
 /* 配置沿OPS世界Y轴的定时直行；只登记启动请求，实际运动由KEY后的任务执行，不含横向位置纠偏。 */
 uint8_t ops_nav_gyro_straight_y(float speed, uint32_t duration_ms) {
-    if((speed!=speed) || fabsf(speed)<NAV_MIN_SPEED_MPS || fabsf(speed)>NAV_MAX_SPEED_MPS ||
+    if((speed!=speed) || fabsf(speed)<NAV_MIN_SPEED_MPS || fabsf(speed)>NAV_MAX_SPEED_MPS ||// 速度合法性检查
        duration_ms<NAV_MIN_DURATION_MS || duration_ms>NAV_MAX_DURATION_MS) return 0U;
     straight_speed=speed; straight_duration=duration_ms; straight_axis=1U;
     if(g_ops_catch_state==OPS_CATCH_WAIT_KEY) g_ops_catch_state=OPS_CATCH_IDLE;
@@ -137,26 +138,26 @@ uint8_t ops_nav_gyro_straight_y(float speed, uint32_t duration_ms) {
     if(g_ops_stacking_state==OPS_STACKING_WAIT_KEY) g_ops_stacking_state=OPS_STACKING_IDLE;
     if(g_ops_route_state==OPS_ROUTE_WAIT_KEY) g_ops_route_state=OPS_ROUTE_IDLE;
     return 1U;
-}
+}// 此函数用于在Y轴上进行直线运动，输入速度和持续时间，但是不包含XY位置纠偏
 /* 配置沿OPS世界X轴的定时直行；正速度沿初始前方，负速度反向，不是随车头变化的横移轴。 */
 uint8_t ops_nav_gyro_straight_x(float speed, uint32_t duration_ms) {
     if(!ops_nav_gyro_straight_y(speed,duration_ms)) return 0U;
     straight_axis=2U; return 1U;
-}
+}// 此函数用于在X轴上进行直线运动，输入速度和持续时间，但是不包含XY位置纠偏
 
-static uint8_t finite_float(float x) { return x == x && fabsf(x) <= 1.0e6f; }
-static float limit(float x, float max) { return x > max ? max : x < -max ? -max : x; }
+static uint8_t finite_float(float x) { return x == x && fabsf(x) <= 1.0e6f; }//检查浮点数是否可接受
+static float limit(float x, float max) { return x > max ? max : x < -max ? -max : x; }//对称限幅，限制在max里面
 static float wrap(float x) {
     x = fmodf(x, 2.0f*PI_F);
     if (x > PI_F) x -= 2.0f*PI_F;
     if (x < -PI_F) x += 2.0f*PI_F;
     return x;
-}
+}//输入输出都为弧度，范围在[-pi, pi]，用于角度归一化，比如目标为-179度，当前179度归一化为2度
 static uint8_t crc8(const uint8_t *p, uint8_t n) {
     uint8_t crc=0xffU, i;
     while(n--) { crc^=*p++; for(i=0;i<8;i++) crc=(uint8_t)((crc>>1)^((crc&1U)?0x8cU:0U)); }
     return crc;
-}
+}//用于校验
 static void stop(ops_nav_state_t state) {
     running=0U; holding=0U; arming=0U; settling=0U; relative_pending=0U; g_ops_nav.state=(uint32_t)state;
 }
@@ -250,7 +251,7 @@ uint32_t ops_nav_hold_at(float x, float y, float yaw_deg) {
 }
 uint32_t ops_nav_debug_y10cm(void) {
     return ops_nav_hold_at(0.0f,NAV_DEBUG_Y_STEP_M,g_ops_pose.yaw_deg);
-}
+}//此函数用于在Y轴上移动10cm
 void ops_nav_debug_poll(void) {
     if(g_ops_visual_align_trigger==1U) {
         g_ops_visual_align_trigger=0U;
@@ -570,7 +571,9 @@ done:
     route_poll(now,ready);
     g_ops_nav.vx_forward_mps=*vx; g_ops_nav.vy_left_mps=*vy; g_ops_nav.wz_ccw_radps=*wz;
 }
-
+void ops_nav_QRcode(void){
+    ops_nav_hold(QRcode_X_M,QRcode_Y_M);
+}
 /* Boot selection only: call once in main, before starting the scheduler.
  * KEY readiness service and ops_nav_step own every actual request. */
 void ops_nav_Catch(void) {
@@ -615,7 +618,6 @@ static void catch_poll(uint8_t ready) {
     catch_request_id=next;
     ++g_ops_catch_state;
 }
-
 /* Select before the scheduler starts, just like ops_nav_Catch/ops_nav_hold. */
 void ops_nav_Place(void) {
     if(g_ops_place_state!=OPS_PLACE_IDLE) return;
@@ -652,6 +654,9 @@ static void place_poll(uint8_t ready) {
     place_request_id=next;
     ++g_ops_place_state;
 }
+
+
+
 
 /* Boot selection only: call once in main, before starting the scheduler.
  * KEY readiness service and ops_nav_step own every actual request. */
