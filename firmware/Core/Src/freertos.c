@@ -901,7 +901,7 @@ void StartTask06(void const * argument)
         taskENTER_CRITICAL();
         request = 0U;
         if (g_gm6020_test_command.request_id == g_gm6020_key_test_request_id)
-          request = next == 4U ? gimbal_test_move_initial(CPI_GM6020_KEY_GOAL_TIMEOUT_MS) :
+          request = next == 4U ? gimbal_test_move_initial_reverse(CPI_GM6020_KEY_GOAL_TIMEOUT_MS) :
                                  gimbal_test_move_place((uint8_t)next, CPI_GM6020_KEY_GOAL_TIMEOUT_MS);
         if (request)
         {

@@ -8,7 +8,7 @@
 | 1 | 放置位1：0° | 连续保持3秒 |
 | 2 | 放置位2：30° | 连续保持3秒 |
 | 3 | 放置位3：60° | 连续保持3秒 |
-| 4 | 回初始位210° | 持续保持，不重复流程 |
+| 4 | 从60°反向回初始位210° | 持续保持，不重复流程 |
 
 初始若已在210°，仍先确认到位，再计3秒；若不在初始位，先去210°。到位确认沿用位置环的
 误差≤1°（独立到位容差）、转速绝对值≤80RPM、连续200ms条件。控制死区仍为15 counts（约0.659°），到位后闭环继续运行。3秒从确认到位开始计时，不从提交目标开始计时。
@@ -19,13 +19,16 @@
 
 代码在 `firmware/Core/Src/freertos.c` 的原StartTask06测试分支。KEY后最长等5秒，
 反馈连续有效200ms后提交第一段；随后仅在当前目标成功到位并保持满3秒时，提交下一段一次。
-内部复用 `gimbal_test_move_initial()` 和 `gimbal_test_move_place()`，没有新增任务或第二个6020电压写入者。
+内部复用 `gimbal_test_move_initial()` 和 `gimbal_test_move_place()`，最后一段调用
+`gimbal_test_move_initial_reverse()`；没有新增任务或第二个6020电压写入者。
 原StartTask04在该模式仍只接收OPS作诊断，底盘和其他机构测试不同时运行。
 
 位置值仍在 `robot_control_config.h` 的四个具名位置宏；停留时间新增 `CPI_GM6020_KEY_DWELL_MS=3000U`。
 流程起点/终点直接使用INITIAL位置，旧 `CPI_GM6020_KEY_ANGLE_DEG` 仅保留兼容别名，不再单独选择起点。
-保留原最短路径角度算法。在标准位置值下，编码器目标依次增加150°、30°、30°、150°，
-累计为一圈；没有加入强制反向返回或机械限位推断，实际机构路径 **UNVERIFIED**。
+前三段使用原最短路径，编码器角度依次增加150°、30°、30°。最后一段指定负向返回：
+60°→30°→0°→330°→210°，角度递减共210°，上述中间角度仅说明路径，不额外停留。
+到目标附近沿用最短误差制动；第一次进入到位容差后解除返回方向约束，保持纠偏使用最短路径，
+避免大幅扰动触发再绕一圈。实际机构路径 **UNVERIFIED**。
 
 ## 取消与停止
 
@@ -113,3 +116,26 @@ python tools/check_firmware.py
 - `./tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe`：0 errors、5项原有warnings；日志`.local/keil-20261211-223452-846.log`。
 
 主机反馈为确定性注入，无物理电机模型；未烧录，残余误差与实际机构保持效果仍为 **UNVERIFIED**。
+
+
+## 最后一段反向返回（2026-12-11）
+
+用户要求60°后反向回210°。新增`gimbal_test_move_initial_reverse(timeout_ms)`，
+复用原邮箱、请求ID、反馈有效性及超时契约，以`command=3`表示负向行进。
+`command=1`仍为最短路径目标，`command=2`仍为停止；结构长度不变。
+KEY仅在step=4调用反向接口，其余位置不变。返回段首次到位后恢复最短路径纠偏并持续保持。
+原OPS全流程、PID参数、±1°到位容差、3秒停留、停止/断线/超时中止均保留。
+
+修改文件：`firmware/Core/Src/freertos.c`、`firmware/Lib/6020_pid/Inc/6020_pid.h`、
+`firmware/Lib/6020_pid/Src/6020_pid.c`、`tools/tests/gm6020_host/route_test.inc`、
+`tools/test_gm6020_safety.py`及本说明。
+
+验证：
+
+- `python tools/test_gm6020_safety.py --route-only`：31项通过，含反向路径各采样点的负速度请求、到位后500-count扰动的正向最短路径纠偏、返回途中STOP/反馈中断；其余流程与开关回归通过。
+- `python .local/gm6020-reverse-verify/tools/test_gm6020_safety.py`：66项通过（HEAD加本次变更，Git PID参数基线）；工作区原有PID调参保留，不混入提交。
+- 新增`reverse_return`检查在旧实现上失败，验证其能识别原最短路径返回行为。
+- `python tools/check_firmware.py`：74个入口，无源文件缺失。
+- `./tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe`：0 errors、5项原有warnings，日志`.local/keil-20261211-224055-717.log`。
+
+主机注入角度反馈验证控制方向，不代表实机运动轨迹测试。未烧录，实机 **UNVERIFIED**。

@@ -59,9 +59,9 @@ typedef enum {
   GM6020_TEST_TIMEOUT, GM6020_TEST_BAD_REQUEST
 } gm6020_test_state_t;
 typedef struct {
-  float angle_deg;         /* Absolute encoder angle, -180..360, shortest path. */
+  float angle_deg;         /* Absolute encoder angle, -180..360; direction per command. */
   uint32_t timeout_ms;     /* 500..30000ms per arrival/correction, includes settling. */
-  uint32_t command;        /* 1=move, 2=stop. Write request_id LAST. */
+  uint32_t command;        /* 1=shortest move, 2=stop, 3=negative move. Write request_id LAST. */
   uint32_t request_id;
 } gm6020_test_command_t;
 typedef struct {
@@ -88,6 +88,8 @@ uint32_t gimbal_test_move_to(float angle_deg, uint32_t timeout_ms);
 /* Absolute encoder poses: INITIAL=210deg, PLACE 1/2/3=0/30/60deg.
  * No automatic sequence. Same queue/feedback/hold contract as move_to. */
 uint32_t gimbal_test_move_initial(uint32_t timeout_ms);
+/* Return toward INITIAL with decreasing encoder angle; shortest-path hold after arrival. */
+uint32_t gimbal_test_move_initial_reverse(uint32_t timeout_ms);
 uint32_t gimbal_test_move_place(uint8_t place, uint32_t timeout_ms);
 uint32_t gimbal_test_stop(void);
 /* Owner: existing StartTask06 only. init disarms pre-KEY mailbox requests.

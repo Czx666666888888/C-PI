@@ -262,6 +262,9 @@ uint32_t gimbal_test_move_to(float angle, uint32_t timeout) { return test_submit
 uint32_t gimbal_test_move_initial(uint32_t timeout) {
   return gimbal_test_move_to(CPI_GM6020_INITIAL_ANGLE_DEG, timeout);
 }
+uint32_t gimbal_test_move_initial_reverse(uint32_t timeout) {
+  return test_submit(CPI_GM6020_INITIAL_ANGLE_DEG, timeout, 3U);
+}
 uint32_t gimbal_test_move_place(uint8_t place, uint32_t timeout) {
   static const float angles[3] = {CPI_GM6020_PLACE1_ANGLE_DEG,
     CPI_GM6020_PLACE2_ANGLE_DEG, CPI_GM6020_PLACE3_ANGLE_DEG};
@@ -291,11 +294,12 @@ int16_t gimbal_test_step(uint32_t now) {
       g_gm6020_test.elapsed_ms=0U;
       test_finish(GM6020_TEST_STOPPED);
       if (request.command==2U) return 0;
-      if (request.command!=1U || !test_request_valid(request.angle_deg,request.timeout_ms)) {
+      if ((request.command!=1U && request.command!=3U) || !test_request_valid(request.angle_deg,request.timeout_ms)) {
         test_finish(GM6020_TEST_BAD_REQUEST); return 0;
       }
       if (!valid) { test_finish(GM6020_TEST_NO_FEEDBACK); return 0; }
       gimbal_goto_angle(request.angle_deg);
+      if (request.command==3U) gimbal_dir_mode=GIMBAL_DIR_FORCE_NEG;
       if (!gimbal_goal_armed || gimbal_feedback_epoch!=epoch) {
         test_finish(GM6020_TEST_NO_FEEDBACK); return 0;
       }
@@ -307,6 +311,9 @@ int16_t gimbal_test_step(uint32_t now) {
   if (g_gm6020_test.state!=GM6020_TEST_RUNNING && g_gm6020_test.state!=GM6020_TEST_REACHED) return 0;
   if (!valid || epoch!=test_epoch) { test_finish(GM6020_TEST_NO_FEEDBACK); return 0; }
   reached=gimbal_is_target_reached(feedback.rotor_angle,feedback.rotor_speed);
+  /* Reverse travel is one-shot. After arrival, disturbances correct by the
+   * shortest path instead of triggering another forced reverse revolution. */
+  if (reached) gimbal_dir_mode=GIMBAL_DIR_AUTO;
   if (!gimbal_goal_armed) { test_finish(GM6020_TEST_NO_FEEDBACK); return 0; }
   /* Settled hold has no overall deadline. A disturbance starts one bounded
    * correction of the SAME absolute target, never a newly latched position. */
