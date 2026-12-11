@@ -52,6 +52,9 @@ extern volatile ops_nav_debug_t g_ops_nav;
  * Debug trigger is consumed once by StartTask04; result=0 means rejected.
  * Hardware direction/calibration UNVERIFIED. */
 uint32_t ops_nav_align_visual(void);
+/* Joint-test variant: re-correct dx until explicit stop; original 10s deadline remains. */
+uint32_t ops_nav_align_visual_continuous(void);
+uint32_t ops_nav_stop(void); /* Explicit STOP, including a queued/running target. */
 extern volatile uint32_t g_ops_visual_align_trigger, g_ops_visual_align_request_id;
 
 /* Configure ONE boot test from main before starting the scheduler.

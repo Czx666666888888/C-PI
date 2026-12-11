@@ -139,6 +139,10 @@ void gimbal_PID_init(void)
 }
 
 /* ---------- 目标设定函数 ---------- */
+void gimbal_stop(void) {
+  gimbal_goal_armed=0U;
+  pid_reset(&gimbal_yaw_speed_pid); pid_reset(&gimbal_yaw_angle_pid);
+}
 void gimbal_goto_angle(float deg){
   gimbal_target_cnt = DEG_TO_CNT(deg); gimbal_dir_mode = GIMBAL_DIR_AUTO;
   pid_reset(&gimbal_yaw_speed_pid); pid_reset(&gimbal_yaw_angle_pid);
@@ -236,6 +240,7 @@ static void test_finish(gm6020_test_state_t state) {
   pid_reset(&gimbal_yaw_angle_pid); pid_reset(&gimbal_yaw_speed_pid);
   g_gm6020_test.state=(uint32_t)state; g_gm6020_test.voltage_cmd=0;
 }
+void gimbal_test_release(void) { test_finish(GM6020_TEST_STOPPED); }
 void gimbal_test_init(void) {
   test_ready=(uint8_t)(CPI_GM6020_POSITION_TEST!=0);
   g_gm6020_test.ack_id=g_gm6020_test_command.request_id;

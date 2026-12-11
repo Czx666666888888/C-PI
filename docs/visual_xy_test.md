@@ -1,0 +1,115 @@
+# KEY视觉XY联合测试（2026-12-11）
+
+当前已选此测试模式。KEY后只执行一次视觉XY对齐，不执行6020的四位置全流程、
+OPS的QRCODE→CATCH→PLACE→STACKING全流程或四向定时底盘测试。
+旧逻辑保留，可通过开关恢复。Pi源码与USB CDC协议保持原样。
+
+## 当前开关和控制分工
+
+`firmware/Core/Inc/robot_control_config.h`：
+
+```c
+#define CPI_VISUAL_XY_TEST 1
+#define CPI_GM6020_POSITION_TEST 0
+#define CPI_CHASSIS_STRAIGHT_TEST 0
+#define CPI_VISUAL_Y_ALIGN_ENABLE 1
+#define CPI_OPS_NAV_ENABLE 1
+```
+
+OPS导航闭环仍供X对齐使用；关闭的是原OPS全流程，不是OPS定位或闭环。
+`CPI_VISUAL_XY_TEST`优先级最高，其他测试即使被单独改为1，也不会在联合模式触发。
+SG90启动动作同样跳过。
+
+- StartTask04：唯一底盘目标输出者；使用视觉dx执行原X前后对齐，OPS保持起始横向直线和航向。
+- StartTask06：唯一ID6/6020输出者；6020固定保持绝对210°，ID6根据dy伸缩相机。
+- MAIN_Task：仍只处理Pi协议与任务确认；本模式取消默认自动QR请求，联合测试明确请求物块任务2。
+  `CPI_VISUAL_XY_TASK=3`可改为圆环任务；不要在运行期间双击KEY切换任务，否则中止本次对齐。
+
+## KEY后的动作
+
+1. 等待Pi心跳、物块TASK_ACK及有效时间共识目标、底盘ready和OPS连续有效200ms/至少两帧更新。
+   最长等待10秒；未满足时不会发X/Y运动目标。
+2. 提交Y侧保持请求一次，6020转到210°，等待连续200ms到位及ID6有效位置反馈。
+   此阶段底盘不移动，ID6只收位置并停止。
+3. 条件就绪后提交X视觉连续对齐目标一次，并同时放行底盘X与ID6的Y调整。
+4. 两轴都进入各自死区并同时稳定200ms后结束。底盘和ID6停止，6020继续保持210°。
+   每次复位只执行一遍，结束后新目标、通信恢复或偏差变化均不会自动再次启动。
+
+X继续沿用原参数：dx死区abs(dx)<10px、比例0.0014m/s/px、合速度上限0.07m/s，
+航向上限0.3rad/s，OPS横向和航向到位条件不改。
+Y参数见[独立Y说明](visual_y_alignment.md)：dy死区abs(dy)<10px、0.2RPM/px、上限20RPM。
+正dy伸出(dir=0)，负dy缩回(dir=1)。参考点仍为(290,260)，不重复计算偏差，不把像素当毫米。
+
+X或Y先到位时仍在同一个目标会话内监视并纠偏，直到两轴共同到位；
+避免另一轴的运动改变画面后，先到位轴已退出无法再修正。
+6020偏离±1°到位范围时暂停两轴；它恢复210°并稳定200ms后，在剩余期限内继续。
+从提交Y侧请求起，整个对齐仍以10秒为上限，等待与纠偏不重置总时限。
+
+ID6的临时电机角度行程为首个参考位置±90°，向外运动在±75°提前停止，累计转角上限180°。
+没有齿轮/丝杆换算，不能把这些数当成毫米。此为试验值，实际机构行程、方向和停车余量 **UNVERIFIED**。
+首次参考点只在本次上电建立一次，后续显式Y重试不能向外重置行程参考。
+
+## 停止与OLED
+
+调试器写`g_visual_xy_stop=1`一次即可结束本次联合测试。
+视觉无效/过期/变色、任务换代、USB断开、OPS失效、任一电机反馈失效、CAN错误、
+Y行程耗尽或超时，都会统一停止两轴；恢复不自动续跑。
+两原控制任务还有50ms互相服务检查，任一任务长期不更新不允许另一轴继续。
+视觉或ID6故障后可继续保持健康的6020；6020反馈失效时其目标退役、输出归零。
+
+OLED仍显示真实6020角度，第四行为`XY:<state> E:<reason>`，
+第五至八行为Y状态/dy、ID6 RPM、D相对电机转角与S累计转角、Y动作耗时。
+Watch中`g_visual_xy.dx/dy`显示当前共识偏差，`x_request/y_request`显示本次请求ID。
+
+| XY state | 含义 |
+|---:|---|
+| 0 | 未启用 |
+| 1 | 等待Pi、ACK、目标和OPS |
+| 2 | 等待6020稳定及ID6反馈 |
+| 3 | 两轴对齐中 |
+| 4 | 两轴共同到位，停止并保持6020 |
+| 5 | 显式停止/请求被外部替换 |
+| 6 | 等待或联合动作超时 |
+| 7 | 故障停止 |
+
+reason=0为正常完成或显式停止；1等待超时、2请求识别后掉线、3识别请求被拒、4识别ACK失败、
+5底盘已有任务、6Y请求被拒、7底盘/OPS无效、8视觉失效或换代、9联合超时、
+10Y请求被替换、11机构任务服务过期、12X请求被拒、13X请求被替换。
+100+Y状态代表Y侧故障（例如110为行程耗尽），200+OPS状态代表X侧故障。
+
+## 恢复旧测试
+
+| 需要的模式 | XY_TEST | GM6020_POSITION_TEST | CHASSIS_STRAIGHT_TEST |
+|---|---:|---:|---:|
+| 当前XY联合对齐 | 1 | 0 | 0 |
+| 6020四位置全流程 | 0 | 1 | 0 |
+| 原OPS全流程 | 0 | 0 | 0 |
+
+原OPS模式仍需`CPI_OPS_NAV_ENABLE=1`，原KEY全流程开关保留。
+没有烧录或替换Pi服务，实机仍需使用匹配的Pi任务/LOCALIZATION实现，并确认实际USB CDC稳定设备路径。
+
+## 修改与验证
+
+主要修改：新增`visual_y_align.h/.c`、`visual_xy_test.h/.c`，配置、main启动分支、freertos任务与OLED、
+ops_navigation的视觉连续目标及STOP接口、6020目标交接/停止接口、ID6独立CAN接收钩子、
+Keil两项源文件入口和专用主机测试。原有未授权参数、引脚、工具链、其他工作区修改保留。
+
+- `python tools/test_visual_xy.py`：21个联合场景＋4种真实main启动开关组合通过。
+  含两轴同跑/共同完成、X先到位后再偏离、Y先到位后再偏离、6020偏离暂停与恢复、行程、
+  ID6/6020/OPS/USB/视觉失联、任务/颜色变化、STOP、超时、CRC错误/旧序号/过期年龄、
+  双任务服务检查、初始等待超时及tick回绕；使用真实Pi解析/TASK_ACK、OPS CRC、两个控制器、X_V2编码及CAN接收。
+- `python tools/test_visual_y.py`：38项独立Y/任务交接检查通过。
+- `python tools/test_gm6020_safety.py --route-only`：当前工作区31项旧6020流程/开关检查通过。
+- `python tools/test_vision_ops.py`：23项原视觉X/OPS回归通过。
+- 隔离的待提交基线源码`.local/visual-xy-verify`：XY 25项、Y 38项、6020完整66项、X/OPS 23项通过。
+  工作区保留用户原PID/OPS改动；隔离副本用Git参数基线，二者不混称同一参数版本。
+- `python tools/check_firmware.py`：76个源文件入口，无缺失。
+- `./tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe`：当前XY配置0 errors、5项原有warnings；
+  日志`.local/keil-20261211-233804-135.log`，Code59804、RO1540、RW1340、ZI38788。
+- `./.local/visual-xy-ops-build/tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe`：
+  隔离副本关闭XY测试并恢复原OPS全流程配置，0 errors、5项原有warnings；
+  日志`.local/visual-xy-ops-build/.local/keil-20261211-233848-826.log`。
+  首轮关闭模式多出一条新函数的不可达警告，已改为状态机OFF守卫并重新构建通过。
+
+早期Keil构建暴露新头文件HAL包含顺序错误，已改用HAL公共头文件并完成上述重编译。
+主机反馈是确定性注入，不是物理视觉/机构仿真。**未烧录、未部署Pi，实机UNVERIFIED。**

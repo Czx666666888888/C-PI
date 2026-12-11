@@ -6,6 +6,10 @@
 
 #include "Lift.h"
 #include "bsp_can.h"
+#include "robot_control_config.h"
+#if CPI_VISUAL_Y_ALIGN_ENABLE
+#include "visual_y_align.h"
+#endif
 
 
 chassis_motor_info_t g_chassis_motors[CHASSIS_CAN_MOTOR_NUM] = {0};
@@ -274,6 +278,9 @@ void chassis_can_rx_fifo1_callback(CAN_HandleTypeDef *hcan)
 		else if (rx_header.IDE == CAN_ID_EXT)
 		{
 			uint8_t ext_addr = (uint8_t)((rx_header.ExtId >> 8) & 0xFFU);
+#if CPI_VISUAL_Y_ALIGN_ENABLE
+            visual_y_align_can_feedback(hcan, &rx_header, rx_data);
+#endif
 			if (ext_addr < 8U)
 			{
 				g_can_rx1_ext_addr_count[ext_addr]++;

@@ -1,0 +1,106 @@
+#include "visual_xy_test.h"
+#include "visual_y_align.h"
+#include "robot_control_config.h"
+#include "ops_navigation.h"
+#include "pi_link.h"
+#include "bsp_can.h"
+
+volatile visual_xy_debug_t g_visual_xy;
+volatile uint32_t g_visual_xy_stop;
+static uint32_t armed_at, started, pose_at, pose_frames, settled_at;
+static uint8_t task_requested, pose_settling, settling;
+static pi_target_t binding;
+static uint8_t running(void) {
+    return (uint8_t)(g_visual_xy.state==VISUAL_XY_WAIT_HOLD || g_visual_xy.state==VISUAL_XY_RUNNING);
+}
+static void finish(visual_xy_state_t state, uint32_t reason) {
+    g_visual_y_motion_gate=0U;
+    (void)ops_nav_stop();
+    (void)visual_y_align_stop();
+    g_visual_xy.reason=reason;g_visual_xy.state=(uint32_t)state;
+}
+void visual_xy_test_init(uint32_t now) {
+    armed_at=now;task_requested=pose_settling=settling=0U;
+    g_visual_y_motion_gate=0U;
+    g_visual_xy.x_request=g_visual_xy.y_request=0U;g_visual_xy.reason=0U;
+    g_visual_xy.service_tick=now;g_visual_xy.elapsed_ms=0U;
+    g_visual_xy.state=CPI_VISUAL_XY_TEST?VISUAL_XY_WAIT_LINK:VISUAL_XY_OFF;
+}
+uint8_t visual_xy_test_y_permitted(uint32_t now) {
+    return (uint8_t)(CPI_VISUAL_XY_TEST && running() &&
+      (uint32_t)(now-g_visual_xy.service_tick)<CPI_VISUAL_XY_SERVICE_TIMEOUT_MS);
+}
+uint8_t visual_xy_test_drive_permitted(uint32_t now) {
+    return (uint8_t)(CPI_VISUAL_XY_TEST && g_visual_xy.state==VISUAL_XY_RUNNING &&
+      g_visual_y.hold_ready &&
+      (uint32_t)(now-g_visual_y.service_tick)<CPI_VISUAL_XY_SERVICE_TIMEOUT_MS &&
+      (uint32_t)(now-g_visual_xy.service_tick)<CPI_VISUAL_XY_SERVICE_TIMEOUT_MS);
+}
+void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
+    pi_target_t target;
+    pi_task_info_t task;
+    uint8_t active=running();
+    if(g_visual_xy.state==VISUAL_XY_OFF) return;
+    g_visual_xy.service_tick=now;
+    if(g_visual_xy_stop) { g_visual_xy_stop=0U;finish(VISUAL_XY_STOPPED,0U);return; }
+    if(g_visual_xy.state!=VISUAL_XY_WAIT_LINK && !active) return;
+    pi_link_get_control_target(&target);pi_link_get_task_info(&task);
+    g_visual_xy.dx=target.dx;g_visual_xy.dy=target.dy;
+    g_visual_xy.elapsed_ms=(uint32_t)(now-(active?started:armed_at));
+    if(!active) {
+        if(g_visual_xy.elapsed_ms>=CPI_VISUAL_XY_ARM_TIMEOUT_MS) { finish(VISUAL_XY_TIMEOUT,1U);return; }
+        if(!pi_link_heartbeat_online()) {
+            if(task_requested) finish(VISUAL_XY_FAULT,2U);
+            return;
+        }
+        if(!task_requested) {
+            /* Automatic QR is disabled in this test. Submit BLOCK/RING exactly once. */
+            if(!pi_link_request_task((pi_task_code_t)CPI_VISUAL_XY_TASK)) { finish(VISUAL_XY_FAULT,3U);return; }
+            task_requested=1U;return;
+        }
+        if(task.state==PI_TASK_FAILED || task.state==PI_TASK_TIMEOUT || task.state==PI_TASK_DISCONNECTED) {
+            finish(VISUAL_XY_FAULT,4U);return;
+        }
+        if(task.state!=PI_TASK_ACTIVE || task.active_task!=CPI_VISUAL_XY_TASK ||
+           !target.valid || target.source_type!=7U || target.task!=CPI_VISUAL_XY_TASK ||
+           target.task_generation!=task.generation) return;
+        if(!chassis_ready || !g_ops_pose.valid || !gm6020_get_feedback(0,0)) { pose_settling=0U;return; }
+        if(!pose_settling) { pose_settling=1U;pose_at=now;pose_frames=g_ops_pose.frames; }
+        if((uint32_t)(now-pose_at)<200U || (uint32_t)(g_ops_pose.frames-pose_frames)<2U ||
+           !visual_y_align_is_ready()) return;
+        if(g_ops_goal.request_id!=g_ops_nav.ack_id || g_ops_nav.state==OPS_NAV_RUNNING ||
+           g_ops_nav.state==OPS_NAV_ARMING || g_ops_nav.state==OPS_NAV_HOLDING) { finish(VISUAL_XY_FAULT,5U);return; }
+        binding=target;started=now;
+        g_visual_xy.y_request=visual_y_align_start_continuous();
+        if(!g_visual_xy.y_request) { finish(VISUAL_XY_FAULT,6U);return; }
+        g_visual_xy.state=VISUAL_XY_WAIT_HOLD;return;
+    }
+    if(!chassis_ready || !g_ops_pose.valid) { finish(VISUAL_XY_FAULT,7U);return; }
+    if(!pi_link_heartbeat_online() || !target.valid || target.source_type!=7U ||
+       target.task_generation!=binding.task_generation || target.task!=binding.task || target.color!=binding.color) {
+        finish(VISUAL_XY_FAULT,8U);return;
+    }
+    if(g_visual_xy.elapsed_ms>=CPI_VISUAL_Y_TIMEOUT_MS) { finish(VISUAL_XY_TIMEOUT,9U);return; }
+    if(g_visual_y_command.request_id!=g_visual_xy.y_request) { finish(VISUAL_XY_STOPPED,10U);return; }
+    if(g_visual_y.ack_id!=g_visual_xy.y_request) return;
+    if(g_visual_y.state!=VISUAL_Y_WAIT_HOLD && g_visual_y.state!=VISUAL_Y_ALIGNING &&
+       g_visual_y.state!=VISUAL_Y_REACHED) { finish(VISUAL_XY_FAULT,100U+g_visual_y.state);return; }
+    if((uint32_t)(now-g_visual_y.service_tick)>=CPI_VISUAL_XY_SERVICE_TIMEOUT_MS) {
+        finish(VISUAL_XY_FAULT,11U);return;
+    }
+    if(g_visual_xy.state==VISUAL_XY_WAIT_HOLD) {
+        if(!g_visual_y.hold_ready) return;
+        g_visual_xy.x_request=ops_nav_align_visual_continuous();
+        if(!g_visual_xy.x_request) { finish(VISUAL_XY_FAULT,12U);return; }
+        g_visual_y_motion_gate=1U;g_visual_xy.state=VISUAL_XY_RUNNING;return;
+    }
+    if(g_ops_goal.request_id!=g_visual_xy.x_request) { finish(VISUAL_XY_STOPPED,13U);return; }
+    if(g_ops_nav.ack_id!=g_visual_xy.x_request) return;
+    if(g_ops_nav.state!=OPS_NAV_RUNNING && g_ops_nav.state!=OPS_NAV_HOLDING) {
+        finish(VISUAL_XY_FAULT,200U+g_ops_nav.state);return;
+    }
+    if(g_ops_nav.state==OPS_NAV_HOLDING && g_visual_y.state==VISUAL_Y_REACHED && g_visual_y.hold_ready) {
+        if(!settling) { settling=1U;settled_at=now; }
+        if((uint32_t)(now-settled_at)>=200U) finish(VISUAL_XY_REACHED,0U);
+    } else settling=0U;
+}

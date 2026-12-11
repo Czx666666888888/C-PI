@@ -1,10 +1,17 @@
 /* 实际编译参数见下方宏定义；运行调用参数及默认值在对应.c文件顶部。 */
 #ifndef ROBOT_CONTROL_CONFIG_H
 #define ROBOT_CONTROL_CONFIG_H
+/* Current KEY test: visual X(chassis+OPS) and Y(ID6), 6020 holds 210deg. */
+#ifndef CPI_VISUAL_XY_TEST
+#define CPI_VISUAL_XY_TEST 1
+#endif
+#define CPI_VISUAL_XY_TASK 2U /* Pi BLOCK; 3=RING */
+#define CPI_VISUAL_XY_ARM_TIMEOUT_MS 10000U
+#define CPI_VISUAL_XY_SERVICE_TIMEOUT_MS 50U
 /* 0: original chassis/OPS selection. 1: KEY-gated GM6020 pose sequence,
  * takes priority over chassis tests; no chassis initialization/update or OPS goals. */
 #ifndef CPI_GM6020_POSITION_TEST
-#define CPI_GM6020_POSITION_TEST 1
+#define CPI_GM6020_POSITION_TEST 0
 #endif
 /* User-measured absolute encoder poses; do not subtract the initial 210deg. */
 #define CPI_GM6020_INITIAL_ANGLE_DEG 210.0f
@@ -14,6 +21,22 @@
 #define CPI_GM6020_KEY_ANGLE_DEG CPI_GM6020_INITIAL_ANGLE_DEG /* compatibility alias; route starts/ends at INITIAL */
 #define CPI_GM6020_KEY_GOAL_TIMEOUT_MS 10000U
 #define CPI_GM6020_KEY_DWELL_MS 3000U
+/* Explicit Y alignment only: no automatic motor6 action on KEY or Pi task switch. */
+#ifndef CPI_VISUAL_Y_ALIGN_ENABLE
+#define CPI_VISUAL_Y_ALIGN_ENABLE 1
+#endif
+#define CPI_VISUAL_Y_DEADBAND_PX 10
+#define CPI_VISUAL_Y_KP_RPM_PX 0.2f
+#define CPI_VISUAL_Y_MAX_RPM 20.0f
+#define CPI_VISUAL_Y_ACC_RPMPS 100U
+#define CPI_VISUAL_Y_TIMEOUT_MS 10000U
+#define CPI_VISUAL_Y_POLL_MS 20U
+#define CPI_VISUAL_Y_MOTOR_TIMEOUT_MS 100U
+#define CPI_VISUAL_Y_FEEDBACK_WAIT_MS 1000U
+/* Experimental MOTOR angles, NOT millimetres; reference persists until MCU reset. */
+#define CPI_VISUAL_Y_TRAVEL_DEG 90.0f
+#define CPI_VISUAL_Y_STOP_MARGIN_DEG 15.0f
+#define CPI_VISUAL_Y_TOTAL_DEG 180.0f
 /* 1：四向定时底盘测试；0：使用OPS导航分支（当前KEY启动绝对XY持续保持）。 */
 #ifndef CPI_CHASSIS_STRAIGHT_TEST
 #define CPI_CHASSIS_STRAIGHT_TEST 0
@@ -30,6 +53,9 @@
  * 0 restores the historical CRSF/colour-action task; never connect both TXs. */
 #ifndef CPI_OPS_NAV_ENABLE
 #define CPI_OPS_NAV_ENABLE 1 /* 1接OPS/暂停CRSF，0历史遥控；USART1不能混接 */
+#endif
+#if CPI_VISUAL_XY_TEST && (!CPI_OPS_NAV_ENABLE || !CPI_VISUAL_Y_ALIGN_ENABLE)
+#error Visual XY test requires OPS and visual Y support
 #endif
 #if CPI_GM6020_POSITION_TEST && !CPI_OPS_NAV_ENABLE
 #error GM6020 test keeps OPS wiring; legacy CRSF must remain disabled

@@ -37,6 +37,7 @@ void pid_reset(pid_struct_t *pid);
 void    gimbal_goto_zero(void);
 /* Explicit one-shot target. Requires fresh CAN feedback; a feedback gap cancels
  * the target. Fresh data alone cannot rearm it; submit a new target after recovery. */
+void    gimbal_stop(void); /* Owner only: disarm/reset, no CAN send. */
 void    gimbal_goto_angle(float deg);    /* 通用: 转到任意角度(°) */
 void    gimbal_goto_30deg(void);
 void    gimbal_goto_60deg(void);
@@ -95,6 +96,7 @@ uint32_t gimbal_test_stop(void);
 /* Owner: existing StartTask06 only. init disarms pre-KEY mailbox requests.
  * step returns voltage for the existing guarded CAN send; no extra motor writer. */
 void gimbal_test_init(void);
+void gimbal_test_release(void); /* Owner-only handoff; preserves mailbox IDs for manual preemption. */
 int16_t gimbal_test_step(uint32_t now);
  
 #endif // __PID_H_

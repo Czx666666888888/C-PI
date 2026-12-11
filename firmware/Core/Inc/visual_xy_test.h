@@ -1,0 +1,20 @@
+#ifndef VISUAL_XY_TEST_H
+#define VISUAL_XY_TEST_H
+#include <stdint.h>
+typedef enum {
+    VISUAL_XY_OFF=0, VISUAL_XY_WAIT_LINK, VISUAL_XY_WAIT_HOLD, VISUAL_XY_RUNNING,
+    VISUAL_XY_REACHED, VISUAL_XY_STOPPED, VISUAL_XY_TIMEOUT, VISUAL_XY_FAULT
+} visual_xy_state_t;
+typedef struct {
+    uint32_t state, reason, service_tick, elapsed_ms, x_request, y_request;
+    int16_t dx, dy;
+} visual_xy_debug_t;
+extern volatile visual_xy_debug_t g_visual_xy;
+extern volatile uint32_t g_visual_xy_stop; /* Write 1 once; no automatic restart. */
+/* Original StartTask04 ONLY: one combined test after KEY, no full OPS route. */
+void visual_xy_test_init(uint32_t now);
+void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready);
+/* Output gate: never create a second chassis or actuator writer. */
+uint8_t visual_xy_test_drive_permitted(uint32_t now);
+uint8_t visual_xy_test_y_permitted(uint32_t now);
+#endif

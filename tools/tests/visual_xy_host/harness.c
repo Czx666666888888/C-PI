@@ -1,0 +1,146 @@
+/* Real protocol, navigation, Y/XY controllers, motor encoders and X_V2 frames.
+ * Deterministic observations, NOT a mechanical or camera plant simulation. */
+#define REAL_XY
+#define main visual_y_unused_main
+#include "../visual_y_host/harness.c"
+#undef main
+#include "visual_xy_test.h"
+volatile uint8_t g_auto_red_grab_done;
+static uint16_t seq=1;
+static float px,py,yaw,vx,vy,wz;
+static uint8_t usb=1;
+static unsigned task_count;
+static uint8_t wire_pi=1,wire_ops=1,wire_gm=1,wire_motor=1;
+static uint16_t crc16(const uint8_t *p,unsigned n) {
+ uint16_t c=65535;while(n--) {c^=(uint16_t)*p++<<8;for(unsigned j=0;j<8;j++)c=(uint16_t)((c<<1)^((c&32768)?0x1021:0));}return c;
+}
+uint8_t USB_CPI_IsConfigured(void) {return usb;}
+int USB_CPI_TrySend(const uint8_t *p,uint16_t n) {
+ unsigned offset=0;
+ while(offset+9U<=n) {if(p[offset+3]==5) {assert(p[offset+7]==2 || p[offset+7]==3);task_count++;}offset+=p[offset+6]+9U;}
+ return 0;
+}
+static void send_frame(unsigned type,const uint8_t *payload,unsigned n,int bad) {
+ uint8_t b[255]={0xa5,0x5a,1};uint16_t c;
+ b[3]=type;b[4]=seq;b[5]=seq>>8;seq++;b[6]=n;memcpy(b+7,payload,n);c=crc16(b,n+7);
+ b[n+7]=c;b[n+8]=c>>8;if(bad)b[n+8]^=1;
+ for(unsigned i=0;i<n+9;i++)pi_link_rx_byte_isr(b[i]);
+ pi_link_process();
+}
+static void hb(void) {const uint8_t p[4]={0};send_frame(1,p,4,0);}
+static void visual(int dx,int dy,unsigned color,int bad) {
+ uint8_t p[9]={0,0,1,0};p[4]=color;p[5]=dx;p[6]=dx>>8;p[7]=dy;p[8]=dy>>8;send_frame(7,p,9,bad);
+}
+static void pose_frame(void) {
+ uint8_t p[14]={0x5c},c=255;memcpy(p+1,&px,4);memcpy(p+5,&py,4);memcpy(p+9,&yaw,4);
+ for(unsigned i=0;i<13;i++){c^=p[i];for(unsigned j=0;j<8;j++)c=(uint8_t)((c>>1)^((c&1U)?0x8c:0));}
+ p[13]=c;for(unsigned i=0;i<14;i++)ops_nav_rx_byte_isr(p[i],tick);
+}
+static void ack_task(void) {
+ if(g_pi_task_info.state==PI_TASK_WAIT_ACK) {
+  uint8_t p[5]={(uint8_t)g_pi_task_info.request_seq,(uint8_t)(g_pi_task_info.request_seq>>8),2,2,0};send_frame(8,p,5,0);
+ }
+}
+static uint8_t terminal(void) {return g_visual_xy.state>=VISUAL_XY_REACHED;}
+static void cycle(int dx,int dy,unsigned color) {
+ int16_t v;
+ tick+=10;
+ if(wire_pi) {hb();ack_task();visual(dx,dy,color,0);}
+ if(wire_ops)pose_frame();
+ if(wire_gm)gm_frame();
+ if(wire_motor)pos_frame();
+ (void)ops_nav_receive_pose(tick);
+ visual_xy_test_poll(tick,1);
+ ops_nav_step(tick,1,&vx,&vy,&wz);
+ visual_xy_test_poll(tick,1);
+ if(!visual_xy_test_drive_permitted(tick))vx=vy=wz=0;
+ (void)visual_y_align_step(tick,visual_xy_test_y_permitted(tick),&v);
+ set_GM6020_motor_voltage(&hcan1,v);
+ assert(!g_gm6020_test_command.request_id); /* No full GM6020 test goal submitted. */
+}
+static void setup_xy(void) {
+ pi_filter_config_t cfg={320,240,12};pi_link_configure_filter(&cfg);gimbal_PID_init();
+ visual_y_align_init();visual_xy_test_init(tick);
+ for(unsigned i=0;i<150 && g_visual_xy.state!=VISUAL_XY_RUNNING;i++)cycle(50,40,1);
+ assert(g_visual_xy.state==VISUAL_XY_RUNNING && task_count==1);
+ for(unsigned i=0;i<3;i++)cycle(50,40,1);
+ assert(vx>0 && motor_signed_rpm10>0 && g_visual_y.hold_ready);
+}
+static void verify_stopped(void) {
+ for(unsigned i=0;i<10;i++)cycle(50,40,1);
+ assert(terminal() && vx==0 && vy==0 && wz==0 && motor_signed_rpm10==0);
+ uint32_t xr=g_visual_xy.x_request,yr=g_visual_xy.y_request;
+ for(unsigned i=0;i<70;i++)cycle(50,40,1);
+ assert(vx==0 && !motor_signed_rpm10 && g_visual_xy.x_request==xr && g_visual_xy.y_request==yr);
+}
+int main(int argc,char **argv) {
+ assert(argc==2);const char *mode=argv[1];
+ if(!strcmp(mode,"arm_timeout")) {
+  gimbal_PID_init();visual_y_align_init();visual_xy_test_init(tick);wire_pi=0;
+  for(unsigned i=0;i<1002;i++)cycle(50,40,1);
+  assert(g_visual_xy.state==VISUAL_XY_TIMEOUT && !speed_calls && !vx);return 0;
+ }
+ if(!strcmp(mode,"tick_wrap"))tick=UINT32_MAX-300;
+ setup_xy();
+ if(!strcmp(mode,"complete") || !strcmp(mode,"tick_wrap")) {
+  for(unsigned i=0;i<180 && !terminal();i++)cycle(0,0,1);
+  assert(g_visual_xy.state==VISUAL_XY_REACHED);verify_stopped();
+  gm_raw=4750;cycle(0,0,1);assert(gm_voltage>0); /* retain final 210deg hold */
+ } else if(!strcmp(mode,"x_first")) {
+  for(unsigned i=0;i<35;i++)cycle(0,40,1);
+  assert(g_ops_nav.state==OPS_NAV_HOLDING && motor_signed_rpm10>0 && !terminal());
+  for(unsigned i=0;i<25;i++)cycle(50,40,1);
+  assert(g_ops_nav.state==OPS_NAV_RUNNING && vx>0); /* x re-corrects while Y is still aligning */
+ } else if(!strcmp(mode,"y_first")) {
+  for(unsigned i=0;i<35;i++)cycle(50,0,1);
+  assert(g_visual_y.state==VISUAL_Y_REACHED && vx>0 && !terminal());
+  for(unsigned i=0;i<25;i++)cycle(50,40,1);
+  assert(motor_signed_rpm10>0 && !terminal());
+ } else if(!strcmp(mode,"gimbal_pause")) {
+  gm_raw=4000;cycle(50,40,1);cycle(50,40,1);
+  assert(vx==0 && !motor_signed_rpm10 && !terminal());
+  gm_raw=4779;for(unsigned i=0;i<25;i++)cycle(50,40,1);
+  assert(vx>0 && motor_signed_rpm10>0);
+ } else if(!strcmp(mode,"travel")) {
+  motor_pos=760;cycle(50,40,1);cycle(50,40,1);assert(terminal());verify_stopped();
+ } else if(!strcmp(mode,"motor_loss")) {
+  wire_motor=0;for(unsigned i=0;i<12;i++)cycle(50,40,1);assert(terminal());wire_motor=1;verify_stopped();
+ } else if(!strcmp(mode,"gimbal_loss")) {
+  wire_gm=0;for(unsigned i=0;i<12;i++)cycle(50,40,1);assert(terminal());wire_gm=1;verify_stopped();
+ } else if(!strcmp(mode,"ops_loss")) {
+  wire_ops=0;for(unsigned i=0;i<17;i++)cycle(50,40,1);assert(terminal());wire_ops=1;verify_stopped();
+ } else if(!strcmp(mode,"usb_loss")) {
+  usb=0;pi_link_disconnect_isr();pi_link_process();cycle(50,40,1);assert(terminal());usb=1;verify_stopped();
+ } else if(!strcmp(mode,"target_loss")) {
+  const uint8_t p[4]={0};send_frame(7,p,4,0);wire_pi=0;cycle(50,40,1);assert(terminal());wire_pi=1;verify_stopped();
+ } else if(!strcmp(mode,"color")) {
+  for(unsigned i=0;i<4;i++)cycle(50,40,3);
+  assert(terminal());verify_stopped();
+ } else if(!strcmp(mode,"task")) {
+  assert(pi_link_request_task(PI_TASK_RING));cycle(50,40,1);assert(terminal());wire_pi=0;verify_stopped();
+ } else if(!strcmp(mode,"stop")) {
+  g_visual_xy_stop=1;cycle(50,40,1);assert(g_visual_xy.state==VISUAL_XY_STOPPED);verify_stopped();
+ } else if(!strcmp(mode,"timeout")) {
+  for(unsigned i=0;i<1002 && !terminal();i++)cycle(50,40,1);
+  assert(terminal());verify_stopped();
+ } else if(!strcmp(mode,"crc") || !strcmp(mode,"sequence") || !strcmp(mode,"age")) {
+  wire_pi=0;
+  for(unsigned i=0;i<45;i++) {
+   uint8_t old[9]={0,0,1,0,1,50,0,40,0};
+   hb();
+   if(!strcmp(mode,"crc"))visual(50,40,1,1);
+   else if(!strcmp(mode,"sequence")) { uint16_t saved=seq;seq=1;visual(50,40,1,0);seq=saved; }
+   else {old[0]=0xf4;old[1]=1;send_frame(7,old,9,0);} /* stale age 500ms */
+   cycle(50,40,1);
+  }
+  assert(terminal());wire_pi=1;verify_stopped();
+ } else if(!strcmp(mode,"y_watchdog")) {
+  tick+=50;gm_frame();pos_frame();hb();visual(50,40,1,0);pose_frame();ops_nav_receive_pose(tick);
+  visual_xy_test_poll(tick,1);assert(terminal());verify_stopped();
+ } else if(!strcmp(mode,"x_watchdog")) {
+  tick+=50;gm_frame();pos_frame();hb();visual(50,40,1,0);
+  int16_t v;visual_y_align_step(tick,visual_xy_test_y_permitted(tick),&v);
+  assert(motor_signed_rpm10==0 && g_visual_y.state==VISUAL_Y_BUSY);
+ } else assert(!"unknown case");
+ printf("%s PASS\n",mode);return 0;
+}

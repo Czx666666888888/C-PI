@@ -151,6 +151,8 @@
 #include "chassis.h"
 #include "chassis_can.h"
 #include "X_V2.h"
+#include "visual_y_align.h"
+#include "visual_xy_test.h"
 #include "can.h"
 #include "bsp_can.h"
 #include "6020_pid.h"
@@ -305,7 +307,7 @@ void StartDefaultTask(void const * argument)
    * 判断: 目标≠0 而实测=0 → 电机没转(接线/使能/地址); 目标=0 → 遥控没给指令
    * Line8: CAN 接收诊断 */
 
-#if !CPI_GM6020_POSITION_TEST
+#if !CPI_GM6020_POSITION_TEST && !CPI_VISUAL_XY_TEST
   float    wrpm[4];
   float    wcmd[4];
   char     line[22];
@@ -318,7 +320,7 @@ void StartDefaultTask(void const * argument)
 
   for(;;)
   {
-#if CPI_GM6020_POSITION_TEST
+#if CPI_GM6020_POSITION_TEST || CPI_VISUAL_XY_TEST
     /* Test page takes precedence over the Pi page; use fresh CAN feedback,
      * never the target angle or a cached test-task observation. */
     {
@@ -335,11 +337,25 @@ void StartDefaultTask(void const * argument)
         snprintf(pi_rows[1], 22, "ANGLE:---.-- deg");
         snprintf(pi_rows[2], 22, "RAW:---- RPM:------");
       }
+#if CPI_VISUAL_XY_TEST
+      snprintf(pi_rows[3], 22, "XY:%lu E:%lu", (unsigned long)g_visual_xy.state, (unsigned long)g_visual_xy.reason);
+#else
       snprintf(pi_rows[3], 22, "STATE:%lu KEY:%lu",
                (unsigned long)g_gm6020_test.state, (unsigned long)g_gm6020_key_test_state);
+#endif
+      for (i = 4U; i < 8U; ++i) pi_rows[i][0] = '\0';
+#if CPI_VISUAL_Y_ALIGN_ENABLE
+      if (g_visual_y.state != VISUAL_Y_IDLE) {
+        snprintf(pi_rows[4], 22, "Y:%lu dy:%+d", (unsigned long)g_visual_y.state, (int)g_visual_y.dy);
+        snprintf(pi_rows[5], 22, "ID6:%+.1f RPM", (double)g_visual_y.motor_rpm);
+        snprintf(pi_rows[6], 22, "D:%+.1f S:%.1f", (double)g_visual_y.motor_offset_deg,
+                 (double)g_visual_y.motor_total_deg);
+        snprintf(pi_rows[7], 22, "Y TIME:%lu ms", (unsigned long)g_visual_y.elapsed_ms);
+      }
+#endif
       for (i = 0U; i < 8U; ++i) {
         uint8_t col = 0U;
-        if (i < 4U) while (col < 21U && pi_rows[i][col] != '\0') ++col;
+        while (col < 21U && pi_rows[i][col] != '\0') ++col;
         while (col < 21U) pi_rows[i][col++] = ' ';
         pi_rows[i][21] = '\0';
         OLED_ShowString_6x8((uint8_t)(i + 1U), 1U, pi_rows[i]);
@@ -468,7 +484,7 @@ void StartTask02(void const * argument)
   HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING);
   HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO1_MSG_PENDING);
 
-#if CPI_GM6020_POSITION_TEST
+#if CPI_GM6020_POSITION_TEST && !CPI_VISUAL_XY_TEST
   /* CAN RX remains available to GM6020. Do not enable/update chassis motors. */
   g_chassis_ready = 0U;
   for (;;) { osDelay(TASK_CHASSIS_PERIOD_MS); }
@@ -485,7 +501,7 @@ void StartTask02(void const * argument)
 
   chassis_init();
 
-#if CPI_CHASSIS_STRAIGHT_TEST
+#if CPI_CHASSIS_STRAIGHT_TEST && !CPI_VISUAL_XY_TEST
   /* 航向来自OPS/HWT101，BMI088不初始化、不读取，角速度环仍使用轮速反馈。 */
   chassis_set_gyro_yaw_enable(false);
 #elif CPI_OPS_NAV_ENABLE
@@ -618,7 +634,31 @@ void StartTask03(void const * argument)
 void StartTask04(void const * argument)
 {
   /* USER CODE BEGIN StartTask04 */
-#if CPI_GM6020_POSITION_TEST
+#if CPI_VISUAL_XY_TEST
+  float vx, vy, wz;
+  g_control_mode = CONTROL_MODE_AUTO;
+  g_tower_mode_active = 0U;
+  chassis_set_external_pose_control(true);
+  visual_xy_test_init(HAL_GetTick());
+  for (;;)
+  {
+    uint32_t now = HAL_GetTick();
+    OPS_UART_ServiceReceive();
+    (void)ops_nav_receive_pose(now);
+    visual_xy_test_poll(now, g_chassis_ready);
+    ops_nav_step(now, g_chassis_ready, &vx, &vy, &wz);
+    visual_xy_test_poll(now, g_chassis_ready);
+    if (!visual_xy_test_drive_permitted(now))
+    {
+      vx = vy = wz = 0.0f;
+      g_ops_nav.vx_forward_mps = g_ops_nav.vy_left_mps = g_ops_nav.wz_ccw_radps = 0.0f;
+    }
+    taskENTER_CRITICAL();
+    chassis_set_target(vx, vy, wz);
+    taskEXIT_CRITICAL();
+    osDelay(TASK_NAV_PERIOD_MS);
+  }
+#elif CPI_GM6020_POSITION_TEST
   g_control_mode = CONTROL_MODE_AUTO;
   for (;;)
   {
@@ -799,7 +839,9 @@ void StartTask05(void const * argument)
     CPI_PI_IMAGE_WIDTH / 2U, CPI_PI_IMAGE_HEIGHT / 2U, CPI_PI_CLUSTER_RADIUS_PX
   };
   pi_link_configure_filter(&filter);
+#if !CPI_VISUAL_XY_TEST
   pi_link_enable_auto_qr();
+#endif
   pi_link_key_init(HAL_GPIO_ReadPin(KEY_GPIO_Port, KEY_Pin) == GPIO_PIN_RESET, HAL_GetTick());
   /* 复用空闲任务：DMA字节缓冲在这里解析，ACK/STATUS只在任务中发送。 */
   for (;;)
@@ -822,7 +864,22 @@ void StartTask05(void const * argument)
 void StartTask06(void const * argument)
 {
   /* USER CODE BEGIN StartTask06 */
-#if CPI_GM6020_POSITION_TEST
+#if CPI_VISUAL_Y_ALIGN_ENABLE && CPI_OPS_NAV_ENABLE
+  uint32_t visual_manual_request = 0U;
+  visual_y_align_init();
+#endif
+#if CPI_VISUAL_XY_TEST
+  (void)visual_manual_request;
+  g_tower_mode_active = 0U;
+  for (;;)
+  {
+    int16_t visual_voltage = 0;
+    (void)visual_y_align_step(HAL_GetTick(), visual_xy_test_y_permitted(HAL_GetTick()), &visual_voltage);
+    g_6020_voltage_cmd = visual_voltage;
+    set_GM6020_motor_voltage(&hcan1, visual_voltage);
+    osDelay(TASK_TOWER_PERIOD_MS);
+  }
+#elif CPI_GM6020_POSITION_TEST
   uint32_t key_started = HAL_GetTick(), key_stable_at = 0U, key_epoch = 0U;
   uint32_t key_initial_request;
   uint32_t key_dwell_at = 0U;
@@ -836,6 +893,35 @@ void StartTask06(void const * argument)
   for (;;)
   {
     uint32_t now = HAL_GetTick(), epoch;
+#if CPI_VISUAL_Y_ALIGN_ENABLE
+    {
+      uint8_t was_owned;
+      uint32_t manual_request = g_gm6020_test_command.request_id;
+      int16_t visual_voltage;
+      uint8_t allow_visual;
+      if (g_visual_y.hold_owned && manual_request != visual_manual_request)
+        visual_y_align_release(); /* Manual gimbal/STOP outranks Y control. */
+      was_owned = g_visual_y.hold_owned;
+      allow_visual = (uint8_t)(was_owned ||
+        ((g_gm6020_key_test_state == 6U || g_gm6020_key_test_state == 4U) &&
+         g_gm6020_test.state == GM6020_TEST_REACHED &&
+         g_gm6020_test.target_deg == CPI_GM6020_INITIAL_ANGLE_DEG &&
+         manual_request == g_gm6020_test.ack_id));
+      if (visual_y_align_step(now, allow_visual, &visual_voltage))
+      {
+        if (!was_owned)
+        {
+          gimbal_test_release(); /* New owner arms 210deg on NEXT tick. */
+          visual_manual_request = manual_request;
+          g_gm6020_key_test_state = 4U;
+        }
+        g_6020_voltage_cmd = visual_voltage;
+        set_GM6020_motor_voltage(&hcan1, g_6020_voltage_cmd);
+        osDelay(TASK_TOWER_PERIOD_MS);
+        continue;
+      }
+    }
+#endif
     if (g_gm6020_key_test_state == 1U)
     {
       if (g_gm6020_test_command.request_id != key_initial_request)
@@ -917,13 +1003,24 @@ void StartTask06(void const * argument)
     osDelay(TASK_TOWER_PERIOD_MS);
   }
 #elif CPI_OPS_NAV_ENABLE
-  /* Commissioning: CRSF and colour-triggered actuator actions are disabled.
-     No competing chassis writer; keep tower rotation commanded off. */
+  /* Explicit visual-Y owns ID6/6020 here. StartTask04 remains the sole chassis writer.
+   * Idle behaviour is unchanged: no actuator action until an explicit request. */
+#if CPI_VISUAL_Y_ALIGN_ENABLE
+  (void)visual_manual_request;
+#endif
   for (;;)
   {
+    int16_t visual_voltage = 0;
     g_tower_mode_active = 0U;
-    set_GM6020_motor_voltage(&hcan1, 0);
-    osDelay(TASK_TOWER_DISABLED_MS);
+#if CPI_VISUAL_Y_ALIGN_ENABLE
+    uint8_t allow_visual = (uint8_t)(!CPI_CHASSIS_STRAIGHT_TEST &&
+      g_ops_nav.state != OPS_NAV_RUNNING && g_ops_nav.state != OPS_NAV_ARMING &&
+      g_ops_goal.request_id == g_ops_nav.ack_id);
+    (void)visual_y_align_step(HAL_GetTick(), allow_visual, &visual_voltage);
+#endif
+    g_6020_voltage_cmd = visual_voltage;
+    set_GM6020_motor_voltage(&hcan1, visual_voltage);
+    osDelay(TASK_TOWER_PERIOD_MS);
   }
 #else
   /* ── 塔吊遥控任务 ──

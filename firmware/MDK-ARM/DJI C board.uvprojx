@@ -436,6 +436,16 @@
               <FilePath>../Core/Src/pi_link.c</FilePath>
             </File>
             <File>
+              <FileName>visual_xy_test.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/Src/visual_xy_test.c</FilePath>
+            </File>
+            <File>
+              <FileName>visual_y_align.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/Src/visual_y_align.c</FilePath>
+            </File>
+            <File>
               <FileName>ops_navigation.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/ops_navigation.c</FilePath>

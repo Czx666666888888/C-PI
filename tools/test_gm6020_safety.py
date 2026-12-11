@@ -17,7 +17,7 @@ includes = [stub] + [root / 'firmware/Lib' / name / 'Inc'
 includes += [root / 'firmware/Core/Inc']
 sources = [stub / 'harness.c'] + [root / 'firmware/Lib' / name / 'Src' / file
            for name, file in [('6020', 'bsp_can.c'), ('6020_pid', '6020_pid.c'), ('chassis_can', 'chassis_can.c')]]
-command = [gcc, '-std=c99', '-Wall', '-Wextra', '-Wno-unused-function', '-DCPI_GM6020_POSITION_TEST=0']
+command = [gcc, '-DCPI_VISUAL_XY_TEST=0', '-DCPI_VISUAL_Y_ALIGN_ENABLE=0', '-std=c99', '-Wall', '-Wextra', '-Wno-unused-function', '-DCPI_GM6020_POSITION_TEST=0']
 for include in includes:
     command += ['-I', str(include)]
 # The default OPS build excludes the legacy tower branch. Compile and exercise
@@ -62,7 +62,7 @@ for scenario in ('reverse_return', 'reverse_gap', 'reverse_stop', 'tolerance_pos
 boot = (root / 'firmware/Core/Src/main.c').read_text(encoding='utf-8-sig')
 selection = boot.split('/* USER CODE END 2 */', 1)[1].split('/* Call init function', 1)[0]
 for enabled, straight in ((0, 0), (0, 1), (1, 0), (1, 1)):
-    result = subprocess.run([gcc, '-E', '-P', '-x', 'c', '-I', str(root / 'firmware/Core/Inc'),
+    result = subprocess.run([gcc, '-DCPI_VISUAL_XY_TEST=0', '-E', '-P', '-x', 'c', '-I', str(root / 'firmware/Core/Inc'),
                              f'-DCPI_GM6020_POSITION_TEST={enabled}', f'-DCPI_CHASSIS_STRAIGHT_TEST={straight}', '-'],
                             input='#include "robot_control_config.h"\n' + selection,
                             text=True, capture_output=True, check=True).stdout

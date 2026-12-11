@@ -1,0 +1,224 @@
+#include "visual_y_align.h"
+#include "robot_control_config.h"
+#include "6020_pid.h"
+#include "bsp_can.h"
+#include "pi_link.h"
+#include "chassis_can.h"
+#include "X_V2.h"
+#include "FreeRTOS.h"
+#include "task.h"
+#include <math.h>
+#include <limits.h>
+
+volatile visual_y_command_t g_visual_y_command;
+volatile visual_y_debug_t g_visual_y;
+volatile uint32_t g_visual_y_trigger, g_visual_y_request_id;
+volatile uint8_t g_visual_y_motion_gate;
+static uint8_t continuous;
+static volatile int32_t position_deci;
+static volatile uint32_t position_tick, position_epoch, position_frames, motor_error_count;
+static volatile uint8_t position_seen;
+static uint8_t ready, owned, need_arm, hold_settling, aligned_settling, have_position;
+static uint8_t origin_set, motor_enabled;
+static uint32_t hold_at, align_at, align_frames, started, poll_at, gm_epoch, motor_epoch;
+static uint32_t can_errors, pi_errors, drive_errors, last_position_frame;
+static uint16_t gimbal_can_errors;
+static float origin, last_position;
+static pi_target_t binding;
+
+void visual_y_align_can_feedback(CAN_HandleTypeDef *can, const CAN_RxHeaderTypeDef *h,
+                                 const uint8_t d[8]) {
+#if CPI_VISUAL_Y_ALIGN_ENABLE
+    uint32_t mag, now;
+    if(can->Instance!=CAN1 || h->IDE!=CAN_ID_EXT || h->RTR!=CAN_RTR_DATA || h->ExtId!=0x600U) return;
+    if(h->DLC==3U && (d[0]==0xF3U || d[0]==0xF6U || d[0]==0xFEU) && d[2]==0x6BU) {
+        if(d[1]!=2U) motor_error_count++;
+        return;
+    }
+    if(h->DLC!=7U || d[0]!=0x36U || d[1]>1U || d[6]!=0x6BU) {
+        if(h->DLC && d[0]==0x36U) g_visual_y.position_errors++;
+        return;
+    }
+    mag=((uint32_t)d[2]<<24)|((uint32_t)d[3]<<16)|((uint32_t)d[4]<<8)|d[5];
+    if(mag>INT32_MAX) { g_visual_y.position_errors++; return; }
+    now=HAL_GetTick();
+    if(!position_seen || (uint32_t)(now-position_tick)>=CPI_VISUAL_Y_MOTOR_TIMEOUT_MS) position_epoch++;
+    position_deci=d[1]?-(int32_t)mag:(int32_t)mag;
+    position_tick=now; position_frames++; position_seen=1U;
+#else
+    (void)can;(void)h;(void)d;
+#endif
+}
+static uint8_t motor_snapshot(uint32_t now, float *pos, uint32_t *epoch, uint32_t *frames) {
+    uint32_t primask=__get_PRIMASK(), stamp;
+    uint8_t seen;
+    __disable_irq();
+    *pos=(float)position_deci*0.1f; *epoch=position_epoch; *frames=position_frames;
+    stamp=position_tick; seen=position_seen;
+    __set_PRIMASK(primask);
+    return (uint8_t)(seen && (uint32_t)(now-stamp)<CPI_VISUAL_Y_MOTOR_TIMEOUT_MS);
+}
+static uint8_t active(void) {
+    return (uint8_t)(g_visual_y.state==VISUAL_Y_WAIT_HOLD || g_visual_y.state==VISUAL_Y_ALIGNING ||
+                     (continuous && g_visual_y.state==VISUAL_Y_REACHED));
+}
+static void motor_stop(void) {
+    if(owned) {
+        vTaskSuspendAll(); X_V2_Stop_Now(6U,false); (void)xTaskResumeAll();
+    }
+    g_visual_y.motor_rpm=0.0f;
+}
+static void finish(visual_y_state_t state) {
+    motor_stop(); aligned_settling=0U;
+    g_visual_y.state=(uint32_t)state;
+}
+static uint32_t submit(uint32_t command) {
+    uint32_t id=0U;
+    taskENTER_CRITICAL();
+    if(CPI_VISUAL_Y_ALIGN_ENABLE && CPI_OPS_NAV_ENABLE && ready &&
+       (command==2U || (!active() && g_visual_y_command.request_id==g_visual_y.ack_id))) {
+        g_visual_y_command.command=command;
+        id=g_visual_y_command.request_id+1U; if(!id) id=1U;
+        __DMB();g_visual_y_command.request_id=id;
+    }
+    taskEXIT_CRITICAL();return id;
+}
+uint32_t visual_y_align_start(void) { return submit(1U); }
+uint32_t visual_y_align_start_continuous(void) { return submit(3U); }
+uint8_t visual_y_align_is_ready(void) { return ready; }
+uint32_t visual_y_align_stop(void) { return submit(2U); }
+void visual_y_align_init(void) {
+    ready=1U;owned=0U;origin_set=0U;motor_enabled=0U;
+    g_visual_y.hold_owned=0U;g_visual_y.state=VISUAL_Y_IDLE;
+    g_visual_y.ack_id=g_visual_y_command.request_id; /* discard pre-KEY requests */
+}
+void visual_y_align_release(void) {
+    if(owned) { finish(VISUAL_Y_STOPPED); gimbal_stop(); }
+    owned=0U;g_visual_y.hold_owned=0U;
+    g_visual_y.ack_id=g_visual_y_command.request_id;
+}
+static uint8_t target_ok(const pi_target_t *t) {
+    return (uint8_t)(pi_link_heartbeat_online() && t->valid && t->source_type==7U &&
+      (t->task==PI_TASK_BLOCK || t->task==PI_TASK_RING) &&
+      t->age_ms<=CPI_PI_LOC_CONTROL_TIMEOUT_MS &&
+      (uint32_t)(HAL_GetTick()-t->last_rx_tick)<=CPI_PI_LOC_CONTROL_TIMEOUT_MS-t->age_ms);
+}
+uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage) {
+    pi_target_t target;
+    moto_info_t gm;
+    float pos;
+    uint32_t id, command, epoch, frames, current_gm_epoch;
+    uint8_t gm_valid, motor_valid, reached;
+    *voltage=0;g_visual_y.hold_ready=0U;g_visual_y.service_tick=now;
+    if(!CPI_VISUAL_Y_ALIGN_ENABLE || !CPI_OPS_NAV_ENABLE || !ready) return 0U;
+    if(g_visual_y_trigger==1U || g_visual_y_trigger==2U) {
+        uint32_t trigger=g_visual_y_trigger; g_visual_y_trigger=0U;
+        g_visual_y_request_id=trigger==1U?visual_y_align_start():visual_y_align_stop();
+    }
+    gm_valid=gm6020_get_feedback(&gm,&current_gm_epoch);
+    motor_valid=motor_snapshot(now,&pos,&epoch,&frames);
+    g_visual_y.motor_feedback_valid=motor_valid;
+    pi_link_get_control_target(&target);
+    id=g_visual_y_command.request_id;
+    if(id!=g_visual_y.ack_id) {
+        __DMB();command=g_visual_y_command.command;__DMB();
+        if(id==g_visual_y_command.request_id) {
+            g_visual_y.ack_id=id;
+            if(command==2U) finish(VISUAL_Y_STOPPED);
+            else if((command!=1U && command!=3U) || !allow_start) finish(VISUAL_Y_BUSY);
+            else if(!target_ok(&target)) finish(VISUAL_Y_TARGET_LOST);
+            else if(!gm_valid) finish(VISUAL_Y_GIMBAL_LOST);
+            else {
+                motor_stop(); owned=1U;g_visual_y.hold_owned=1U; need_arm=1U;
+                hold_settling=aligned_settling=have_position=motor_enabled=0U;
+                started=poll_at=now;gm_epoch=current_gm_epoch;binding=target;continuous=(uint8_t)(command==3U);
+                gimbal_can_errors=g_6020_tx_drop_count;
+                can_errors=g_chassis_can_tx_drop_count;pi_errors=g_pi_rx_errors;drive_errors=motor_error_count;
+                g_visual_y.elapsed_ms=0U;g_visual_y.motor_total_deg=0.0f;
+                g_visual_y.state=VISUAL_Y_WAIT_HOLD;
+                motor_stop(); /* Do not move while the old gimbal owner retires. */
+                return 1U;
+            }
+        }
+    }
+    if(!owned) return 0U;
+    if(!gm_valid || current_gm_epoch!=gm_epoch) {
+        gimbal_stop();finish(VISUAL_Y_GIMBAL_LOST);return 1U;
+    }
+    if(need_arm) {
+        need_arm=0U;gimbal_goto_angle(CPI_GM6020_INITIAL_ANGLE_DEG);
+    }
+    *voltage=gimbal_update(gm.rotor_angle,gm.rotor_speed);
+    if(!active()) { motor_stop();return 1U; } /* Retry STOP; never automatically resume Y. */
+    g_visual_y.elapsed_ms=(uint32_t)(now-started);g_visual_y.dy=target.dy;
+    if(!allow_start) { finish(VISUAL_Y_BUSY);return 1U; }
+    if(g_chassis_can_tx_drop_count!=can_errors || g_6020_tx_drop_count!=gimbal_can_errors ||
+       motor_error_count!=drive_errors) {
+        finish(VISUAL_Y_CAN_ERROR);return 1U;
+    }
+    if(!target_ok(&target) || target.task_generation!=binding.task_generation ||
+       target.task!=binding.task || target.color!=binding.color || g_pi_rx_errors!=pi_errors) {
+        finish(VISUAL_Y_TARGET_LOST);return 1U;
+    }
+    if(g_visual_y.elapsed_ms>=CPI_VISUAL_Y_TIMEOUT_MS) { finish(VISUAL_Y_TIMEOUT);return 1U; }
+    if((uint32_t)(now-poll_at)>=CPI_VISUAL_Y_POLL_MS) {
+        poll_at=now;
+        vTaskSuspendAll(); X_V2_Read_Sys_Params(6U,S_CPOS); (void)xTaskResumeAll();
+    }
+    if(motor_valid) {
+        if(!have_position) {
+            have_position=1U;motor_epoch=epoch;last_position=pos;last_position_frame=frames;
+            if(!origin_set) { origin=pos;origin_set=1U; }
+        } else if(epoch!=motor_epoch) { finish(VISUAL_Y_MOTOR_LOST);return 1U; }
+        if(frames!=last_position_frame) {
+            g_visual_y.motor_total_deg+=fabsf(pos-last_position);
+            last_position=pos;last_position_frame=frames;
+        }
+        g_visual_y.motor_offset_deg=pos-origin;
+        if(fabsf(pos-origin)>=CPI_VISUAL_Y_TRAVEL_DEG ||
+           g_visual_y.motor_total_deg>=CPI_VISUAL_Y_TOTAL_DEG) {
+            finish(VISUAL_Y_TRAVEL_LIMIT);return 1U;
+        }
+    } else {
+        motor_stop();hold_settling=0U;
+        if(have_position || g_visual_y.elapsed_ms>=CPI_VISUAL_Y_FEEDBACK_WAIT_MS) finish(VISUAL_Y_MOTOR_LOST);
+        return 1U;
+    }
+    reached=gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed);
+    if(!reached) {
+        motor_stop();hold_settling=aligned_settling=0U;g_visual_y.state=VISUAL_Y_WAIT_HOLD;
+        return 1U;
+    }
+    if(!hold_settling) { hold_settling=1U;hold_at=now; }
+    if((uint32_t)(now-hold_at)<200U) { motor_stop();return 1U; }
+    g_visual_y.hold_ready=1U;
+    g_visual_y.state=VISUAL_Y_ALIGNING;
+    if(continuous && !g_visual_y_motion_gate) { motor_stop();return 1U; }
+    if(target.dy>-CPI_VISUAL_Y_DEADBAND_PX && target.dy<CPI_VISUAL_Y_DEADBAND_PX) {
+        motor_stop();
+        if(!aligned_settling) { aligned_settling=1U;align_at=now;align_frames=target.seq; }
+        if((uint32_t)(now-align_at)>=200U && target.seq!=(uint16_t)align_frames) {
+            if(continuous) g_visual_y.state=VISUAL_Y_REACHED;
+            else finish(VISUAL_Y_REACHED);
+        }
+    } else {
+        float rpm=CPI_VISUAL_Y_KP_RPM_PX*(float)target.dy;
+        float offset=pos-origin;
+        aligned_settling=0U;
+        if((rpm>0 && offset>=CPI_VISUAL_Y_TRAVEL_DEG-CPI_VISUAL_Y_STOP_MARGIN_DEG) ||
+           (rpm<0 && offset<=-CPI_VISUAL_Y_TRAVEL_DEG+CPI_VISUAL_Y_STOP_MARGIN_DEG)) {
+            finish(VISUAL_Y_TRAVEL_LIMIT);return 1U;
+        }
+        if(rpm>CPI_VISUAL_Y_MAX_RPM) rpm=CPI_VISUAL_Y_MAX_RPM;
+        if(rpm<-CPI_VISUAL_Y_MAX_RPM) rpm=-CPI_VISUAL_Y_MAX_RPM;
+        /* Vendor X_V2 functions use shared static command buffers. Prevent
+         * task preemption during encoding/send, but keep IRQs/ticks running so
+         * the existing bounded CAN waits cannot deadlock. */
+        vTaskSuspendAll();
+        if(!motor_enabled) { X_V2_En_Control(6U,true,false);motor_enabled=1U; }
+        X_V2_Vel_Control(6U,rpm>0?0U:1U,CPI_VISUAL_Y_ACC_RPMPS,fabsf(rpm),false);
+        (void)xTaskResumeAll();
+        g_visual_y.motor_rpm=rpm;
+    }
+    return 1U;
+}

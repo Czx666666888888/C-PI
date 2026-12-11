@@ -192,7 +192,7 @@ uint32_t ops_nav_rotate_in_place(float delta_yaw_deg) {
 }
 uint32_t ops_nav_rotate_90(void) { return ops_nav_rotate_in_place(90.0f); }
 uint32_t ops_nav_forward(float distance) { return ops_nav_move_relative(distance,0.0f,0.0f); }
-uint32_t ops_nav_align_visual(void) {
+static uint32_t submit_visual(uint32_t continuous) {
     pi_target_t target;
     uint32_t id=0U;
     taskENTER_CRITICAL();
@@ -205,7 +205,7 @@ uint32_t ops_nav_align_visual(void) {
         g_ops_goal.yaw_deg=g_ops_pose.yaw_deg;
         g_ops_goal.max_speed_mps=NAV_VISUAL_MAX_SPEED; g_ops_goal.max_wz_radps=0.3f;
         g_ops_goal.timeout_ms=NAV_VISUAL_TIMEOUT_MS;
-        g_ops_goal.command=8U; g_ops_goal.hold_position=0U;
+        g_ops_goal.command=8U; g_ops_goal.hold_position=continuous;
         visual_binding=target;
         id=g_ops_goal.request_id+1U; if(!id) id=1U;
         visual_request_id=id;
@@ -213,6 +213,16 @@ uint32_t ops_nav_align_visual(void) {
     }
     taskEXIT_CRITICAL();
     return id;
+}
+uint32_t ops_nav_align_visual(void) { return submit_visual(0U); }
+uint32_t ops_nav_align_visual_continuous(void) { return submit_visual(1U); }
+uint32_t ops_nav_stop(void) {
+    uint32_t id;
+    taskENTER_CRITICAL();
+    g_ops_goal.command=2U;
+    id=g_ops_goal.request_id+1U; if(!id) id=1U;
+    __DMB(); g_ops_goal.request_id=id;
+    taskEXIT_CRITICAL();return id;
 }
 /* 向目标邮箱提交绝对OPS坐标及航向；只发布请求，不在本函数直接发电机命令。 */
 static uint32_t submit_absolute(float x, float y, float yaw_deg, uint32_t hold) {
@@ -314,7 +324,7 @@ static uint8_t valid_request(const ops_nav_command_t *r) {
        r->max_speed_mps<NAV_MIN_SPEED_MPS||r->max_speed_mps>NAV_MAX_SPEED_MPS||r->max_wz_radps<NAV_MIN_WZ_RADPS||r->max_wz_radps>NAV_MAX_WZ_RADPS||
        r->timeout_ms<NAV_MIN_DURATION_MS||r->timeout_ms>NAV_MAX_DURATION_MS||r->hold_position>1U) return 0U;
     if(r->command==8U)
-        return (uint8_t)(r->request_id==visual_request_id && r->hold_position==0U &&
+        return (uint8_t)(r->request_id==visual_request_id && r->hold_position<=1U &&
             r->max_speed_mps<=NAV_VISUAL_MAX_SPEED && r->max_wz_radps<=0.3f &&
             r->timeout_ms<=NAV_VISUAL_TIMEOUT_MS && finite_float(r->x_m) &&
             finite_float(r->y_m) && finite_float(r->yaw_deg));
@@ -478,11 +488,14 @@ void ops_nav_step(uint32_t now, uint8_t ready, float *vx, float *vy, float *wz) 
         if(abs(target.dx)<NAV_VISUAL_LIMIT_PX && fabsf(lateral)<=POSITION_TOLERANCE_M &&
            fabsf(ea)<=NAV_YAW_TOLERANCE_DEG*(PI_F/180.0f)) {
             if(!settling) { settling=1U; settle_at=now; settle_frame=g_ops_pose.frames; }
-            if((uint32_t)(now-settle_at)>=NAV_STABLE_MS && g_ops_pose.frames-settle_frame>=NAV_STABLE_FRAMES)
-                stop(OPS_NAV_REACHED);
+            if((uint32_t)(now-settle_at)>=NAV_STABLE_MS && g_ops_pose.frames-settle_frame>=NAV_STABLE_FRAMES) {
+                if(goal.hold_position) g_ops_nav.state=OPS_NAV_HOLDING;
+                else stop(OPS_NAV_REACHED);
+            }
             goto done;
         }
         settling=0U;
+        g_ops_nav.state=OPS_NAV_RUNNING;
         *wz=limit(NAV_YAW_KP*ea,goal.max_wz_radps);
         if(fabsf(ea)>NAV_TRANSLATION_YAW_LIMIT_DEG*(PI_F/180.0f)) goto done;
         forward=abs(target.dx)<NAV_VISUAL_LIMIT_PX?0.0f:limit(NAV_VISUAL_KP*target.dx,goal.max_speed_mps);
