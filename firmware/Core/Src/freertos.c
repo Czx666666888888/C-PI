@@ -153,6 +153,7 @@
 #include "X_V2.h"
 #include "visual_y_align.h"
 #include "visual_xy_test.h"
+#include "pi_transport.h"
 #include "can.h"
 #include "bsp_can.h"
 #include "6020_pid.h"
@@ -338,6 +339,9 @@ void StartDefaultTask(void const * argument)
         snprintf(pi_rows[2], 22, "RAW:---- RPM:------");
       }
 #if CPI_VISUAL_XY_TEST
+      /* Keep complete OPS error counters visible in every joint-test state. */
+      snprintf(pi_rows[0], 22, "FE:%lu GM:%s", (unsigned long)g_ops_nav.frame_errors, valid ? "OK" : "LOST");
+      snprintf(pi_rows[2], 22, "RX:%lu", (unsigned long)g_ops_nav.rx_errors);
       snprintf(pi_rows[3], 22, "XY:%lu E:%lu", (unsigned long)g_visual_xy.state, (unsigned long)g_visual_xy.reason);
 #else
       snprintf(pi_rows[3], 22, "STATE:%lu KEY:%lu",
@@ -361,7 +365,12 @@ void StartDefaultTask(void const * argument)
                  (unsigned)((flags>>1)&1U), (unsigned)((flags>>2)&1U));
         snprintf(pi_rows[5], 22, "OPS:%u BASE:%u", (unsigned)((flags>>4)&1U), (unsigned)((flags>>3)&1U));
         snprintf(pi_rows[6], 22, "F:%lu AGE:%lu", (unsigned long)g_ops_pose.frames, (unsigned long)g_ops_pose.age_ms);
+#if CPI_PI_UART6_ENABLE
+        snprintf(pi_rows[7], 22, "U6:%lu W:%lu", (unsigned long)g_pi_uart6_rx_bytes,
+                 (unsigned long)g_visual_xy.elapsed_ms);
+#else
         snprintf(pi_rows[7], 22, "WAIT:%lu ms", (unsigned long)g_visual_xy.elapsed_ms);
+#endif
       }
 #endif
       for (i = 0U; i < 8U; ++i) {
@@ -857,7 +866,10 @@ void StartTask05(void const * argument)
   /* 复用空闲任务：DMA字节缓冲在这里解析，ACK/STATUS只在任务中发送。 */
   for (;;)
   {
-    /* USB CDC中断已缓冲字节；不启动USART3接收，避免两个输入源混帧。 */
+    /* Exactly one Pi input backend; OPS keeps USART1, USART3 is not started. */
+#if CPI_PI_UART6_ENABLE
+    PI_UART6_ServiceReceive();
+#endif
     pi_link_process();
     (void)pi_link_key_poll(HAL_GPIO_ReadPin(KEY_GPIO_Port, KEY_Pin) == GPIO_PIN_RESET, HAL_GetTick());
     osDelay(TASK_PI_PERIOD_MS);

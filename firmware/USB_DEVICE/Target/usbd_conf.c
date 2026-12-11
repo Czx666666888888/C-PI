@@ -20,6 +20,7 @@
 #include "stm32f4xx_hal.h"
 #include "usbd_core.h"
 #include "pi_link.h"
+#include "robot_control_config.h"
 
 /* Private typedef -----------------------------------------------------------*/
 /* Private define ------------------------------------------------------------*/
@@ -137,7 +138,9 @@ void HAL_PCD_ResetCallback(PCD_HandleTypeDef *hpcd)
   USBD_LL_SetSpeed(hpcd->pData, speed);  
   
   /* Reset Device */
+#if !CPI_PI_UART6_ENABLE
   pi_link_disconnect_isr();
+#endif
   USBD_LL_Reset(hpcd->pData);
 }
 
@@ -148,7 +151,9 @@ void HAL_PCD_ResetCallback(PCD_HandleTypeDef *hpcd)
   */
 void HAL_PCD_SuspendCallback(PCD_HandleTypeDef *hpcd)
 {
+#if !CPI_PI_UART6_ENABLE
   pi_link_disconnect_isr();
+#endif
   USBD_LL_Suspend(hpcd->pData);
 }
 
@@ -201,7 +206,9 @@ void HAL_PCD_ConnectCallback(PCD_HandleTypeDef *hpcd)
   */
 void HAL_PCD_DisconnectCallback(PCD_HandleTypeDef *hpcd)
 {
+#if !CPI_PI_UART6_ENABLE
   pi_link_disconnect_isr();
+#endif
   USBD_LL_DevDisconnected(hpcd->pData);
 }
 

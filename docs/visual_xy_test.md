@@ -1,3 +1,5 @@
+> 2026-12-12更新：当前Pi实际使用UART6，USB仅为回退方案，见[当前接线](pi_uart6_20261212.md)。
+
 # KEY视觉XY联合测试（2026-12-11）
 
 当前已选此测试模式。KEY后只执行一次视觉XY对齐，不执行6020的四位置全流程、
@@ -163,3 +165,23 @@ Y/XY测试执行器及本说明。没有修改OPS的接收、坐标、CRC判定�
 - `./tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe`：0 errors、5项原有warnings；日志`.local/keil-20261211-235719-674.log`。
 
 主机输入为模拟反馈；本轮没有确认实机OPS接收状态，也没有烧录，实机 **UNVERIFIED**。
+
+
+## OPS错误计数显示（2026-12-12）
+
+按用户要求，XY模式的OLED第一行固定显示`FE:<frame_errors> GM:OK/LOST`，
+第三行固定显示`RX:<rx_errors>`。计数直接来自`g_ops_nav.frame_errors/rx_errors`，
+使用完整32位十进制，不取模、不清零；等待、运行、完成及中止后均可直接查看。
+第二行仍显示真实6020角度；该模式原第三行RAW/RPM由RX计数替换，原6020序列模式的页面保持。
+
+`XY=6 E=1`表示KEY后等待启动条件超过10秒，不是进入运动后的故障。
+OPS随后恢复并不会自动重启旧测试；应先让Pi、OPS与底盘就绪，再复位按KEY。
+此时PI/ACK/T/OPS/BASE显示超时前最后一次检查的状态；F/AGE仍为当前OPS接收诊断。
+本轮仅补显示，不放宽启动门槛、CRC、超时、失联停车，也不自动重试。
+
+修改：`firmware/Core/Src/freertos.c`及本说明。
+验证命令：`./tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe`，0 errors、5项原有warnings；日志`.local/keil-20261212-001635-941.log`。
+未烧录，实机显示及本次缺失的就绪条件仍UNVERIFIED。
+
+
+当前PI0问题已根据用户UART6接线修正固件后端；尚未实机验证，详见当前接线说明。

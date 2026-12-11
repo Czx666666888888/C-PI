@@ -431,6 +431,11 @@
               <FilePath>../USB_DEVICE/Target/usbd_conf.c</FilePath>
             </File>
             <File>
+              <FileName>pi_uart6.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/Src/pi_uart6.c</FilePath>
+            </File>
+            <File>
               <FileName>pi_link.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/pi_link.c</FilePath>

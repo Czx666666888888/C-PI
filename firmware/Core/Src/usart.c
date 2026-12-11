@@ -32,6 +32,7 @@
 #include "pi_link.h"
 #include "robot_control_config.h"
 #include "ops_navigation.h"
+#include "pi_transport.h"
 
 /* USART1 byte RX: OPS9 in navigation mode; CRSF only in legacy build. */
 static uint8_t s_uart1_rx_byte = 0U;
@@ -357,6 +358,12 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
         HAL_UART_Receive_IT(&huart1, &s_uart1_rx_byte, 1U);
 #endif
     }
+#if CPI_PI_UART6_ENABLE
+    else if (huart->Instance == USART6)
+    {
+        PI_UART6_RxComplete();
+    }
+#endif
     else if (huart->Instance == USART3)
     {
         uint8_t byte = s_pi_rx_byte;
@@ -387,6 +394,12 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
         HAL_UART_Receive_IT(&huart1, &s_uart1_rx_byte, 1U);
 #endif
     }
+#if CPI_PI_UART6_ENABLE
+    else if (huart->Instance == USART6)
+    {
+        PI_UART6_RxError();
+    }
+#endif
     else if (huart->Instance == USART3)
     {
         /* HAL已处理DMA错误/中止；恢复留给MAIN_Task，避免ISR阻塞。 */

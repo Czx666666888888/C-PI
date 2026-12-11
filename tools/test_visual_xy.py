@@ -14,7 +14,7 @@ includes += [root / 'firmware/Lib' / n / 'Inc' for n in ('6020','6020_pid','chas
 sources = [root / 'tools/tests/visual_xy_host/harness.c']
 sources += [root / 'firmware/Core/Src' / f for f in ('pi_link.c','ops_navigation.c','visual_y_align.c','visual_xy_test.c')]
 sources += [root / 'firmware/Lib' / n / 'Src' / f for n,f in (('6020','bsp_can.c'),('6020_pid','6020_pid.c'),('chassis_can','chassis_can.c'),('X_V2','X_V2.c'))]
-cmd = [gcc,'-include','main.h','-std=c99','-Wall','-Wextra','-Wno-unused-function','-Wno-unused-parameter','-Wno-old-style-declaration']
+cmd = [gcc,'-DCPI_PI_UART6_ENABLE=0','-include','main.h','-std=c99','-Wall','-Wextra','-Wno-unused-function','-Wno-unused-parameter','-Wno-old-style-declaration']
 for p in includes:cmd+=['-I',str(p)]
 exe = out / 'visual_xy.exe'
 subprocess.run(cmd+list(map(str,sources))+['-lm','-o',str(exe)],check=True)

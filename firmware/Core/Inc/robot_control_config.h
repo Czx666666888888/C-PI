@@ -1,6 +1,11 @@
 /* 实际编译参数见下方宏定义；运行调用参数及默认值在对应.c文件顶部。 */
 #ifndef ROBOT_CONTROL_CONFIG_H
 #define ROBOT_CONTROL_CONFIG_H
+/* Current physical Pi link: GPIO UART -> C-board USART6, 115200 8N1.
+ * 0 selects the previous USB CDC backend. USART1 remains OPS-only. */
+#ifndef CPI_PI_UART6_ENABLE
+#define CPI_PI_UART6_ENABLE 1
+#endif
 /* Current KEY test: visual X(chassis+OPS) and Y(ID6), 6020 holds 210deg. */
 #ifndef CPI_VISUAL_XY_TEST
 #define CPI_VISUAL_XY_TEST 1

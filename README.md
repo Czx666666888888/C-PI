@@ -1,3 +1,6 @@
+2026-12-12：用户当前接线改为Pi GPIO UART→C板USART6（115200 8N1），OPS仍用USART1。
+固件默认已选UART6，USB保留为可选后端；[接线、配置及验证](docs/pi_uart6_20261212.md)。实机UNVERIFIED，未烧录。
+
 # C-PI 智能搬运机器人
 
 2026-12-11：当前KEY测试切为视觉XY联合对齐：底盘X＋OPS、ID6伸缩Y，6020保持210°。

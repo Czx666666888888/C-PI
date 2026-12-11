@@ -8,6 +8,7 @@
 #include "usbd_cdc.h"
 #include "usbd_desc.h"
 #include "pi_link.h"
+#include "robot_control_config.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "cmsis_os.h"
@@ -34,7 +35,9 @@ static int8_t cdc_init(void)
 }
 static int8_t cdc_deinit(void)
 {
+#if !CPI_PI_UART6_ENABLE
     pi_link_disconnect_isr();
+#endif
     return USBD_OK;
 }
 static int8_t cdc_control(uint8_t cmd, uint8_t *buf, uint16_t length)
@@ -46,8 +49,12 @@ static int8_t cdc_control(uint8_t cmd, uint8_t *buf, uint16_t length)
 }
 static int8_t cdc_receive(uint8_t *buf, uint32_t *length)
 {
+#if !CPI_PI_UART6_ENABLE
     uint32_t i;
     for (i = 0U; i < *length; ++i) pi_link_rx_byte_isr(buf[i]);
+#else
+    (void)buf;(void)length; /* USB cannot inject bytes into the selected UART6 stream. */
+#endif
     USBD_CDC_SetRxBuffer(&hUsbDeviceFS, (uint8_t *)rx_memory);
     USBD_CDC_ReceivePacket(&hUsbDeviceFS);
     return USBD_OK;

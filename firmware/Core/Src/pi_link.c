@@ -18,8 +18,9 @@
 /* ===== 参数区结束；以下为接口依赖和实现 ===== */
 
 #include "pi_link.h"
+#include "main.h"
 #include "robot_control_config.h"
-#include "usb_cpi.h"
+#include "pi_transport.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include <string.h>
@@ -258,7 +259,7 @@ uint8_t pi_link_key_poll(uint8_t pressed, uint32_t now)
     if (pressed!=key_raw) { key_raw=pressed; key_raw_at=now; }
     pi_link_get_task_info(&info);
     /* Do not defer gestures across reconnects or across a pending task switch. */
-    if (!USB_CPI_IsConfigured() || rx_fault || task_mailbox!=0xFFU ||
+    if (!PI_Transport_IsReady() || rx_fault || task_mailbox!=0xFFU ||
         info.state==PI_TASK_QUEUED || info.state==PI_TASK_WAIT_ACK || info.state==PI_TASK_DISCONNECTED) {
         key_stable=key_raw;
         key_armed=key_first_click=0U;
@@ -486,7 +487,7 @@ static void flush_tx(void)
         tail = (uint8_t)((tail + 1U) % ACK_SIZE);
     }
     if (!length) return;
-    result = USB_CPI_TrySend(tx_packet, length);
+    result = PI_Transport_TrySend(tx_packet, length);
     if (result == 0) {
         if (send_task) {
             g_pi_task_info.request_seq = tx_seq; /* task is the first frame in this packet */
@@ -505,7 +506,7 @@ static void flush_tx(void)
 
 static void service_tasks(void)
 {
-    uint8_t connected = USB_CPI_IsConfigured() && pi_link_heartbeat_online(), requested;
+    uint8_t connected = PI_Transport_IsReady() && pi_link_heartbeat_online(), requested;
     uint32_t now = HAL_GetTick();
     if (!connected) {
         if (was_connected) {
@@ -879,7 +880,7 @@ void pi_link_format_oled(char rows[8][22], uint32_t now)
     state=task.state==PI_TASK_QUEUED?"QUEUED":task.state==PI_TASK_WAIT_ACK?"WAIT":
           task.state==PI_TASK_ACTIVE?"OK":task.state==PI_TASK_FAILED?"FAIL":
           task.state==PI_TASK_TIMEOUT?"TIMEOUT":task.state==PI_TASK_DISCONNECTED?"DOWN":"IDLE";
-    snprintf(rows[0],22,"USB:%s %s:%s",USB_CPI_IsConfigured()?"ON":"OFF",task_name,state);
+    snprintf(rows[0],22,PI_TRANSPORT_NAME ":%s %s:%s",PI_Transport_IsReady()?"ON":"OFF",task_name,state);
     last=info.last_type==1U?"HB":info.last_type==2U?"TGT":info.last_type==6U?"QR":
          info.last_type==7U?"LOC":info.last_type==8U?"ACK":"---";
     if (task.state==PI_TASK_FAILED)

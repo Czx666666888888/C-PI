@@ -1,3 +1,6 @@
+2026-12-12：用户当前接线改为Pi GPIO UART→C板USART6（115200 8N1），OPS仍用USART1。
+固件默认已选UART6，USB保留为可选后端；[接线、配置及验证](../docs/pi_uart6_20261212.md)。实机UNVERIFIED，未烧录。
+
 > Windows 迁移（2026-11-07）：代码目录由 raspberry_pi 改为 PI，以下早期“未实现”描述为历史状态，当前以“V1 联合服务”和 docs/pi_uart_v1_validation.md 为准。Windows 使用 ../tools/deploy_pi.ps1 与 pull_pi.ps1；原 deploy.sh 仅作历史保留。当前 SSH/硬件状态见 ../docs/windows_migration.md。
 
 2026-12-10：新视觉、QR/多目标定位、任务切换与预览使用 [RECOGNITION.md](RECOGNITION.md)，
