@@ -15,6 +15,9 @@ volatile visual_y_debug_t g_visual_y;
 volatile uint32_t g_visual_y_trigger, g_visual_y_request_id;
 volatile uint8_t g_visual_y_motion_gate;
 static uint8_t continuous;
+static uint8_t prepare_started, prepare_fault, prepare_holding, prepare_settling;
+static uint32_t prepare_at, prepare_settle_at;
+static uint32_t prepare_epoch;
 static volatile int32_t position_deci;
 static volatile uint32_t position_tick, position_epoch, position_frames, motor_error_count;
 static volatile uint8_t position_seen;
@@ -88,9 +91,37 @@ uint32_t visual_y_align_start_continuous(void) { return submit(3U); }
 uint8_t visual_y_align_is_ready(void) { return ready; }
 uint32_t visual_y_align_stop(void) { return submit(2U); }
 void visual_y_align_init(void) {
-    ready=1U;owned=0U;origin_set=0U;motor_enabled=0U;
+    ready=1U;owned=0U;origin_set=0U;motor_enabled=0U;prepare_started=prepare_fault=prepare_holding=prepare_settling=0U;
     g_visual_y.hold_owned=0U;g_visual_y.state=VISUAL_Y_IDLE;
     g_visual_y.ack_id=g_visual_y_command.request_id; /* discard pre-KEY requests */
+}
+uint8_t visual_y_align_prepare_hold(int16_t *voltage) {
+    moto_info_t gm;
+    uint32_t epoch;
+    uint8_t reached, valid=gm6020_get_feedback(&gm,&epoch);
+    uint32_t now=HAL_GetTick();
+    *voltage=0;
+    if(!ready || !CPI_VISUAL_Y_ALIGN_ENABLE || !CPI_OPS_NAV_ENABLE) return 0U;
+    if(prepare_fault) return prepare_fault;
+    if(prepare_started && (!valid || epoch!=prepare_epoch)) {
+        prepare_fault=2U;gimbal_stop();return 2U;
+    }
+    if(!valid) return 0U;
+    if(!prepare_started) {
+        prepare_started=1U;prepare_epoch=epoch;prepare_at=now;
+        gimbal_goto_angle(CPI_GM6020_INITIAL_ANGLE_DEG);
+    }
+    reached=gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed);
+    if(prepare_holding && !reached) { prepare_holding=0U;prepare_settling=0U;prepare_at=now; }
+    if(!prepare_holding && (uint32_t)(now-prepare_at)>=CPI_VISUAL_Y_TIMEOUT_MS) {
+        prepare_fault=3U;gimbal_stop();return 3U;
+    }
+    if(reached) {
+        if(!prepare_settling) { prepare_settling=1U;prepare_settle_at=now; }
+        if((uint32_t)(now-prepare_settle_at)>=200U) prepare_holding=1U;
+    } else prepare_settling=0U;
+    *voltage=gimbal_update(gm.rotor_angle,gm.rotor_speed);
+    return 1U;
 }
 void visual_y_align_release(void) {
     if(owned) { finish(VISUAL_Y_STOPPED); gimbal_stop(); }

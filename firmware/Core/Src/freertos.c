@@ -353,6 +353,17 @@ void StartDefaultTask(void const * argument)
         snprintf(pi_rows[7], 22, "Y TIME:%lu ms", (unsigned long)g_visual_y.elapsed_ms);
       }
 #endif
+#if CPI_VISUAL_XY_TEST
+      if (g_visual_xy.state == VISUAL_XY_WAIT_LINK ||
+          (g_visual_xy.state == VISUAL_XY_TIMEOUT && g_visual_xy.reason == 1U)) {
+        uint32_t flags = g_visual_xy.wait_flags;
+        snprintf(pi_rows[4], 22, "PI:%u ACK:%u T:%u", (unsigned)(flags&1U),
+                 (unsigned)((flags>>1)&1U), (unsigned)((flags>>2)&1U));
+        snprintf(pi_rows[5], 22, "OPS:%u BASE:%u", (unsigned)((flags>>4)&1U), (unsigned)((flags>>3)&1U));
+        snprintf(pi_rows[6], 22, "F:%lu AGE:%lu", (unsigned long)g_ops_pose.frames, (unsigned long)g_ops_pose.age_ms);
+        snprintf(pi_rows[7], 22, "WAIT:%lu ms", (unsigned long)g_visual_xy.elapsed_ms);
+      }
+#endif
       for (i = 0U; i < 8U; ++i) {
         uint8_t col = 0U;
         while (col < 21U && pi_rows[i][col] != '\0') ++col;
@@ -873,8 +884,13 @@ void StartTask06(void const * argument)
   g_tower_mode_active = 0U;
   for (;;)
   {
-    int16_t visual_voltage = 0;
-    (void)visual_y_align_step(HAL_GetTick(), visual_xy_test_y_permitted(HAL_GetTick()), &visual_voltage);
+    int16_t visual_voltage = 0, prepared_voltage = 0;
+    uint8_t visual_owned, hold_status = 0U;
+    if (!g_visual_y.hold_owned) hold_status = visual_y_align_prepare_hold(&prepared_voltage);
+    if (hold_status >= 2U) g_visual_xy.hold_fault = hold_status;
+    visual_owned = visual_y_align_step(HAL_GetTick(),
+      (uint8_t)(visual_xy_test_y_permitted(HAL_GetTick()) && !g_visual_xy.hold_fault), &visual_voltage);
+    if (!visual_owned) visual_voltage = prepared_voltage;
     g_6020_voltage_cmd = visual_voltage;
     set_GM6020_motor_voltage(&hcan1, visual_voltage);
     osDelay(TASK_TOWER_PERIOD_MS);

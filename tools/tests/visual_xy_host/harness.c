@@ -43,7 +43,7 @@ static void ack_task(void) {
 }
 static uint8_t terminal(void) {return g_visual_xy.state>=VISUAL_XY_REACHED;}
 static void cycle(int dx,int dy,unsigned color) {
- int16_t v;
+ int16_t v, prepared=0;
  tick+=10;
  if(wire_pi) {hb();ack_task();visual(dx,dy,color,0);}
  if(wire_ops)pose_frame();
@@ -54,7 +54,11 @@ static void cycle(int dx,int dy,unsigned color) {
  ops_nav_step(tick,1,&vx,&vy,&wz);
  visual_xy_test_poll(tick,1);
  if(!visual_xy_test_drive_permitted(tick))vx=vy=wz=0;
- (void)visual_y_align_step(tick,visual_xy_test_y_permitted(tick),&v);
+ if(!g_visual_y.hold_owned) {
+  uint8_t status=visual_y_align_prepare_hold(&prepared);
+  if(status>=2)g_visual_xy.hold_fault=status;
+ }
+ if(!visual_y_align_step(tick,visual_xy_test_y_permitted(tick) && !g_visual_xy.hold_fault,&v))v=prepared;
  set_GM6020_motor_voltage(&hcan1,v);
  assert(!g_gm6020_test_command.request_id); /* No full GM6020 test goal submitted. */
 }
@@ -78,7 +82,15 @@ int main(int argc,char **argv) {
  if(!strcmp(mode,"arm_timeout")) {
   gimbal_PID_init();visual_y_align_init();visual_xy_test_init(tick);wire_pi=0;
   for(unsigned i=0;i<1002;i++)cycle(50,40,1);
-  assert(g_visual_xy.state==VISUAL_XY_TIMEOUT && !speed_calls && !vx);return 0;
+  assert(g_visual_xy.state==VISUAL_XY_TIMEOUT && !speed_calls && !vx);
+  gm_raw=4000;cycle(50,40,1);assert(gm_voltage>0);return 0;
+ }
+ if(!strcmp(mode,"wait_ops")) {
+  pi_filter_config_t cfg={320,240,12};pi_link_configure_filter(&cfg);gimbal_PID_init();
+  visual_y_align_init();visual_xy_test_init(tick);wire_ops=0;gm_raw=4000;
+  for(unsigned i=0;i<100;i++)cycle(50,40,1);
+  assert(g_visual_xy.state==VISUAL_XY_WAIT_LINK && !vx && !speed_calls && gm_voltage>0);
+  assert(!(g_visual_xy.wait_flags&16U) && (g_visual_xy.wait_flags&1U));return 0;
  }
  if(!strcmp(mode,"tick_wrap"))tick=UINT32_MAX-300;
  setup_xy();

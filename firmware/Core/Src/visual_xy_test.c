@@ -23,6 +23,7 @@ void visual_xy_test_init(uint32_t now) {
     armed_at=now;task_requested=pose_settling=settling=0U;
     g_visual_y_motion_gate=0U;
     g_visual_xy.x_request=g_visual_xy.y_request=0U;g_visual_xy.reason=0U;
+    g_visual_xy.wait_flags=0U;g_visual_xy.hold_fault=0U;
     g_visual_xy.service_tick=now;g_visual_xy.elapsed_ms=0U;
     g_visual_xy.state=CPI_VISUAL_XY_TEST?VISUAL_XY_WAIT_LINK:VISUAL_XY_OFF;
 }
@@ -46,6 +47,11 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
     if(g_visual_xy.state!=VISUAL_XY_WAIT_LINK && !active) return;
     pi_link_get_control_target(&target);pi_link_get_task_info(&task);
     g_visual_xy.dx=target.dx;g_visual_xy.dy=target.dy;
+    g_visual_xy.wait_flags=(pi_link_heartbeat_online()?1U:0U) |
+      ((task.state==PI_TASK_ACTIVE && task.active_task==CPI_VISUAL_XY_TASK)?2U:0U) |
+      (target.valid?4U:0U) | (chassis_ready?8U:0U) | (g_ops_pose.valid?16U:0U) |
+      (gm6020_get_feedback(0,0)?32U:0U) | (visual_y_align_is_ready()?64U:0U);
+    if(g_visual_xy.hold_fault) { finish(VISUAL_XY_FAULT,g_visual_xy.hold_fault==3U?109U:107U);return; }
     g_visual_xy.elapsed_ms=(uint32_t)(now-(active?started:armed_at));
     if(!active) {
         if(g_visual_xy.elapsed_ms>=CPI_VISUAL_XY_ARM_TIMEOUT_MS) { finish(VISUAL_XY_TIMEOUT,1U);return; }

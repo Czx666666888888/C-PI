@@ -156,6 +156,24 @@ int main(int argc,char **argv) {
  } else if(!strcmp(scenario,"missing_motor")) {
   auto_position=0;tick+=100;gm_frame();target.last_rx_tick=tick;
   assert(visual_y_align_start());step(1);advance(1010,1);stopped(VISUAL_Y_MOTOR_LOST);assert(!speed_calls);
+ } else if(!strncmp(scenario,"prepare_",8)) {
+  int16_t v=0;online=0;gm_raw=4000;gm_frame();
+  if(!strcmp(scenario,"prepare_wait")) {
+   tick+=100;assert(visual_y_align_prepare_hold(&v)==0 && !v);gm_frame();
+  }
+  assert(visual_y_align_prepare_hold(&v)==1 && v>0 && !g_visual_y.hold_owned);
+  if(!strcmp(scenario,"prepare_gap")) {
+   tick+=100;gm_frame();assert(visual_y_align_prepare_hold(&v)==2 && !v);
+   for(unsigned i=0;i<20;i++) {tick+=10;gm_frame();assert(visual_y_align_prepare_hold(&v)==2 && !v);}
+  } else if(!strcmp(scenario,"prepare_timeout")) {
+   for(unsigned i=0;i<1000;i++) {tick+=10;gm_frame();(void)visual_y_align_prepare_hold(&v);}
+   assert(visual_y_align_prepare_hold(&v)==3 && !v);
+  } else {
+   gm_raw=4779;
+   for(unsigned i=0;i<1150;i++) {tick+=10;gm_frame();assert(visual_y_align_prepare_hold(&v)==1);}
+   gm_raw=4000;gm_frame();assert(visual_y_align_prepare_hold(&v)==1 && v>0);
+  }
+  assert(!speed_calls && !stop_calls); /* Pi/OPS-independent hold never commands ID6. */
  } else {
   if(!strcmp(scenario,"negative") || !strcmp(scenario,"boundary_neg"))target.dy=-100;
   if(!strcmp(scenario,"boundary_pos"))target.dy=10;

@@ -18,7 +18,7 @@ sources += [root / 'firmware/Lib' / name / 'Src' / filename for name, filename i
 command = [gcc, '-DCPI_VISUAL_XY_TEST=0', '-include', 'main.h', '-std=c99', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-parameter', '-Wno-old-style-declaration']
 for include in includes:
     command += ['-I',str(include)]
-scenarios = ('idle','busy','invalid_source','wait_gimbal','missing_motor','positive','negative',
+scenarios = ('prepare_hold','prepare_gap','prepare_wait','prepare_timeout','idle','busy','invalid_source','wait_gimbal','missing_motor','positive','negative',
  'boundary_pos','boundary_neg','arrive','single_frame','gimbal_disturb','motor_gap','motor_timeout',
  'gimbal_gap','stop','release','travel_pos','travel_neg','travel_inside_pos','travel_inside_neg','travel_total','reference','timeout','malformed',
  'can_drop','gimbal_tx_drop','motor_reject','base_busy','offline','color','task','rx_error','stale','tick_wrap')
@@ -40,4 +40,4 @@ for enabled, cases in ((1,('task_test','task_manual')),(0,('task_ops','task_busy
         subprocess.run([str(task_exe),scenario],check=True)
 subprocess.run(command + ['-DCPI_VISUAL_Y_ALIGN_ENABLE=0'] + list(map(str,sources)) + ['-lm','-o',str(exe)],check=True)
 subprocess.run([str(exe),'disabled'],check=True)
-print('PASS: 40 visual-Y host scenarios; hardware UNVERIFIED')
+print('PASS: 44 visual-Y host scenarios; hardware UNVERIFIED')

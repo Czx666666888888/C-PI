@@ -18,7 +18,7 @@ cmd = [gcc,'-include','main.h','-std=c99','-Wall','-Wextra','-Wno-unused-functio
 for p in includes:cmd+=['-I',str(p)]
 exe = out / 'visual_xy.exe'
 subprocess.run(cmd+list(map(str,sources))+['-lm','-o',str(exe)],check=True)
-for case in ('complete','x_first','y_first','gimbal_pause','travel','motor_loss','gimbal_loss','ops_loss',
+for case in ('wait_ops','complete','x_first','y_first','gimbal_pause','travel','motor_loss','gimbal_loss','ops_loss',
              'usb_loss','target_loss','color','task','stop','timeout','crc','sequence','age','y_watchdog','x_watchdog','arm_timeout','tick_wrap'):
     subprocess.run([str(exe),case],check=True)
 # Real boot selection: the joint test suppresses the two full workflows and timed moves.
@@ -29,4 +29,4 @@ for gm,straight in ((0,0),(0,1),(1,0),(1,1)):
                       '-DCPI_VISUAL_XY_TEST=1',f'-DCPI_GM6020_POSITION_TEST={gm}',f'-DCPI_CHASSIS_STRAIGHT_TEST={straight}','-'],
                      input='#include "robot_control_config.h"\n'+selection,text=True,capture_output=True,check=True)
     assert 'ops_nav_test_route()' not in p.stdout and 'chassis_forward_for(' not in p.stdout
-print('PASS: 21 combined scenarios + 4 boot combinations; hardware UNVERIFIED')
+print('PASS: 22 combined scenarios + 4 boot combinations; hardware UNVERIFIED')

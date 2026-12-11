@@ -33,6 +33,9 @@ extern volatile uint32_t g_visual_y_trigger, g_visual_y_request_id; /* 1=start, 
  * First ownership tick returns zero voltage; caller retires its old PID owner.
  * Next tick arms 210deg. Explicit manual gimbal commands must release first. */
 void visual_y_align_init(void);
+/* Task06 only: hold 210deg while XY waits for Pi/OPS. 0=waiting feedback,
+ * 1=healthy hold, 2=latched feedback fault, 3=arrival/correction timeout; never rearms after a gap. */
+uint8_t visual_y_align_prepare_hold(int16_t *voltage);
 uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage);
 void visual_y_align_release(void);
 /* CAN1 FIFO1 hook; validates address, packet, length, sign and fixed 0x6B check.

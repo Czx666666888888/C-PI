@@ -8,6 +8,8 @@ typedef enum {
 typedef struct {
     uint32_t state, reason, service_tick, elapsed_ms, x_request, y_request;
     int16_t dx, dy;
+    uint32_t wait_flags; /* PI HB=1, task ACK=2, target=4, chassis=8, OPS=16, GM=32, Y task=64. */
+    uint8_t hold_fault; /* Task06 startup hold fault, latched until reset. */
 } visual_xy_debug_t;
 extern volatile visual_xy_debug_t g_visual_xy;
 extern volatile uint32_t g_visual_xy_stop; /* Write 1 once; no automatic restart. */
