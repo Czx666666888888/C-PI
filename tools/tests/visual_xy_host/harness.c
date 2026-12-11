@@ -10,6 +10,7 @@ static uint16_t seq=1;
 static float px,py,yaw,vx,vy,wz;
 static uint8_t usb=1;
 static unsigned task_count;
+static uint8_t ack_enabled=1, ack_status;
 static uint8_t wire_pi=1,wire_ops=1,wire_gm=1,wire_motor=1;
 static uint16_t crc16(const uint8_t *p,unsigned n) {
  uint16_t c=65535;while(n--) {c^=(uint16_t)*p++<<8;for(unsigned j=0;j<8;j++)c=(uint16_t)((c<<1)^((c&32768)?0x1021:0));}return c;
@@ -37,8 +38,8 @@ static void pose_frame(void) {
  p[13]=c;for(unsigned i=0;i<14;i++)ops_nav_rx_byte_isr(p[i],tick);
 }
 static void ack_task(void) {
- if(g_pi_task_info.state==PI_TASK_WAIT_ACK) {
-  uint8_t p[5]={(uint8_t)g_pi_task_info.request_seq,(uint8_t)(g_pi_task_info.request_seq>>8),2,2,0};send_frame(8,p,5,0);
+ if(ack_enabled && g_pi_task_info.state==PI_TASK_WAIT_ACK) {
+  uint8_t p[5]={(uint8_t)g_pi_task_info.request_seq,(uint8_t)(g_pi_task_info.request_seq>>8),2,ack_status?0:2,ack_status};send_frame(8,p,5,0);
  }
 }
 static uint8_t terminal(void) {return g_visual_xy.state>=VISUAL_XY_REACHED;}
@@ -79,6 +80,45 @@ static void verify_stopped(void) {
 }
 int main(int argc,char **argv) {
  assert(argc==2);const char *mode=argv[1];
+ if(!strncmp(mode,"pi_",3)) {
+  char rows[4][22];
+  unsigned expected=VISUAL_XY_PI_COMM_LOST;
+  const char *label="COMM LOST";
+  pi_filter_config_t cfg={320,240,12};pi_link_configure_filter(&cfg);gimbal_PID_init();
+  visual_y_align_init();visual_xy_test_init(tick);
+  assert(!visual_xy_test_format_pi_fault(rows));
+  ack_enabled=0;
+  if(!strcmp(mode,"pi_reject1") || !strcmp(mode,"pi_reject2")) {
+   ack_enabled=1;ack_status=mode[9]=='1'?1:2;
+   expected=VISUAL_XY_PI_REJECTED;label="PI REJECTED";
+  } else if(!strcmp(mode,"pi_ack_timeout")) {
+   expected=VISUAL_XY_PI_ACK_TIMEOUT;label="ACK TIMEOUT";
+  } else assert(!strcmp(mode,"pi_disconnect") || !strcmp(mode,"pi_heartbeat_loss"));
+  for(unsigned i=0;i<20 && !task_count;i++)cycle(50,40,1);
+  assert(task_count==1);
+  if(!strcmp(mode,"pi_disconnect")) {
+   usb=0;pi_link_disconnect_isr();pi_link_process();
+  } else if(!strcmp(mode,"pi_heartbeat_loss")) wire_pi=0;
+  for(unsigned i=0;i<180 && !terminal();i++)cycle(50,40,1);
+  assert(g_visual_xy.state==VISUAL_XY_FAULT && g_visual_xy.pi_fault==expected);
+  assert(g_visual_xy.reason==(!strcmp(mode,"pi_heartbeat_loss")?2U:4U));
+  assert(g_visual_xy.pi_request_seq && g_visual_xy.pi_requested_task==2);
+  assert(g_visual_xy.pi_ack_status==(expected==VISUAL_XY_PI_REJECTED?ack_status:255));
+  assert(visual_xy_test_format_pi_fault(rows) && !strcmp(rows[0],label));
+  for(unsigned i=0;i<4;i++)assert(strlen(rows[i])<=21);
+  char saved[4][22];memcpy(saved,rows,sizeof(saved));
+  /* Restore link and complete a NEW real task handshake: old fault must stay. */
+  usb=wire_pi=1;ack_enabled=1;ack_status=0;cycle(50,40,1);
+  assert(pi_link_request_task(PI_TASK_BLOCK));
+  for(unsigned i=0;i<20 && g_pi_task_info.state!=PI_TASK_ACTIVE;i++)cycle(50,40,1);
+  assert(g_pi_task_info.state==PI_TASK_ACTIVE);
+  verify_stopped();
+  assert(visual_xy_test_format_pi_fault(rows));
+  for(unsigned i=0;i<4;i++)assert(!strcmp(rows[i],saved[i]));
+  assert(g_visual_xy.pi_fault==expected && !g_visual_xy.x_request && !g_visual_xy.y_request);
+  visual_xy_test_init(tick);assert(!visual_xy_test_format_pi_fault(rows));
+  printf("%s PASS\n",mode);return 0;
+ }
  if(!strcmp(mode,"arm_timeout")) {
   gimbal_PID_init();visual_y_align_init();visual_xy_test_init(tick);wire_pi=0;
   for(unsigned i=0;i<1002;i++)cycle(50,40,1);
@@ -122,9 +162,11 @@ int main(int argc,char **argv) {
  } else if(!strcmp(mode,"ops_loss")) {
   wire_ops=0;for(unsigned i=0;i<17;i++)cycle(50,40,1);assert(terminal());wire_ops=1;verify_stopped();
  } else if(!strcmp(mode,"usb_loss")) {
-  usb=0;pi_link_disconnect_isr();pi_link_process();cycle(50,40,1);assert(terminal());usb=1;verify_stopped();
+  usb=0;pi_link_disconnect_isr();pi_link_process();cycle(50,40,1);assert(terminal());
+  assert(g_visual_xy.pi_fault==VISUAL_XY_PI_COMM_LOST);usb=1;verify_stopped();
  } else if(!strcmp(mode,"target_loss")) {
-  const uint8_t p[4]={0};send_frame(7,p,4,0);wire_pi=0;cycle(50,40,1);assert(terminal());wire_pi=1;verify_stopped();
+  const uint8_t p[4]={0};send_frame(7,p,4,0);wire_pi=0;cycle(50,40,1);assert(terminal());
+  assert(g_visual_xy.pi_fault==VISUAL_XY_PI_OK);wire_pi=1;verify_stopped();
  } else if(!strcmp(mode,"color")) {
   for(unsigned i=0;i<4;i++)cycle(50,40,3);
   assert(terminal());verify_stopped();

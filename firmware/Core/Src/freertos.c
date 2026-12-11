@@ -373,6 +373,10 @@ void StartDefaultTask(void const * argument)
 #endif
       }
 #endif
+#if CPI_VISUAL_XY_TEST
+      /* Failure snapshot overrides Y STOPPED and waiting diagnostics. */
+      (void)visual_xy_test_format_pi_fault(&pi_rows[4]);
+#endif
       for (i = 0U; i < 8U; ++i) {
         uint8_t col = 0U;
         while (col < 21U && pi_rows[i][col] != '\0') ++col;

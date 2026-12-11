@@ -4,6 +4,7 @@
 #include "ops_navigation.h"
 #include "pi_link.h"
 #include "bsp_can.h"
+#include <stdio.h>
 
 volatile visual_xy_debug_t g_visual_xy;
 volatile uint32_t g_visual_xy_stop;
@@ -12,6 +13,22 @@ static uint8_t task_requested, pose_settling, settling;
 static pi_target_t binding;
 static uint8_t running(void) {
     return (uint8_t)(g_visual_xy.state==VISUAL_XY_WAIT_HOLD || g_visual_xy.state==VISUAL_XY_RUNNING);
+}
+static void latch_pi_fault(visual_xy_pi_fault_t fault, const pi_task_info_t *task) {
+    if(g_visual_xy.pi_fault!=VISUAL_XY_PI_OK) return;
+    g_visual_xy.pi_state=task->state;g_visual_xy.pi_ack_status=task->ack_status;
+    g_visual_xy.pi_requested_task=task->requested_task;g_visual_xy.pi_request_seq=task->request_seq;
+    g_visual_xy.pi_fault=(uint8_t)fault; /* Publish after the immutable snapshot. */
+}
+uint8_t visual_xy_test_format_pi_fault(char rows[4][22]) {
+    uint8_t fault=g_visual_xy.pi_fault;
+    if(fault==VISUAL_XY_PI_OK) return 0U;
+    snprintf(rows[0],22,"%s",fault==VISUAL_XY_PI_REJECTED?"PI REJECTED":
+             fault==VISUAL_XY_PI_ACK_TIMEOUT?"ACK TIMEOUT":"COMM LOST");
+    snprintf(rows[1],22,"ACK S:%u STATE:%u",(unsigned)g_visual_xy.pi_ack_status,(unsigned)g_visual_xy.pi_state);
+    snprintf(rows[2],22,"REQ:%u TASK:%u",(unsigned)g_visual_xy.pi_request_seq,(unsigned)g_visual_xy.pi_requested_task);
+    snprintf(rows[3],22,"FAULT LATCHED RESET");
+    return 1U;
 }
 static void finish(visual_xy_state_t state, uint32_t reason) {
     g_visual_y_motion_gate=0U;
@@ -24,6 +41,8 @@ void visual_xy_test_init(uint32_t now) {
     g_visual_y_motion_gate=0U;
     g_visual_xy.x_request=g_visual_xy.y_request=0U;g_visual_xy.reason=0U;
     g_visual_xy.wait_flags=0U;g_visual_xy.hold_fault=0U;
+    g_visual_xy.pi_fault=VISUAL_XY_PI_OK;g_visual_xy.pi_state=PI_TASK_IDLE;
+    g_visual_xy.pi_ack_status=0xFFU;g_visual_xy.pi_requested_task=0U;g_visual_xy.pi_request_seq=0U;
     g_visual_xy.service_tick=now;g_visual_xy.elapsed_ms=0U;
     g_visual_xy.state=CPI_VISUAL_XY_TEST?VISUAL_XY_WAIT_LINK:VISUAL_XY_OFF;
 }
@@ -56,7 +75,10 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
     if(!active) {
         if(g_visual_xy.elapsed_ms>=CPI_VISUAL_XY_ARM_TIMEOUT_MS) { finish(VISUAL_XY_TIMEOUT,1U);return; }
         if(!pi_link_heartbeat_online()) {
-            if(task_requested) finish(VISUAL_XY_FAULT,2U);
+            if(task_requested) {
+                latch_pi_fault(VISUAL_XY_PI_COMM_LOST,&task);
+                finish(VISUAL_XY_FAULT,2U);
+            }
             return;
         }
         if(!task_requested) {
@@ -65,6 +87,8 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
             task_requested=1U;return;
         }
         if(task.state==PI_TASK_FAILED || task.state==PI_TASK_TIMEOUT || task.state==PI_TASK_DISCONNECTED) {
+            latch_pi_fault(task.state==PI_TASK_FAILED?VISUAL_XY_PI_REJECTED:
+                           task.state==PI_TASK_TIMEOUT?VISUAL_XY_PI_ACK_TIMEOUT:VISUAL_XY_PI_COMM_LOST,&task);
             finish(VISUAL_XY_FAULT,4U);return;
         }
         if(task.state!=PI_TASK_ACTIVE || task.active_task!=CPI_VISUAL_XY_TASK ||
@@ -84,6 +108,8 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
     if(!chassis_ready || !g_ops_pose.valid) { finish(VISUAL_XY_FAULT,7U);return; }
     if(!pi_link_heartbeat_online() || !target.valid || target.source_type!=7U ||
        target.task_generation!=binding.task_generation || target.task!=binding.task || target.color!=binding.color) {
+        if(!pi_link_heartbeat_online() || task.state==PI_TASK_DISCONNECTED)
+            latch_pi_fault(VISUAL_XY_PI_COMM_LOST,&task);
         finish(VISUAL_XY_FAULT,8U);return;
     }
     if(g_visual_xy.elapsed_ms>=CPI_VISUAL_Y_TIMEOUT_MS) { finish(VISUAL_XY_TIMEOUT,9U);return; }

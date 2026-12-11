@@ -185,3 +185,39 @@ OPS随后恢复并不会自动重启旧测试；应先让Pi、OPS与底盘就绪
 
 
 当前PI0问题已根据用户UART6接线修正固件后端；尚未实机验证，详见当前接线说明。
+
+
+## Pi故障分类OLED（2026-12-12）
+
+XY联合测试保留前四行OPS错误计数、6020真实角度及XY/E。
+遇到Pi任务握手故障后，第5—8行优先显示故障快照，覆盖Y STOPPED页：
+
+| 第5行 | 含义 |
+| --- | --- |
+| `PI REJECTED` | 收到匹配当前请求的失败TASK_ACK，Pi明确返回失败。 |
+| `ACK TIMEOUT` | Pi心跳仍有效，但任务请求超过既有1500ms期限未获有效匹配ACK。含队列发送等待超时，不证明Pi收到了指令。 |
+| `COMM LOST` | 请求后或运动时Pi心跳失效，或通信后端报告断开。只表示C板检测到通信失效，不直接判定线缆原因。 |
+
+第6行`ACK S:<状态码> STATE:<Pi任务状态>`：S=1表示未知任务，S=2表示该任务被禁用，
+S=255表示尚无有效ACK；通信中断时S也可能是此前成功ACK的0。
+第7行`REQ:<序号> TASK:<任务码>`对应故障时请求，默认TASK=2（物块）。
+第8行`FAULT LATCHED RESET`表示原因已锁存，复位后重新测试。
+E4仍为握手失败总类；请求后心跳失效保留E2，运动中断保留E8。
+未收到过心跳的初始等待仍显示PI/ACK/T等待页，不伪称收到Pi失败回复。
+
+快照在首次观察到上述故障时记录，通信恢复或后来ACK成功不会覆盖，也不自动续跑。
+视觉目标失效、变色等仍使用原E码，不伪报为通信中断。原停车、CRC、序号、超时条件保留。
+
+修改文件：`visual_xy_test.h/.c`、`freertos.c`、`tools/test_visual_xy.py`、
+`tools/tests/visual_xy_host/harness.c`及本说明。
+
+验证：
+- `python tools/test_visual_xy.py`：27场景＋4启动组合通过；新增两种负ACK、ACK超时、后端断开、心跳失效，
+  验证真实协议解析、显示文本、恢复后的快照不变及不自动续跑；运动中断与目标丢失分类也有断言。
+- 隔离导出的本次暂存源码运行 `python .local/oled-pi-fault/staged/tools/test_visual_xy.py`：同样27场景＋4启动组合通过，不包含原有未提交参数改动。
+- `python tools/test_visual_y.py`：44场景通过。
+- `python tools/test_pi_uart6.py`：11后端/协议场景＋4 USB隔离配置通过。
+- `./tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe`：0 errors、5项原有warnings，
+  日志`.local/keil-20261212-011428-250.log`。
+
+未烧录；OLED实际显示及实机运动 **UNVERIFIED**。
