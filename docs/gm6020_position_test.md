@@ -53,6 +53,26 @@ uint32_t stop_id = gimbal_test_stop(); /* 非阻塞，覆盖排队或正在执�
 `gimbal_test_move_to()` 返回的是排队请求ID，不是运动成功。忙时返回0，不能在循环中反复提交。
 函数与调试邮箱均由原StartTask06唯一消费；不要同时从其他任务调用旧gimbal_update或写6020电压。
 
+## OLED实时角度
+
+6020测试开关为1时，OLED使用专用页面，优先于Pi在线页面：
+
+```text
+GM6020 FB:OK
+ANGLE: 90.00 deg
+RAW:2048 RPM:    +0
+STATE:3 KEY:2
+```
+
+ANGLE从CAN有效反馈实时换算，范围0.00..359.96°，四舍五入到0.01°；不显示目标角冒充当前位置。
+原始编码器RAW和转速RPM用于对照，STATE/KEY编码见本文状态说明。其余行清空避免残留。
+尚无反馈或反馈满100ms过期时显示 `FB:LOST`、`ANGLE:---.-- deg`，RAW/RPM改为横线，
+不把旧角度显示为实时值。关闭6020测试开关后恢复原OLED流程。
+本次仅改显示，用户当前目标角0°、直行测试开关等未提交设置保留，未修改电机控制逻辑。
+OLED本轮验证：静态核对21字符行宽、整数角度换算和失效显示分支；
+`./tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe`：0错误/5条既有警告，
+日志 `.local/keil-20261211-214900-122.log`。未烧录，真实OLED显示 **UNVERIFIED**。
+
 ## Keil Watch/调试器使用
 
 无需改main测试调用，可直接写邮箱：

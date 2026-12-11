@@ -305,9 +305,11 @@ void StartDefaultTask(void const * argument)
    * 判断: 目标≠0 而实测=0 → 电机没转(接线/使能/地址); 目标=0 → 遥控没给指令
    * Line8: CAN 接收诊断 */
 
+#if !CPI_GM6020_POSITION_TEST
   float    wrpm[4];
   float    wcmd[4];
   char     line[22];
+#endif
   uint8_t  i;
 
   char pi_rows[8][22];
@@ -316,6 +318,36 @@ void StartDefaultTask(void const * argument)
 
   for(;;)
   {
+#if CPI_GM6020_POSITION_TEST
+    /* Test page takes precedence over the Pi page; use fresh CAN feedback,
+     * never the target angle or a cached test-task observation. */
+    {
+      moto_info_t feedback;
+      uint8_t valid = gm6020_get_feedback(&feedback, 0);
+      uint32_t angle_cdeg = ((uint32_t)feedback.rotor_angle * 36000U + 4096U) / 8192U;
+      snprintf(pi_rows[0], 22, "GM6020 FB:%s", valid ? "OK" : "LOST");
+      if (valid) {
+        snprintf(pi_rows[1], 22, "ANGLE:%3lu.%02lu deg",
+                 (unsigned long)(angle_cdeg / 100U), (unsigned long)(angle_cdeg % 100U));
+        snprintf(pi_rows[2], 22, "RAW:%4u RPM:%+6d",
+                 (unsigned)feedback.rotor_angle, (int)feedback.rotor_speed);
+      } else {
+        snprintf(pi_rows[1], 22, "ANGLE:---.-- deg");
+        snprintf(pi_rows[2], 22, "RAW:---- RPM:------");
+      }
+      snprintf(pi_rows[3], 22, "STATE:%lu KEY:%lu",
+               (unsigned long)g_gm6020_test.state, (unsigned long)g_gm6020_key_test_state);
+      for (i = 0U; i < 8U; ++i) {
+        uint8_t col = 0U;
+        if (i < 4U) while (col < 21U && pi_rows[i][col] != '\0') ++col;
+        while (col < 21U) pi_rows[i][col++] = ' ';
+        pi_rows[i][21] = '\0';
+        OLED_ShowString_6x8((uint8_t)(i + 1U), 1U, pi_rows[i]);
+      }
+      osDelay(TASK_OLED_PERIOD_MS);
+      continue;
+    }
+#else
     if (g_pi_online) {
       pi_link_format_oled(pi_rows, HAL_GetTick());
       for (i = 0U; i < 8U; ++i)
@@ -414,6 +446,7 @@ void StartDefaultTask(void const * argument)
     for (; i < 21U; i++) { OLED_ShowChar_6x8(8, (uint8_t)(1U + i), ' '); }
 
     osDelay(TASK_OLED_PERIOD_MS);
+#endif /* CPI_GM6020_POSITION_TEST */
   }
   /* USER CODE END StartDefaultTask */
 }
