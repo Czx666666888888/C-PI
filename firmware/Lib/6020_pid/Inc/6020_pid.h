@@ -48,6 +48,8 @@ void    gimbal_step_to_30deg(void);
 void    gimbal_step_to_60deg(void);
 void    gimbal_step_to_neg150deg(void);
 
+/* Armed position control uses a continuous dead zone. Inside it, target RPM=0
+ * and the speed loop still brakes motion; stop/lost feedback returns voltage 0. */
 int16_t gimbal_update(uint16_t raw_angle, int16_t raw_speed);
 uint8_t gimbal_is_target_reached(uint16_t raw_angle, int16_t raw_speed);
 

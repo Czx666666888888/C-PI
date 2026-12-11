@@ -45,6 +45,35 @@ int main(int argc,char **argv) {
  set_GM6020_motor_voltage(&hcan1,20000);assert(sent==0);
  gimbal_PID_init();gimbal_goto_30deg();assert(!gimbal_update(0,0));
  valid(0,1000);assert(gm6020_get_feedback(&info,&epoch) && info.rotor_angle==1000);
+ if(!strcmp(mode,"brake")) {
+   gimbal_goto_zero();
+   assert(gimbal_update(0,40)<0);assert(gimbal_yaw_speed_pid.ref==0);
+   assert(gimbal_update(0,-40)>0);assert(gimbal_yaw_speed_pid.ref==0);
+   assert(gimbal_update(0,0)==0);
+   tick+=100;assert(gimbal_update(0,40)==0);
+   valid(0,0);assert(gimbal_update(0,40)==0); /* No automatic rearm. */
+ } else if(!strcmp(mode,"soft_band")) {
+   gimbal_goto_zero();
+   assert(gimbal_update(15,0)==0 && gimbal_yaw_speed_pid.ref==0);
+   assert(gimbal_update(8192-15,0)==0 && gimbal_yaw_speed_pid.ref==0);
+   assert(gimbal_update(16,0)<0 && gimbal_yaw_speed_pid.ref>-0.301f);
+   assert(gimbal_update(8192-16,0)>0 && gimbal_yaw_speed_pid.ref<0.301f);
+   assert(gimbal_update(8191,40)<0); /* Wrap-adjacent angle still brakes. */
+ } else if(!strcmp(mode,"speed_cap")) {
+   assert(gimbal_yaw_angle_pid.kp==0.3f && gimbal_yaw_angle_pid.kd==0);
+   assert(gimbal_yaw_speed_pid.kp==50 && gimbal_yaw_speed_pid.kd==0);
+   assert(gimbal_yaw_angle_pid.ki==0 && gimbal_yaw_speed_pid.ki==0);
+   assert(gimbal_yaw_angle_pid.out_max==20);
+   gimbal_goto_zero();
+   assert(gimbal_update(3000,0)<0 && gimbal_yaw_speed_pid.ref==-20);
+   assert(gimbal_update(5192,0)>0 && gimbal_yaw_speed_pid.ref==20);
+ } else if(!strcmp(mode,"arrival_speed")) {
+   gimbal_goto_zero();
+   assert(!gimbal_is_target_reached(0,INT16_MIN));
+   assert(!gimbal_is_target_reached(0,-81));assert(!gimbal_is_target_reached(0,81));
+   assert(gimbal_is_target_reached(0,0));
+   assert(gimbal_update(0,INT16_MIN)==25000);
+ } else
  if(!strcmp(mode,"clamp")) {
    int values[]={INT16_MIN,-30000,-25000,-123,0,123,25000,30000,INT16_MAX};unsigned i;
    for(i=0;i<sizeof(values)/sizeof(values[0]);i++) {

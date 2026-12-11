@@ -4,14 +4,14 @@
 #define DIR_SWITCH_CNT   300.0f /* 6020近目标切换最短路径距离，count */
 #define GIMBAL_SPEED_KP 50.0f /* SPEED环KP；输出单位速度环为电压协议值、角度环为RPM */
 #define GIMBAL_SPEED_KI 0.0f /* SPEED环KI；输出单位速度环为电压协议值、角度环为RPM */
-#define GIMBAL_SPEED_KD 0.2f /* SPEED环KD；输出单位速度环为电压协议值、角度环为RPM */
+#define GIMBAL_SPEED_KD 0.0f /* Start with unfiltered D disabled. */
 #define GIMBAL_SPEED_I_MAX 0.0f /* SPEED环I_MAX；输出单位速度环为电压协议值、角度环为RPM */
 #define GIMBAL_SPEED_OUT_MAX 25000.0f /* GM6020 CAN voltage protocol limit */
-#define GIMBAL_ANGLE_KP 8.0f /* ANGLE环KP；输出单位速度环为电压协议值、角度环为RPM */
+#define GIMBAL_ANGLE_KP 0.3f /* Position gain, RPM per encoder count. */
 #define GIMBAL_ANGLE_KI 0.0f /* ANGLE环KI；输出单位速度环为电压协议值、角度环为RPM */
-#define GIMBAL_ANGLE_KD 0.5f /* ANGLE环KD；输出单位速度环为电压协议值、角度环为RPM */
+#define GIMBAL_ANGLE_KD 0.0f /* Start with unfiltered D disabled. */
 #define GIMBAL_ANGLE_I_MAX 0.0f /* ANGLE环I_MAX；输出单位速度环为电压协议值、角度环为RPM */
-#define GIMBAL_ANGLE_OUT_MAX 400.0f /* ANGLE环OUT_MAX；输出单位速度环为电压协议值、角度环为RPM */
+#define GIMBAL_ANGLE_OUT_MAX 20.0f /* Position loop speed request limit, RPM. */
 /* ===== 参数区结束；以下为接口依赖和实现 ===== */
 
 #include "6020_pid.h"
@@ -185,15 +185,18 @@ int16_t gimbal_update(uint16_t raw_angle, int16_t raw_speed)
   float angle_fdb = (float)raw_angle;
   if (angle_fdb > 4095.0f) angle_fdb -= 8192.0f;
 
-    float err = calc_directed_err(gimbal_target_cnt, angle_fdb);
-
-    if (err > DEADBAND_CNT || err < -DEADBAND_CNT)
-    {
-        float speed_ref = pid_calc(&gimbal_yaw_angle_pid, 0.0f, -err);
-        float voltage   = pid_calc(&gimbal_yaw_speed_pid, speed_ref, (float)raw_speed);
-        return (int16_t)voltage;
-    }
-    return 0;
+  float err = calc_directed_err(gimbal_target_cnt, angle_fdb);
+  float speed_ref;
+  /* Continuous dead zone: requested speed approaches zero at the boundary,
+   * rather than jumping between full position gain and zero voltage. */
+  if (err > DEADBAND_CNT) err -= DEADBAND_CNT;
+  else if (err < -DEADBAND_CNT) err += DEADBAND_CNT;
+  else err = 0.0f;
+  speed_ref = pid_calc(&gimbal_yaw_angle_pid, 0.0f, -err);
+  /* Keep the speed loop active INSIDE the position band. A moving rotor gets
+   * opposing voltage for a zero-RPM request; an idle rotor gets zero output.
+   * Explicit stop/feedback loss still disarms the goal and returns zero above. */
+  return (int16_t)pid_calc(&gimbal_yaw_speed_pid, speed_ref, (float)raw_speed);
 }
 
 uint8_t gimbal_is_target_reached(uint16_t raw_angle, int16_t raw_speed)
@@ -208,7 +211,7 @@ uint8_t gimbal_is_target_reached(uint16_t raw_angle, int16_t raw_speed)
     float err = wrap_encoder_err(gimbal_target_cnt - angle_fdb);
     if (err < 0.0f) err = -err;
 
-    int16_t speed_abs = (raw_speed >= 0) ? raw_speed : (int16_t)(-raw_speed);
+    int32_t speed_abs = (raw_speed >= 0) ? (int32_t)raw_speed : -(int32_t)raw_speed;
     if (err <= DEADBAND_CNT && speed_abs <= SPEED_DEADBAND)
     {
       return 1U;
