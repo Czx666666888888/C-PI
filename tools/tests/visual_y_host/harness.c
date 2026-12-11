@@ -189,15 +189,19 @@ int main(int argc,char **argv) {
    visual_y_align_release();assert(!g_visual_y.hold_owned && !motor_signed_rpm10);
    assert(!gimbal_update(4000,0));advance(100,1);assert(!g_visual_y.hold_owned && !motor_signed_rpm10);
   } else if(!strcmp(scenario,"travel_pos") || !strcmp(scenario,"travel_neg")) {
-   motor_pos=!strcmp(scenario,"travel_pos")?760:-760;target.dy=motor_pos>0?100:-100;
+   motor_pos=!strcmp(scenario,"travel_pos")?7060:-7060;target.dy=motor_pos>0?100:-100;
    advance(10,1);stopped(VISUAL_Y_TRAVEL_LIMIT);
+  } else if(!strcmp(scenario,"travel_inside_pos") || !strcmp(scenario,"travel_inside_neg")) {
+   motor_pos=!strcmp(scenario,"travel_inside_pos")?7040:-7040;target.dy=motor_pos>0?100:-100;
+   advance(10,1);assert(g_visual_y.state==VISUAL_Y_ALIGNING);
+   assert(motor_pos>0?motor_signed_rpm10>0:motor_signed_rpm10<0);
   } else if(!strcmp(scenario,"travel_total")) {
-   motor_pos=400;advance(10,1);motor_pos=-400;advance(10,1);motor_pos=400;advance(10,1);
+   motor_pos=6000;advance(10,1);motor_pos=-6000;advance(10,1);
    stopped(VISUAL_Y_TRAVEL_LIMIT);
   } else if(!strcmp(scenario,"reference")) {
-   motor_pos=500;advance(10,1);assert(visual_y_align_stop());step(1);
+   motor_pos=6500;advance(10,1);assert(visual_y_align_stop());step(1);
    assert(visual_y_align_start());step(1);advance(240,1);
-   motor_pos=800;advance(10,1);stopped(VISUAL_Y_TRAVEL_LIMIT);
+   motor_pos=7100;advance(10,1);stopped(VISUAL_Y_TRAVEL_LIMIT);
   } else if(!strcmp(scenario,"timeout")) {advance(10000,1);stopped(VISUAL_Y_TIMEOUT);}
   else if(!strcmp(scenario,"malformed")) {
    auto_position=0;data[6]=0x00;

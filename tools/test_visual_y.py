@@ -20,7 +20,7 @@ for include in includes:
     command += ['-I',str(include)]
 scenarios = ('idle','busy','invalid_source','wait_gimbal','missing_motor','positive','negative',
  'boundary_pos','boundary_neg','arrive','single_frame','gimbal_disturb','motor_gap','motor_timeout',
- 'gimbal_gap','stop','release','travel_pos','travel_neg','travel_total','reference','timeout','malformed',
+ 'gimbal_gap','stop','release','travel_pos','travel_neg','travel_inside_pos','travel_inside_neg','travel_total','reference','timeout','malformed',
  'can_drop','gimbal_tx_drop','motor_reject','base_busy','offline','color','task','rx_error','stale','tick_wrap')
 exe = out / 'visual_y.exe'
 subprocess.run(command + list(map(str,sources)) + ['-lm','-o',str(exe)],check=True)
@@ -40,4 +40,4 @@ for enabled, cases in ((1,('task_test','task_manual')),(0,('task_ops','task_busy
         subprocess.run([str(task_exe),scenario],check=True)
 subprocess.run(command + ['-DCPI_VISUAL_Y_ALIGN_ENABLE=0'] + list(map(str,sources)) + ['-lm','-o',str(exe)],check=True)
 subprocess.run([str(exe),'disabled'],check=True)
-print('PASS: 38 visual-Y host scenarios; hardware UNVERIFIED')
+print('PASS: 40 visual-Y host scenarios; hardware UNVERIFIED')

@@ -102,7 +102,7 @@ int main(int argc,char **argv) {
   gm_raw=4779;for(unsigned i=0;i<25;i++)cycle(50,40,1);
   assert(vx>0 && motor_signed_rpm10>0);
  } else if(!strcmp(mode,"travel")) {
-  motor_pos=760;cycle(50,40,1);cycle(50,40,1);assert(terminal());verify_stopped();
+  motor_pos=7060;cycle(50,40,1);cycle(50,40,1);assert(terminal());verify_stopped();
  } else if(!strcmp(mode,"motor_loss")) {
   wire_motor=0;for(unsigned i=0;i<12;i++)cycle(50,40,1);assert(terminal());wire_motor=1;verify_stopped();
  } else if(!strcmp(mode,"gimbal_loss")) {

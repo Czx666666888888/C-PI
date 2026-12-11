@@ -19,9 +19,10 @@
 | `CPI_VISUAL_Y_MAX_RPM` | 20 | ID6最高转速，沿用原缓速上限 |
 | `CPI_VISUAL_Y_ACC_RPMPS` | 100 | 沿用原加减速 |
 | `CPI_VISUAL_Y_TIMEOUT_MS` | 10000 | 含6020等待及Y调整；超时中止 |
-| `CPI_VISUAL_Y_TRAVEL_DEG` | 90 | ID6相对参考点的电机角度限制±90° |
-| `CPI_VISUAL_Y_STOP_MARGIN_DEG` | 15 | 向外运动到±75°时提前停止 |
-| `CPI_VISUAL_Y_TOTAL_DEG` | 180 | 本次动作累计绝对转角上限，包含往返 |
+| `CPI_VISUAL_Y_TRAVEL_TURNS` | 2.0 | 相对参考点的正负圈数，修改这一处即可 |
+| `CPI_VISUAL_Y_TRAVEL_DEG` | 720（自动换算） | ID6相对参考点的电机角度限制±720°（±2圈） |
+| `CPI_VISUAL_Y_STOP_MARGIN_DEG` | 15 | 向外运动到±705°时提前停止 |
+| `CPI_VISUAL_Y_TOTAL_DEG` | 1440（自动换算） | 本次动作累计绝对转角上限，包含往返 |
 | `CPI_VISUAL_Y_POLL_MS` | 20 | ID6位置查询周期，ms |
 | `CPI_VISUAL_Y_MOTOR_TIMEOUT_MS` | 100 | 位置反馈有效期，ms |
 | `CPI_VISUAL_Y_FEEDBACK_WAIT_MS` | 1000 | 启动后等待首次有效ID6位置反馈上限，ms |
@@ -32,7 +33,7 @@ HAL、RTOS、Pack或编译器，也未改用户原有6020 PID调参。
 参考点在本次MCU上电后第一次Y动作的首个有效ID6位置反馈建立，不改写电机零点；
 后续显式重试沿用该参考点，不能通过反复触发将相对行程无限向外移动。
 只有每次动作的累计转角清零。未收到有效位置反馈时不使能ID6运动。
-这里的行程是**电机角度**，没有齿轮/丝杆换算就不能写成毫米；±90°为临时试验值。
+这里的行程是**电机角度**，没有齿轮/丝杆换算就不能写成毫米；±720°（±2圈）为临时试验值。
 没有新增硬件限位或回零功能，不代表已确认机械安全行程。实测伸缩距离、限位及停车余量 **UNVERIFIED**。
 
 abs(dy)<10连续200ms，且期间收到不同序号的有效视觉目标，才结束本次Y动作。
@@ -119,3 +120,27 @@ Pi源码、外设配置和其他既有未提交修改保留。
 - 当前XY配置的Keil最终构建及切回OPS构建见联合测试说明。
 
 未烧录、未部署Pi、未发送实机运动命令；硬件 **UNVERIFIED**。
+
+
+## 用户可调行程（2026-12-11）
+
+在`firmware/Core/Inc/robot_control_config.h`只需修改：
+
+```c
+#define CPI_VISUAL_Y_TRAVEL_TURNS 2.0f
+```
+
+这是相对参考点的±圈数，默认±2圈，即±720°；角度上限自动乘360，累计转角预算自动取其两倍。
+`CPI_VISUAL_Y_STOP_MARGIN_DEG=15.0f`仍单独可调，当前向外调整到约±705°即停止。
+修改后需要重新编译、烧录才会生效；原20RPM限速与10秒超时保持，各保护先到先停止。
+因此调大圈数不会自动延长运行时间。行程仍是电机角度，并非毫米，实机 **UNVERIFIED**。
+
+
+本次行程参数修改验证：
+
+- 修改文件：统一配置、Y/XY两份说明、Y测试执行器及两份主机反馈fixture。
+- `python tools/test_visual_y.py`：40项通过，包含±704°仍可调整、±706°提前停车、累计1440°预算和参考点不随重试重置。
+- `python tools/test_visual_xy.py`：21联合场景＋4启动组合通过，包含新行程限制使两轴共同停止。
+- `python tools/check_firmware.py`：76个源文件入口，无缺失。
+- `./tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe`：0 errors、5项原有warnings；日志`.local/keil-20261211-234449-800.log`。
+- 未烧录；实际直线行程与停车余量仍UNVERIFIED。

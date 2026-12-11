@@ -34,9 +34,10 @@
 #define CPI_VISUAL_Y_MOTOR_TIMEOUT_MS 100U
 #define CPI_VISUAL_Y_FEEDBACK_WAIT_MS 1000U
 /* Experimental MOTOR angles, NOT millimetres; reference persists until MCU reset. */
-#define CPI_VISUAL_Y_TRAVEL_DEG 90.0f
+#define CPI_VISUAL_Y_TRAVEL_TURNS 2.0f /* Adjustable +/- motor turns from the reference. */
+#define CPI_VISUAL_Y_TRAVEL_DEG (CPI_VISUAL_Y_TRAVEL_TURNS * 360.0f)
 #define CPI_VISUAL_Y_STOP_MARGIN_DEG 15.0f
-#define CPI_VISUAL_Y_TOTAL_DEG 180.0f
+#define CPI_VISUAL_Y_TOTAL_DEG (CPI_VISUAL_Y_TRAVEL_DEG * 2.0f) /* Cumulative travel budget. */
 /* 1：四向定时底盘测试；0：使用OPS导航分支（当前KEY启动绝对XY持续保持）。 */
 #ifndef CPI_CHASSIS_STRAIGHT_TEST
 #define CPI_CHASSIS_STRAIGHT_TEST 0
