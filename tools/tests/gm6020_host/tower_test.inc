@@ -43,7 +43,7 @@ static void osDelay(unsigned ms) {
    if(cycle<start)assert(sent==0 && !g_gm6020_key_test_request_id);
    else {
      assert(g_gm6020_key_test_state==2 && g_gm6020_key_test_request_id==1);
-     assert(g_gm6020_test.target_deg==30);
+     assert(g_gm6020_test.target_deg==CPI_GM6020_KEY_ANGLE_DEG);
      if(cycle==start)assert(sent!=0);
      if(!strcmp(key_case,"gap") && cycle>=26)assert(sent==0 && g_gm6020_test.state==GM6020_TEST_NO_FEEDBACK);
      if(!strcmp(key_case,"stop_after") && cycle>=55)assert(sent==0 && g_gm6020_test.state==GM6020_TEST_STOPPED);
@@ -56,7 +56,7 @@ static void osDelay(unsigned ms) {
  if(!strcmp(key_case,"arming_loss") && cycle>=5 && cycle<20) { /* no feedback */ }
  else if(!strcmp(key_case,"wait_timeout") && cycle<520) { /* no feedback */ }
  else if(!strcmp(key_case,"delayed") && cycle<100) { /* no feedback */ }
- else valid(0,cycle>start?683:1000);
+ else valid(0,cycle>start?(unsigned)(CPI_GM6020_KEY_ANGLE_DEG*8192.0f/360.0f+0.5f):1000);
  if((!strcmp(key_case,"stop_before") && cycle==10) ||
     (!strcmp(key_case,"stop_after") && cycle==55))assert(gimbal_test_stop());
 #else

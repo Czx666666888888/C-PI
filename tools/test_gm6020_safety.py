@@ -46,7 +46,7 @@ for enabled in (0, 1):
     test_exe = out / f'position_{enabled}.exe'
     subprocess.run(command + ['-DHOST_POSITION_TEST', '-UCPI_GM6020_POSITION_TEST', f'-DCPI_GM6020_POSITION_TEST={enabled}']
                    + list(map(str, sources)) + ['-o', str(test_exe)], check=True)
-    for scenario in (('move', 'hold_stop', 'hold_loss', 'hold_timeout', 'invalid', 'prekey', 'stop_pending', 'stale', 'gap', 'timeout', 'wrap', 'stop')
+    for scenario in (('pose0', 'pose1', 'pose2', 'pose3', 'move', 'hold_stop', 'hold_loss', 'hold_timeout', 'invalid', 'prekey', 'stop_pending', 'stale', 'gap', 'timeout', 'wrap', 'stop')
                      if enabled else ('disabled',)):
         subprocess.run([str(test_exe), scenario], check=True)
 

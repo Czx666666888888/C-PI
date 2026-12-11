@@ -223,7 +223,7 @@ volatile uint32_t g_gm6020_key_test_state, g_gm6020_key_test_request_id;
 static uint8_t test_ready, test_settling;
 static uint32_t test_started, test_settle_at, test_timeout, test_epoch;
 static uint8_t test_request_valid(float angle, uint32_t timeout) {
-  return (uint8_t)(angle==angle && angle>=-180.0f && angle<=180.0f &&
+  return (uint8_t)(angle==angle && angle>=-180.0f && angle<=360.0f &&
                   timeout>=500U && timeout<=30000U);
 }
 static void test_finish(gm6020_test_state_t state) {
@@ -254,6 +254,15 @@ static uint32_t test_submit(float angle, uint32_t timeout, uint32_t command) {
   return id;
 }
 uint32_t gimbal_test_move_to(float angle, uint32_t timeout) { return test_submit(angle,timeout,1U); }
+uint32_t gimbal_test_move_initial(uint32_t timeout) {
+  return gimbal_test_move_to(CPI_GM6020_INITIAL_ANGLE_DEG, timeout);
+}
+uint32_t gimbal_test_move_place(uint8_t place, uint32_t timeout) {
+  static const float angles[3] = {CPI_GM6020_PLACE1_ANGLE_DEG,
+    CPI_GM6020_PLACE2_ANGLE_DEG, CPI_GM6020_PLACE3_ANGLE_DEG};
+  if (place<1U || place>3U) return 0U;
+  return gimbal_test_move_to(angles[place-1U], timeout);
+}
 uint32_t gimbal_test_stop(void) { return test_submit(0.0f,10000U,2U); }
 int16_t gimbal_test_step(uint32_t now) {
   gm6020_test_command_t request;

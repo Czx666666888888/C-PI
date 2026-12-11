@@ -14,11 +14,21 @@ int main(int argc,char **argv) {
  }
  if(!strcmp(mode,"invalid")) {
    assert(!gimbal_test_move_to(NAN,10000));assert(!gimbal_test_move_to(INFINITY,10000));
-   assert(!gimbal_test_move_to(181,10000));assert(!gimbal_test_move_to(90,499));
+   assert(!gimbal_test_move_to(361,10000));assert(!gimbal_test_move_to(-181,10000));
+   assert(!gimbal_test_move_to(90,499));
    assert(!gimbal_test_move_to(90,30001));
    g_gm6020_test_command.command=1;g_gm6020_test_command.angle_deg=NAN;
    g_gm6020_test_command.request_id++;assert(!gimbal_test_step(tick));
    assert(g_gm6020_test.state==GM6020_TEST_BAD_REQUEST);
+ } else if(!strncmp(mode,"pose",4)) {
+   unsigned place=(unsigned)(mode[4]-'0');
+   const float expected[4]={210,0,30,60};
+   const unsigned raw[4]={4779,0,683,1365};
+   assert(place<=3);assert(!gimbal_test_move_place(0,10000));assert(!gimbal_test_move_place(4,10000));
+   id=place?gimbal_test_move_place((uint8_t)place,10000):gimbal_test_move_initial(10000);
+   assert(id);(void)gimbal_test_step(tick);assert(g_gm6020_test.target_deg==expected[place]);
+   for(i=0;i<5;i++){test_tick(50,raw[place]);(void)gimbal_test_step(tick);}
+   assert(g_gm6020_test.state==GM6020_TEST_REACHED);
  } else if(!strcmp(mode,"prekey")) {
    id=gimbal_test_move_to(90,10000);assert(id);
    gimbal_test_init();assert(!gimbal_test_step(tick));
