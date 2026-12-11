@@ -1,5 +1,6 @@
 /* ===== 实际可调参数区：修改下面的值即可生效；保持现有初值 ===== */
 #define DEADBAND_CNT     15.0f /* 6020到位角度死区，count */
+#define GIMBAL_ARRIVAL_TOLERANCE_DEG 1.0f /* Arrival only; keep the 15-count control dead zone. */
 #define SPEED_DEADBAND   80 /* 6020到位转速阈值，RPM */
 #define DIR_SWITCH_CNT   300.0f /* 6020近目标切换最短路径距离，count */
 #define GIMBAL_SPEED_KP 50.0f /* SPEED环KP；输出单位速度环为电压协议值、角度环为RPM */
@@ -212,7 +213,7 @@ uint8_t gimbal_is_target_reached(uint16_t raw_angle, int16_t raw_speed)
     if (err < 0.0f) err = -err;
 
     int32_t speed_abs = (raw_speed >= 0) ? (int32_t)raw_speed : -(int32_t)raw_speed;
-    if (err <= DEADBAND_CNT && speed_abs <= SPEED_DEADBAND)
+    if (err <= DEG_TO_CNT(GIMBAL_ARRIVAL_TOLERANCE_DEG) && speed_abs <= SPEED_DEADBAND)
     {
       return 1U;
     }

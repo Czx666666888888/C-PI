@@ -44,7 +44,9 @@ static void route_delay(unsigned ms) {
      else if(is_case("manual_takeover"))assert(phase==4U && route_seen==2U && g_gm6020_test.target_deg==45);
      else if(is_case("stop_dwell"))assert(phase==4U && route_seen==2U);
      else if(is_case("stop_final"))assert(phase==4U && route_seen==5U);
-     else { assert(phase==7U && injected); }
+     else if(is_case("outside_pos24") || is_case("outside_neg24")) {
+       assert(phase==7U && route_seen==1U && g_gm6020_test.state==GM6020_TEST_TIMEOUT);
+     } else { assert(phase==7U && injected); }
      puts(key_case);longjmp(done,1);
    }
  }
@@ -54,7 +56,8 @@ static void route_delay(unsigned ms) {
    if(is_case("disturb_dwell"))assert(injected && dwell_entries[2]==2U);
    if(is_case("disturb_final"))assert(injected);
    assert(is_case("route") || is_case("at_initial") || is_case("disturb_dwell") || is_case("disturb_final") ||
-          is_case("delayed") || is_case("tick_wrap") || is_case("id_wrap"));
+          is_case("delayed") || is_case("tick_wrap") || is_case("id_wrap") ||
+          !strncmp(key_case,"tolerance_",10));
    puts(key_case);longjmp(done,1);
  }
  if(!injected && !abort_seen) {
@@ -83,6 +86,15 @@ static void route_delay(unsigned ms) {
      (is_case("at_initial")?(unsigned)(route_angles[0]*8192.0f/360.0f+0.5f):1000U):
      (unsigned)(g_gm6020_test_command.angle_deg*8192.0f/360.0f+0.5f);
  if(raw>=8192U)raw-=8192U;
+ /* Persistent residual error at every pose, including the 0deg wrap. */
+ if(!strncmp(key_case,"tolerance_",10) || !strncmp(key_case,"outside_",8)) {
+   unsigned offset=strstr(key_case,"16")?16U:(strstr(key_case,"22")?22U:24U);
+   raw=(raw+8192U+(strstr(key_case,"neg")?-((int)offset):(int)offset))%8192U;
+   if(phase==5U || phase==6U) {
+     /* Arrival must NOT disable position correction outside the 15-count dead zone. */
+     assert(strstr(key_case,"neg")?sent>0:sent<0);
+   }
+ }
  if(disturbing && (uint32_t)(tick-disturb_at)<30U)raw=(raw+100U)%8192U;
  if(injected && !abort_seen && (is_case("timeout_move") || is_case("timeout_final")))raw=(raw+200U)%8192U;
  valid(0,raw);

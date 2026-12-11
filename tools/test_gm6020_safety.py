@@ -54,7 +54,7 @@ if '--route-only' not in sys.argv:
 test_task_exe = out / 'tower_position.exe'
 subprocess.run(task_command + ['-DCPI_OPS_NAV_ENABLE=1', '-UCPI_GM6020_POSITION_TEST', '-DCPI_GM6020_POSITION_TEST=1', '-DHOST_KEY_TEST']
                + list(map(str, sources)) + ['-o', str(test_task_exe)], check=True)
-for scenario in ('route', 'at_initial', 'disturb_dwell', 'disturb_final', 'gap_move', 'gap_dwell', 'gap_final', 'stop_before', 'stop_dwell', 'stop_final', 'timeout_move', 'timeout_final', 'manual_takeover', 'wait_timeout', 'delayed', 'arming_loss', 'tick_wrap', 'id_wrap'):
+for scenario in ('tolerance_pos16', 'tolerance_neg16', 'tolerance_pos22', 'tolerance_neg22', 'outside_pos24', 'outside_neg24', 'route', 'at_initial', 'disturb_dwell', 'disturb_final', 'gap_move', 'gap_dwell', 'gap_final', 'stop_before', 'stop_dwell', 'stop_final', 'timeout_move', 'timeout_final', 'manual_takeover', 'wait_timeout', 'delayed', 'arming_loss', 'tick_wrap', 'id_wrap'):
     subprocess.run([str(test_task_exe), scenario], check=True)
 
 # Check the actual boot selection: switch=0 retains the original OPS route;

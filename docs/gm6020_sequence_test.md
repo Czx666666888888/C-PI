@@ -11,7 +11,7 @@
 | 4 | 回初始位210° | 持续保持，不重复流程 |
 
 初始若已在210°，仍先确认到位，再计3秒；若不在初始位，先去210°。到位确认沿用位置环的
-误差≤15 counts、转速绝对值≤80RPM、连续200ms条件。3秒从确认到位开始计时，不从提交目标开始计时。
+误差≤1°（独立到位容差）、转速绝对值≤80RPM、连续200ms条件。控制死区仍为15 counts（约0.659°），到位后闭环继续运行。3秒从确认到位开始计时，不从提交目标开始计时。
 停留期间偏离而重新进入RUNNING时，纠正后重新确认到位并重新计3秒；不累计不连续的停留时间。
 每段首次到位/每轮纠偏仍受 `CPI_GM6020_KEY_GOAL_TIMEOUT_MS=10000U` 限制，稳定保持无总时限。
 
@@ -88,3 +88,28 @@ python tools/check_firmware.py
 隔离副本原OPS模式Keil：0错误/5警告，日志
 `.local/gm6020-sequence-ops-build/.local/keil-20261211-222312-890.log`。
 原ArmCC5.06u7与现有DFP3.0.0不变，构建包含保留的工作区调参。未烧录，实际路径、速度、停留精度和位置保持 **UNVERIFIED**。
+
+
+## 210°附近超时修复（2026-12-11）
+
+用户反馈第一次210°停止，OLED为STATE=6、KEY=7，确认残余角度误差约0.67°。
+这表明首次目标超时，而非已进入最终保持。旧到位阈值与控制死区共用15 counts
+（约0.659°），微小残差超过边界会一直无法开始3秒停留，10秒后解除目标。
+
+本次将`6020_pid.c`中的到位容差独立为`GIMBAL_ARRIVAL_TOLERANCE_DEG=1.0f`。
+控制死区15 counts、PID增益、转速阈值80RPM、连续200ms到位确认、10秒超时、
+3秒连续停留、最终持续保持及原OPS全流程均保留。到位容差内但超出控制死区时仍有纠偏输出。
+±1°是本轮测试容差，后续机构精度需求仍需实机验收；不代表实际误差保证。
+
+修改文件：`firmware/Lib/6020_pid/Src/6020_pid.c`、`tools/tests/gm6020_host/route_test.inc`、
+`tools/test_gm6020_safety.py`及本说明。用户工作区的既有PID调参不覆盖、不纳入本次提交。
+
+验证命令及结果：
+
+- `python tools/test_gm6020_safety.py --route-only`：28项通过（工作区现有PID参数）；新增±16/±22 counts残差下完整五目标及最终保持，±24 counts仍超时停车；包括0°跨圈与到位后持续纠偏输出。
+- 修改前运行新增残差测试：`tolerance_pos16`未能进入保持，超时失败，复现原问题。
+- `python .local/gm6020-arrival-verify/tools/test_gm6020_safety.py`：63项通过；副本为HEAD源码加本次变更，使用Git原PID基线，与工作区参数区分。
+- `python tools/check_firmware.py`：74个源文件入口，无缺失。
+- `./tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe`：0 errors、5项原有warnings；日志`.local/keil-20261211-223452-846.log`。
+
+主机反馈为确定性注入，无物理电机模型；未烧录，残余误差与实际机构保持效果仍为 **UNVERIFIED**。
