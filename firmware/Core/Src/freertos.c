@@ -790,10 +790,41 @@ void StartTask06(void const * argument)
 {
   /* USER CODE BEGIN StartTask06 */
 #if CPI_GM6020_POSITION_TEST
+  uint32_t key_started = HAL_GetTick(), key_stable_at = 0U, key_epoch = 0U;
+  uint32_t key_initial_request;
+  uint8_t key_seen_feedback = 0U;
   g_tower_mode_active = 0U;
   gimbal_test_init(); /* Scheduler starts only after the physical KEY gate. */
+  key_initial_request = g_gm6020_test_command.request_id;
+  g_gm6020_key_test_request_id = 0U;
+  g_gm6020_key_test_state = 1U;
   for (;;)
   {
+    uint32_t now = HAL_GetTick(), epoch;
+    if (g_gm6020_key_test_state == 1U)
+    {
+      if (g_gm6020_test_command.request_id != key_initial_request)
+        g_gm6020_key_test_state = 4U; /* Explicit mailbox/STOP takes priority. */
+      else if ((uint32_t)(now-key_started) >= 5000U)
+        g_gm6020_key_test_state = 3U;
+      else if (!gm6020_get_feedback(0, &epoch))
+      {
+        if (key_seen_feedback) g_gm6020_key_test_state = 4U;
+      }
+      else if (!key_seen_feedback)
+      {
+        key_seen_feedback = 1U; key_stable_at = now; key_epoch = epoch;
+      }
+      else if (epoch != key_epoch)
+        g_gm6020_key_test_state = 4U;
+      else if ((uint32_t)(now-key_stable_at) >= 200U)
+      {
+        /* Actual one-shot boot motion: do NOT put gimbal_test_stop() here. */
+        g_gm6020_key_test_request_id = gimbal_test_move_to(CPI_GM6020_KEY_ANGLE_DEG,
+                                                        CPI_GM6020_KEY_GOAL_TIMEOUT_MS);
+        g_gm6020_key_test_state = g_gm6020_key_test_request_id ? 2U : 4U;
+      }
+    }
     g_6020_voltage_cmd = gimbal_test_step(HAL_GetTick());
     set_GM6020_motor_voltage(&hcan1, g_6020_voltage_cmd);
     osDelay(TASK_TOWER_PERIOD_MS);

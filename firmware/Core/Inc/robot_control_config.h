@@ -1,11 +1,13 @@
 /* 实际编译参数见下方宏定义；运行调用参数及默认值在对应.c文件顶部。 */
 #ifndef ROBOT_CONTROL_CONFIG_H
 #define ROBOT_CONTROL_CONFIG_H
-/* 0: original OPS boot route. 1: KEY-gated GM6020 position test only;
- * no chassis initialization/update or OPS goal submission. No automatic yaw move. */
+/* 0: original chassis/OPS selection. 1: KEY-gated GM6020 30deg hold test,
+ * takes priority over chassis tests; no chassis initialization/update or OPS goals. */
 #ifndef CPI_GM6020_POSITION_TEST
-#define CPI_GM6020_POSITION_TEST 0
+#define CPI_GM6020_POSITION_TEST 1
 #endif
+#define CPI_GM6020_KEY_ANGLE_DEG 30.0f
+#define CPI_GM6020_KEY_GOAL_TIMEOUT_MS 10000U
 /* 1：四向定时底盘测试；0：使用OPS导航分支（当前KEY启动绝对XY持续保持）。 */
 #ifndef CPI_CHASSIS_STRAIGHT_TEST
 #define CPI_CHASSIS_STRAIGHT_TEST 0
@@ -23,8 +25,8 @@
 #ifndef CPI_OPS_NAV_ENABLE
 #define CPI_OPS_NAV_ENABLE 1 /* 1接OPS/暂停CRSF，0历史遥控；USART1不能混接 */
 #endif
-#if CPI_GM6020_POSITION_TEST && (!CPI_OPS_NAV_ENABLE || CPI_CHASSIS_STRAIGHT_TEST)
-#error GM6020 test requires OPS wiring and cannot run the chassis straight test
+#if CPI_GM6020_POSITION_TEST && !CPI_OPS_NAV_ENABLE
+#error GM6020 test keeps OPS wiring; legacy CRSF must remain disabled
 #endif
 /* Standalone test: original PA0 KEY gate must be passed before tasks start.
  * 1: wait for ready/fresh OPS and submit one absolute (0,0.10m) goal per boot.

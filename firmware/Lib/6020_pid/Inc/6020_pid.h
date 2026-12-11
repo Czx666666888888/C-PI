@@ -71,6 +71,9 @@ typedef struct {
 } gm6020_test_debug_t;
 extern volatile gm6020_test_command_t g_gm6020_test_command;
 extern volatile gm6020_test_debug_t g_gm6020_test;
+/* KEY boot test: 0=off, 1=wait feedback, 2=submitted, 3=wait timeout,
+ * 4=cancelled/rejected. Request is submitted at most once per reset. */
+extern volatile uint32_t g_gm6020_key_test_state, g_gm6020_key_test_request_id;
 /* Nonblocking task-context APIs, test switch only, after KEY/task init.
  * move returns request ID (queue accepted), 0=disabled/busy/bad/stale feedback.
  * Check ack_id and state; REACHED means active position hold. A disturbance

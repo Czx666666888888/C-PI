@@ -219,6 +219,7 @@ uint8_t gimbal_is_target_reached(uint16_t raw_angle, int16_t raw_speed)
 /* KEY-gated commissioning mailbox. Only StartTask06 consumes/updates the PID. */
 volatile gm6020_test_command_t g_gm6020_test_command = {0.0f,10000U,0U,0U};
 volatile gm6020_test_debug_t g_gm6020_test;
+volatile uint32_t g_gm6020_key_test_state, g_gm6020_key_test_request_id;
 static uint8_t test_ready, test_settling;
 static uint32_t test_started, test_settle_at, test_timeout, test_epoch;
 static uint8_t test_request_valid(float angle, uint32_t timeout) {

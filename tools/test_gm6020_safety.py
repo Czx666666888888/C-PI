@@ -17,7 +17,7 @@ includes = [stub] + [root / 'firmware/Lib' / name / 'Inc'
 includes += [root / 'firmware/Core/Inc']
 sources = [stub / 'harness.c'] + [root / 'firmware/Lib' / name / 'Src' / file
            for name, file in [('6020', 'bsp_can.c'), ('6020_pid', '6020_pid.c'), ('chassis_can', 'chassis_can.c')]]
-command = [gcc, '-std=c99', '-Wall', '-Wextra', '-Wno-unused-function']
+command = [gcc, '-std=c99', '-Wall', '-Wextra', '-Wno-unused-function', '-DCPI_GM6020_POSITION_TEST=0']
 for include in includes:
     command += ['-I', str(include)]
 subprocess.run(command + list(map(str, sources)) + ['-o', str(exe)], check=True)
@@ -44,27 +44,27 @@ for ops in (0, 1):
 
 for enabled in (0, 1):
     test_exe = out / f'position_{enabled}.exe'
-    subprocess.run(command + ['-DHOST_POSITION_TEST', f'-DCPI_GM6020_POSITION_TEST={enabled}']
+    subprocess.run(command + ['-DHOST_POSITION_TEST', '-UCPI_GM6020_POSITION_TEST', f'-DCPI_GM6020_POSITION_TEST={enabled}']
                    + list(map(str, sources)) + ['-o', str(test_exe)], check=True)
     for scenario in (('move', 'hold_stop', 'hold_loss', 'hold_timeout', 'invalid', 'prekey', 'stop_pending', 'stale', 'gap', 'timeout', 'wrap', 'stop')
                      if enabled else ('disabled',)):
         subprocess.run([str(test_exe), scenario], check=True)
 
 test_task_exe = out / 'tower_position.exe'
-subprocess.run(task_command + ['-DCPI_OPS_NAV_ENABLE=1', '-DCPI_GM6020_POSITION_TEST=1']
+subprocess.run(task_command + ['-DCPI_OPS_NAV_ENABLE=1', '-UCPI_GM6020_POSITION_TEST', '-DCPI_GM6020_POSITION_TEST=1', '-DHOST_KEY_TEST']
                + list(map(str, sources)) + ['-o', str(test_task_exe)], check=True)
-subprocess.run([str(test_task_exe)], check=True)
-subprocess.run([str(test_task_exe), 'gap-before-poll'], check=True)
+for scenario in ('hold', 'gap', 'wait_timeout', 'stop_before', 'stop_after', 'delayed', 'arming_loss'):
+    subprocess.run([str(test_task_exe), scenario], check=True)
 
 # Check the actual boot selection: switch=0 retains the original OPS route;
 # switch=1 queues neither that route nor a timed chassis move.
 boot = (root / 'firmware/Core/Src/main.c').read_text(encoding='utf-8-sig')
 selection = boot.split('/* USER CODE END 2 */', 1)[1].split('/* Call init function', 1)[0]
-for enabled in (0, 1):
+for enabled, straight in ((0, 0), (0, 1), (1, 0), (1, 1)):
     result = subprocess.run([gcc, '-E', '-P', '-x', 'c', '-I', str(root / 'firmware/Core/Inc'),
-                             f'-DCPI_GM6020_POSITION_TEST={enabled}', '-'],
+                             f'-DCPI_GM6020_POSITION_TEST={enabled}', f'-DCPI_CHASSIS_STRAIGHT_TEST={straight}', '-'],
                             input='#include "robot_control_config.h"\n' + selection,
                             text=True, capture_output=True, check=True).stdout
-    assert result.count('ops_nav_test_route()') == (0 if enabled else 1), result
-    assert 'chassis_forward_for(' not in result, result
+    assert result.count('ops_nav_test_route()') == (1 if not enabled and not straight else 0), result
+    assert result.count('chassis_forward_for(') == (1 if not enabled and straight else 0), result
 print('PASS: both boot selections preserve exclusive motion ownership')

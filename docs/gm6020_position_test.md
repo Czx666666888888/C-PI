@@ -5,21 +5,29 @@
 `firmware/Core/Inc/robot_control_config.h`：
 
 ```c
-#define CPI_GM6020_POSITION_TEST 0
+#define CPI_GM6020_POSITION_TEST 1
 ```
 
-- `0`（默认）：保留原KEY启动的OPS全流程 QRCODE→CATCH→PLACE→STACKING；原地图、旋转与停留逻辑不改。
-- `1`：原PA0 KEY门控后，只启动6020位置测试服务，不自动转动。Chassis_Task只启动CAN接收后等待，
+- `0`：恢复原底盘/OPS测试选择。要运行OPS全流程，另将 `CPI_CHASSIS_STRAIGHT_TEST=0`；原地图、旋转与停留逻辑不改。
+- `1`（本次已启用）：原PA0 KEY门控后，最多等待5秒；有效反馈连续稳定200ms后，在StartTask06实际调用
+  `gimbal_test_move_to(30.0f,10000U)`一次，转到编码器绝对30°并持续保持。Chassis_Task只启动CAN接收后等待，
   不初始化或更新底盘电机；StartTask04只接收OPS作诊断，不处理导航目标；原TOWER_Task消费6020测试请求。
   不启用升降/机械臂动作，也不启动SG90 PWM。树莓派通信仍可运行，但不能触发底盘运动。
 
-只需改这一个开关，不要删掉原 `ops_nav_test_route()` 或关闭 `CPI_OPS_NAV_ENABLE`。
-测试模式要求OPS接线配置保持1，且不能同时打开 `CPI_CHASSIS_STRAIGHT_TEST`；冲突时编译报错。
-改开关需重新编译；当前工作区保持0。未烧录，真实运动 **UNVERIFIED**。
+不要删掉原 `ops_nav_test_route()` 或关闭 `CPI_OPS_NAV_ENABLE`。
+6020测试模式优先于直行测试，用户现有 `CPI_CHASSIS_STRAIGHT_TEST=1` 保留但不会同时运行。
+目标角和超时在同一配置文件的 `CPI_GM6020_KEY_ANGLE_DEG` / `CPI_GM6020_KEY_GOAL_TIMEOUT_MS` 修改。
+KEY等待中若反馈中断、手动提交/停止或等待超时，本次启动测试取消；运动失联/停止后不自动重试。
+每次复位最多自动提交一次，不在循环中重复调用move，更没有紧接着调用stop。
+改开关需重新编译；当前工作区6020开关为1。未烧录，真实运动 **UNVERIFIED**。
+
+观察 `g_gm6020_key_test_state`：0关闭、1等待反馈、2已提交、3等待超时、4取消/拒绝；
+`g_gm6020_key_test_request_id` 为本次自动目标ID。
 
 ## C函数接口
 
-头文件：`6020_pid.h`。在KEY通过、调度器运行且收到有效6020反馈后，由任务上下文**调用一次**：
+头文件：`6020_pid.h`。下面是手动接口示例；默认KEY测试已自动提交30°，无需再写这段。
+如需手动换目标，先停止自动目标，再由任务上下文**调用一次**：
 
 ```c
 uint32_t id = gimbal_test_move_to(30.0f, 10000U);
@@ -84,14 +92,14 @@ python tools/test_gm6020_safety.py
 python tools/test_vision_ops.py
 python tools/check_firmware.py
 ./tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe
-./.local/gm6020-position-enabled-build/tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe
+./.local/gm6020-key-disabled-build/tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe
 ```
 
-6020主机测试30组通过：原有13组＋开关关闭1组、位置服务12组、实际测试任务2组、真实main启动分支2组；
-覆盖启动不自转、忙拒绝、显式停车、非法参数、到位持续保持、偏离纠正后重新到位、
+6020主机测试37组通过：基础安全/历史塔吊13组、开关关闭1组、位置服务12组、真实KEY任务7组、启动分支4组；
+覆盖KEY后等待反馈、单次自动提交、延迟反馈、5秒等待超时、预启动停止、失联不重试、忙拒绝、非法参数、到位持续保持、偏离纠正后重新到位、
 保持后停止/失联释放、单轮纠偏超时、过期/反馈换代和tick回绕。
-OPS/视觉23场景通过；工程74个源码引用无缺失。
-默认开关0的Keil构建0错误/5警告，日志 `.local/keil-20261211-212011-642.log`。
-开关1在隔离源码副本验证，0错误/5警告；日志
-`.local/gm6020-position-enabled-build/.local/keil-20261211-212043-134.log`。两份构建均使用现有ArmCC5.06u7/DFP3.0.0，未替换工具链。
+上一轮OPS/视觉23场景通过（本轮未重跑）；本轮工程74个源码引用无缺失。
+当前开关1：0错误/5警告，日志 `.local/keil-20261211-213007-411.log`；
+隔离OPS模式（两个测试开关均0）：0错误/5警告，日志
+`.local/gm6020-key-disabled-build/.local/keil-20261211-213117-971.log`。两份构建均使用现有ArmCC5.06u7/DFP3.0.0，未替换工具链。
 编译含工作区原有修改，实际烧录和6020位置运动 **UNVERIFIED**；本轮没有连接电机或执行运动。
