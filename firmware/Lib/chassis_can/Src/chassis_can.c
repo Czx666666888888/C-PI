@@ -7,10 +7,10 @@
 #include "Lift.h"
 #include "bsp_can.h"
 #include "robot_control_config.h"
-#if CPI_COMPETITION_ENABLE
+#if CPI_COMPETITION_ENABLE || CPI_ID6_POSITION_TEST
 #include "competition_port.h"
 #endif
-#if CPI_VISUAL_Y_ALIGN_ENABLE
+#if CPI_VISUAL_Y_ALIGN_ENABLE && !CPI_ID6_POSITION_TEST
 #include "visual_y_align.h"
 #endif
 
@@ -281,10 +281,10 @@ void chassis_can_rx_fifo1_callback(CAN_HandleTypeDef *hcan)
 		else if (rx_header.IDE == CAN_ID_EXT)
 		{
 			uint8_t ext_addr = (uint8_t)((rx_header.ExtId >> 8) & 0xFFU);
-#if CPI_COMPETITION_ENABLE
+#if CPI_COMPETITION_ENABLE || CPI_ID6_POSITION_TEST
             competition_can_feedback(hcan, &rx_header, rx_data);
 #endif
-#if CPI_VISUAL_Y_ALIGN_ENABLE
+#if CPI_VISUAL_Y_ALIGN_ENABLE && !CPI_ID6_POSITION_TEST
             visual_y_align_can_feedback(hcan, &rx_header, rx_data);
 #endif
 			if (ext_addr < 8U)

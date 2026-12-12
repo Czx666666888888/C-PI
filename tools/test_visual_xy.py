@@ -14,7 +14,7 @@ includes += [root / 'firmware/Lib' / n / 'Inc' for n in ('6020','6020_pid','chas
 sources = [root / 'tools/tests/visual_xy_host/harness.c']
 sources += [root / 'firmware/Core/Src' / f for f in ('pi_link.c','ops_navigation.c','visual_y_align.c','visual_xy_test.c')]
 sources += [root / 'firmware/Lib' / n / 'Src' / f for n,f in (('6020','bsp_can.c'),('6020_pid','6020_pid.c'),('chassis_can','chassis_can.c'),('X_V2','X_V2.c'))]
-cmd = [gcc,'-DCPI_PI_UART6_ENABLE=0','-include','main.h','-std=c99','-Wall','-Wextra','-Wno-unused-function','-Wno-unused-parameter','-Wno-old-style-declaration']
+cmd = [gcc, '-DCPI_ID6_POSITION_TEST=0','-DCPI_PI_UART6_ENABLE=0','-include','main.h','-std=c99','-Wall','-Wextra','-Wno-unused-function','-Wno-unused-parameter','-Wno-old-style-declaration']
 for p in includes:cmd+=['-I',str(p)]
 exe = out / 'visual_xy.exe'
 subprocess.run(cmd+list(map(str,sources))+['-lm','-o',str(exe)],check=True)
@@ -26,7 +26,7 @@ for case in ('limited_goal','selection','ring_order','ring_station','stack_stati
 text=(root/'firmware/Core/Src/main.c').read_text(encoding='utf-8-sig')
 selection=text.split('/* USER CODE END 2 */',1)[1].split('/* Call init function',1)[0]
 for gm,straight in ((0,0),(0,1),(1,0),(1,1)):
-    p=subprocess.run([gcc,'-E','-P','-x','c','-I',str(root/'firmware/Core/Inc'),
+    p=subprocess.run([gcc, '-DCPI_ID6_POSITION_TEST=0','-E','-P','-x','c','-I',str(root/'firmware/Core/Inc'),
                       '-DCPI_VISUAL_XY_TEST=1',f'-DCPI_GM6020_POSITION_TEST={gm}',f'-DCPI_CHASSIS_STRAIGHT_TEST={straight}','-'],
                      input='#include "robot_control_config.h"\n'+selection,text=True,capture_output=True,check=True)
     assert 'ops_nav_test_route()' not in p.stdout and 'chassis_forward_for(' not in p.stdout

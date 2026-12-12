@@ -187,14 +187,16 @@ int main(void)
   chassis_can_filter_init();                                /* Chassis/lift motors: filter bank 1 → FIFO1 */
   /* CAN Start / ActivateNotification 已移至 Chassis_Task 开头（FreeRTOS 启动后执行）*/
   gimbal_PID_init();                                        /* GM6020 云台 PID 初始化 */
-#if !CPI_GM6020_POSITION_TEST && !CPI_VISUAL_XY_TEST
+#if !CPI_ID6_POSITION_TEST && !CPI_GM6020_POSITION_TEST && !CPI_VISUAL_XY_TEST
   SG90_Init();                                              /* SG90 夹爪舵机初始化 (TIM1_CH1, PE9, 50Hz) */
 #endif
   OLED_Init();                                              /* 2.42吋 OLED 初始化 (PF1/PF0 软件 I2C) */
   init_vrefint_reciprocal();                                /* ADC 内部基准电压校准 */
   /* USER CODE END 2 */
 
-#if CPI_COMPETITION_ENABLE
+#if CPI_ID6_POSITION_TEST
+  /* Only Task06 can start the single ID6 move after KEY and fresh feedback. */
+#elif CPI_COMPETITION_ENABLE
   /* One physical KEY gate above starts the competition tasks. No legacy route. */
 #elif CPI_VISUAL_XY_TEST
   /* KEY selects joint visual XY only; no full route or timed chassis boot move. */

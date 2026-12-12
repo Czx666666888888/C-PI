@@ -2,7 +2,7 @@
 
 # KEY视觉XY联合测试（2026-12-11）
 
-当前已选此测试模式。KEY后只执行一次视觉XY对齐，不执行6020的四位置全流程、
+当前默认是 ID6 单轴位置测试。按下表切回 XY 后，KEY后只执行一次视觉XY对齐，不执行6020的四位置全流程、
 OPS的QRCODE→CATCH→PLACE→STACKING全流程或四向定时底盘测试。
 旧逻辑保留，可通过开关恢复。Pi源码与USB CDC协议保持原样。
 
@@ -11,6 +11,8 @@ OPS的QRCODE→CATCH→PLACE→STACKING全流程或四向定时底盘测试。
 `firmware/Core/Inc/robot_control_config.h`：
 
 ```c
+#define CPI_COMPETITION_ENABLE 0
+#define CPI_ID6_POSITION_TEST 0
 #define CPI_VISUAL_XY_TEST 1
 #define CPI_GM6020_POSITION_TEST 0
 #define CPI_CHASSIS_STRAIGHT_TEST 0
@@ -19,7 +21,7 @@ OPS的QRCODE→CATCH→PLACE→STACKING全流程或四向定时底盘测试。
 ```
 
 OPS导航闭环仍供X对齐使用；关闭的是原OPS全流程，不是OPS定位或闭环。
-`CPI_VISUAL_XY_TEST`优先级最高，其他测试即使被单独改为1，也不会在联合模式触发。
+比赛模式优先于 ID6 单轴模式，ID6 单轴模式优先于 XY。
 SG90启动动作同样跳过。
 
 - StartTask04：唯一底盘目标输出者；使用视觉dx执行原X前后对齐，OPS保持起始横向直线和航向。

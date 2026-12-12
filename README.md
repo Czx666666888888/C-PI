@@ -1,3 +1,5 @@
+2026-12-12 当前默认固件为 [ID6 单轴位置测试](docs/id6_position_test.md)。驱动上电前对准标记，按一次 KEY 后电机正向转到 +360° 并由驱动器保持。实机 UNVERIFIED，未烧录。
+
 2026-12-12：新增启停区2两批比赛FSM、库存/同色码垛/回库和动作确认。默认 `CPI_COMPETITION_ENABLE=0`，保留当前XY测试；教点和物料确认能力缺失时比赛入口锁定停车。见[一页操作说明](docs/competition_s2_quickstart.md)。实车整轮 **UNVERIFIED**，未烧录、未部署。
 
 2026-12-12：OPS地图点位参数现按毫米填写（`_MM`），内部自动换算为米，实际目标位置保持不变；见[填写位置与验证](docs/ops_full_route_test.md#点位改为毫米填写2026-12-12)。未烧录，实机UNVERIFIED。

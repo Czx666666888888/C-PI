@@ -15,7 +15,7 @@ includes += [root / 'firmware/Lib' / name / 'Inc' for name in ('6020', '6020_pid
 sources = [stub / 'harness.c', root / 'firmware/Core/Src/visual_y_align.c']
 sources += [root / 'firmware/Lib' / name / 'Src' / filename for name, filename in (
     ('6020','bsp_can.c'),('6020_pid','6020_pid.c'),('chassis_can','chassis_can.c'),('X_V2','X_V2.c'))]
-command = [gcc, '-DCPI_VISUAL_XY_TEST=0', '-include', 'main.h', '-std=c99', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-parameter', '-Wno-old-style-declaration']
+command = [gcc, '-DCPI_ID6_POSITION_TEST=0', '-DCPI_VISUAL_XY_TEST=0', '-include', 'main.h', '-std=c99', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-parameter', '-Wno-old-style-declaration']
 for include in includes:
     command += ['-I',str(include)]
 scenarios = ('prepare_hold','prepare_gap','prepare_wait','prepare_timeout','idle','busy','invalid_source','wait_gimbal','missing_motor','positive','negative',
