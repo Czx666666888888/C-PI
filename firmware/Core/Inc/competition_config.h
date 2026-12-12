@@ -29,7 +29,6 @@ typedef struct {
     uint8_t gray_count;
     competition_rect_t gray[12]; /* measured legal road rectangles (gray + S2 blue), FIELD metres */
     float retract_deg, clearance_lift_deg;
-    float id6_min_deg,id6_max_deg,lift_min_deg,lift_max_deg;
     int16_t grip_open_deg,grip_close_deg;
     uint32_t grip_settle_ms;
     competition_point_t points[CP_COUNT];

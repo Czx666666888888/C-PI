@@ -521,9 +521,7 @@ int16_t competition_arm_poll(uint32_t now) {
         return 0;
     }
     if(!valid || epoch!=gm_epoch || f[0].epoch!=axis_epoch[0] || f[1].epoch!=axis_epoch[1] ||
-       f[0].errors!=axis_errors[0] || f[1].errors!=axis_errors[1] ||
-       f[0].pos<cfg()->lift_min_deg || f[0].pos>cfg()->lift_max_deg ||
-       f[1].pos<cfg()->id6_min_deg || f[1].pos>cfg()->id6_max_deg) {arm_finish(0x81011,0);return 0;}
+       f[0].errors!=axis_errors[0] || f[1].errors!=axis_errors[1]) {arm_finish(0x81011,0);return 0;}
     if((ast!=A_ALIGN && now-phase_started>=cfg()->action_timeout_ms) ||
        now-arm_started>=cfg()->raw_wait_ms+12U*cfg()->action_timeout_ms) {
         arm_finish(ast==A_BEFORE?0x81030U:ast==A_AFTER?0x81031U:0x81012U,0);return 0;

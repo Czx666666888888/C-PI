@@ -54,7 +54,6 @@ const competition_config_t g_competition_config={
     .home_half_x_m=.15f,.home_half_y_m=.15f,
     .gray_count=0U,.gray={{0}}, /* teach legal gray/S2 corridors incl. blue exit overlap; never infer from point centres */
     .retract_deg=REACH_HOME, .clearance_lift_deg=LIFT_SAFE,
-    .id6_min_deg=UNSET, .id6_max_deg=UNSET, .lift_min_deg=UNSET, .lift_max_deg=UNSET,
     .grip_open_deg=0, .grip_close_deg=-80, .grip_settle_ms=0U,
     .points={
         /* S2, E2, Q, K, R (teach actual turntable Y), W */
@@ -100,11 +99,7 @@ uint32_t competition_config_error(void) {
        !finite_value(c->t_yaw_deg)||fabsf(c->origin_x)>20 || fabsf(c->origin_y)>20 ||
        c->start_tolerance_m<=0 || c->start_tolerance_m>.02f || c->start_yaw_tolerance_deg<=0 ||
        c->start_yaw_tolerance_deg>3) return 0x20002;
-    if(!finite_value(c->id6_min_deg)||!finite_value(c->id6_max_deg)||!finite_value(c->lift_min_deg)||
-       !finite_value(c->lift_max_deg)||!finite_value(c->retract_deg)||!finite_value(c->clearance_lift_deg)||
-       c->id6_min_deg>=c->id6_max_deg || c->lift_min_deg>=c->lift_max_deg ||
-       c->retract_deg<c->id6_min_deg || c->retract_deg>c->id6_max_deg ||
-       c->clearance_lift_deg<c->lift_min_deg || c->clearance_lift_deg>c->lift_max_deg) return 0x20003;
+    if(!finite_value(c->retract_deg)||!finite_value(c->clearance_lift_deg)) return 0x20003;
     if(c->grip_open_deg==c->grip_close_deg || c->grip_open_deg < -90 || c->grip_open_deg>90 ||
        c->grip_close_deg < -90 || c->grip_close_deg>90 || c->grip_settle_ms<200U || c->grip_settle_ms>3000U) return 0x20004;
     if(!finite_value(c->body_front_m)||!finite_value(c->body_back_m)||!finite_value(c->body_left_m)||
@@ -129,9 +124,8 @@ uint32_t competition_config_error(void) {
        c->points[CP_R].y<.95f || c->points[CP_R].y>1.15f) return 0x30020;
     for(i=0;i<AP_COUNT;i++) {
         const competition_pose_t *p=&c->poses[i];
-        if(!finite_value(p->extend_deg)||p->extend_deg<c->id6_min_deg||p->extend_deg>c->id6_max_deg ||
-           !finite_value(p->contact_lift_deg)||p->contact_lift_deg<c->lift_min_deg||p->contact_lift_deg>c->lift_max_deg ||
-           !finite_value(p->carry_lift_deg)||p->carry_lift_deg<c->lift_min_deg||p->carry_lift_deg>c->lift_max_deg) return 0x40000U+i;
+        if(!finite_value(p->extend_deg)||!finite_value(p->contact_lift_deg)||
+           !finite_value(p->carry_lift_deg)) return 0x40000U+i;
         if(i && i!=AP_QR && (!roi_valid(p->hand) || !roi_valid(p->surface) || !separate(p->hand,p->surface))) return 0x50000U+i;
         if(i && i!=AP_QR && (!roi_valid(p->post_hand) || !roi_valid(p->post_surface) || !separate(p->post_hand,p->post_surface))) return 0x52000U+i;
         if(i==AP_STACK && (!roi_valid(p->base) || !separate(p->base,p->surface) || !separate(p->base,p->hand))) return 0x51000U+i;

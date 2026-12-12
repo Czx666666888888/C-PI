@@ -57,8 +57,6 @@ int main(void) {
     assert(settings.retract_deg==0 && settings.poses[AP_HOME].extend_deg==0);
     assert(settings.poses[AP_HOME].contact_lift_deg==0);
     settings.clearance_lift_deg=0;
-    settings.id6_min_deg=settings.lift_min_deg=-1;
-    settings.id6_max_deg=settings.lift_max_deg=1;
     settings.grip_settle_ms=200;
 
     settings.poses[AP_CAR]=(competition_pose_t){
