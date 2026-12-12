@@ -1,10 +1,10 @@
 /* 实际编译参数见下方宏定义；运行调用参数及默认值在对应.c文件顶部。 */
 #ifndef ROBOT_CONTROL_CONFIG_H
 #define ROBOT_CONTROL_CONFIG_H
-/* KEY default: standalone ID6. Set to 0 to restore the original XY boot.
+/* KEY default: sequential XY. Set to 1 for standalone ID6 only.
  * Competition, when explicitly enabled, takes priority over every test. */
 #ifndef CPI_ID6_POSITION_TEST
-#define CPI_ID6_POSITION_TEST 1
+#define CPI_ID6_POSITION_TEST 0
 #endif
 #define CPI_ID6_TARGET_DEG 720.0f /* signed motor degrees relative to stationary KEY start */
 #ifndef CPI_COMPETITION_ENABLE

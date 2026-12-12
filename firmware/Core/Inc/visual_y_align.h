@@ -6,7 +6,7 @@
 typedef enum {
     VISUAL_Y_IDLE=0, VISUAL_Y_WAIT_HOLD, VISUAL_Y_ALIGNING, VISUAL_Y_REACHED,
     VISUAL_Y_STOPPED, VISUAL_Y_BUSY, VISUAL_Y_TARGET_LOST, VISUAL_Y_GIMBAL_LOST,
-    VISUAL_Y_MOTOR_LOST, VISUAL_Y_TIMEOUT, VISUAL_Y_TRAVEL_LIMIT, VISUAL_Y_CAN_ERROR
+    VISUAL_Y_MOTOR_LOST, VISUAL_Y_TIMEOUT, VISUAL_Y_TRAVEL_LIMIT, VISUAL_Y_CAN_ERROR, VISUAL_Y_UNSTABLE
 } visual_y_state_t;
 typedef struct {
     uint32_t request_id, command; /* 1=start, 2=stop; write request_id LAST. */
@@ -15,7 +15,8 @@ typedef struct {
     uint32_t state, ack_id, elapsed_ms, position_errors;
     int16_t dy;
     float motor_rpm, motor_offset_deg, motor_total_deg;
-    uint8_t hold_owned, motor_feedback_valid, hold_ready;
+    uint8_t hold_owned, motor_feedback_valid, hold_ready, y_busy, zero_valid;
+    float zero_deg, relative_deg;
     uint32_t service_tick;
 } visual_y_debug_t;
 extern volatile visual_y_command_t g_visual_y_command;

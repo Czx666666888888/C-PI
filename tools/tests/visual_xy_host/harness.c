@@ -9,7 +9,8 @@ volatile uint8_t g_auto_red_grab_done;
 static uint16_t seq=1;
 static float px,py,yaw,vx,vy,wz;
 static uint8_t usb=1;
-static unsigned task_count;
+static unsigned task_count, rpm10;
+static uint8_t wire_speed=1;
 static uint8_t ack_enabled=1, ack_status;
 static uint8_t wire_pi=1,wire_ops=1,wire_gm=1,wire_motor=1;
 static uint16_t crc16(const uint8_t *p,unsigned n) {
@@ -54,7 +55,13 @@ static void cycle(int dx,int dy,unsigned color) {
  if(wire_pi) {hb();ack_task();visual(dx,dy,color,0);}
  if(wire_ops)pose_frame();
  if(wire_gm)gm_frame();
- if(wire_motor)pos_frame();
+ if(wire_motor) {
+  pos_frame();
+  if(wire_speed) {
+   rx.DLC=5;data[0]=0x35;data[1]=0;data[2]=rpm10>>8;data[3]=rpm10;data[4]=0x6b;
+   pending=1;chassis_can_rx_fifo1_callback(&hcan1);
+  }
+ }
  (void)ops_nav_receive_pose(tick);
  visual_xy_test_poll(tick,1);
  ops_nav_step(tick,1,&vx,&vy,&wz);
@@ -66,6 +73,7 @@ static void cycle(int dx,int dy,unsigned color) {
  }
  if(!visual_y_align_step(tick,visual_xy_test_y_permitted(tick) && !g_visual_xy.hold_fault,&v))v=prepared;
  set_GM6020_motor_voltage(&hcan1,v);
+ assert(!(motor_signed_rpm10 && (vx || vy || wz)));
  assert(!g_gm6020_test_command.request_id); /* No full GM6020 test goal submitted. */
 }
 static void setup_xy(void) {
@@ -74,7 +82,7 @@ static void setup_xy(void) {
  for(unsigned i=0;i<150 && g_visual_xy.state!=VISUAL_XY_RUNNING;i++)cycle(50,40,1);
  assert(g_visual_xy.state==VISUAL_XY_RUNNING && task_count==1);
  for(unsigned i=0;i<3;i++)cycle(50,40,1);
- assert(vx>0 && motor_signed_rpm10>0 && g_visual_y.hold_ready);
+ assert(vx>0 && !speed_calls && !g_visual_y.zero_valid && g_visual_y.hold_ready);
 }
 static void verify_stopped(void) {
  for(unsigned i=0;i<10;i++)cycle(50,40,1);
@@ -156,7 +164,7 @@ int main(int argc,char **argv) {
    assert(visual_xy_runtime_start(tick));
    for(unsigned i=0;i<180 && g_visual_xy.state!=VISUAL_XY_RUNNING;i++) cycle(30,20,0);
    for(unsigned i=0;i<5;i++) cycle(30,20,0);
-   assert(vx>0 && motor_signed_rpm10>0);
+   assert(vx>0 && !motor_signed_rpm10);
    for(unsigned i=0;i<20;i++) cycle(15,10,0);
    for(unsigned i=0;i<180 && g_visual_xy.state!=VISUAL_XY_REACHED;i++) cycle(0,0,0);
    assert(g_visual_xy.state==VISUAL_XY_REACHED && task_count==1);
@@ -252,6 +260,19 @@ int main(int argc,char **argv) {
   assert(g_visual_xy.state==VISUAL_XY_WAIT_LINK && !vx && !speed_calls && gm_voltage>0);
   assert(!(g_visual_xy.wait_flags&16U) && (g_visual_xy.wait_flags&1U));return 0;
  }
+ if(!strcmp(mode,"hold_first")) {
+  pi_filter_config_t cfg={320,240,12};pi_link_configure_filter(&cfg);gimbal_PID_init();
+  visual_y_align_init();visual_xy_test_init(tick);gm_raw=4000;
+  for(unsigned i=0;i<80;i++)cycle(50,40,1);
+  assert(g_visual_xy.state==VISUAL_XY_WAIT_HOLD && !g_visual_xy.x_request && !vx && !speed_calls);
+  gm_raw=4779;
+  for(unsigned i=0;i<19;i++)cycle(50,40,1);
+  assert(!vx && !g_visual_xy.x_request);
+  for(unsigned i=0;i<8;i++)cycle(50,40,1);
+  assert(vx>0 && !speed_calls);
+  puts("hold_first PASS");return 0;
+ }
+ if(!strcmp(mode,"x_first"))motor_pos=-2423;
  if(!strcmp(mode,"tick_wrap"))tick=UINT32_MAX-300;
  setup_xy();
  if(!strcmp(mode,"complete") || !strcmp(mode,"tick_wrap")) {
@@ -259,22 +280,52 @@ int main(int argc,char **argv) {
   assert(g_visual_xy.state==VISUAL_XY_REACHED);verify_stopped();
   gm_raw=4750;cycle(0,0,1);assert(gm_voltage>0); /* retain final 210deg hold */
  } else if(!strcmp(mode,"x_first")) {
-  for(unsigned i=0;i<35;i++)cycle(0,40,1);
+  for(unsigned i=0;i<75;i++)cycle(0,40,1);
   assert(g_ops_nav.state==OPS_NAV_HOLDING && motor_signed_rpm10>0 && !terminal());
+  assert(g_visual_y.zero_valid && fabsf(g_visual_y.zero_deg+242.3f)<.01f);
+  motor_pos=-2123;rpm10=80;
   for(unsigned i=0;i<25;i++)cycle(50,40,1);
-  assert(g_ops_nav.state==OPS_NAV_RUNNING && vx>0); /* x re-corrects while Y is still aligning */
+  assert(!vx && !motor_signed_rpm10 && g_visual_y.y_busy);
+  rpm10=0;
+  for(unsigned i=0;i<5;i++)cycle(50,40,1);
+  assert(g_ops_nav.state==OPS_NAV_RUNNING && vx>0 && !motor_signed_rpm10);
+  for(unsigned i=0;i<60;i++)cycle(0,40,1);
+  assert(motor_signed_rpm10>0 && fabsf(g_visual_y.relative_deg-30.f)<.01f);
+  for(unsigned i=0;i<100 && !terminal();i++)cycle(0,0,1);
+  assert(g_visual_xy.state==VISUAL_XY_REACHED);
  } else if(!strcmp(mode,"y_first")) {
   for(unsigned i=0;i<35;i++)cycle(50,0,1);
-  assert(g_visual_y.state==VISUAL_Y_REACHED && vx>0 && !terminal());
+  assert(g_visual_y.state!=VISUAL_Y_REACHED && vx>0 && !terminal());
   for(unsigned i=0;i<25;i++)cycle(50,40,1);
-  assert(motor_signed_rpm10>0 && !terminal());
+  assert(!speed_calls && !terminal());
+ } else if(!strcmp(mode,"y_loss")) {
+  for(unsigned i=0;i<75;i++)cycle(0,40,1);
+  assert(motor_signed_rpm10>0);
+  wire_speed=0;
+  for(unsigned i=0;i<15;i++)cycle(0,40,1);
+  assert(g_visual_xy.reason==100+VISUAL_Y_MOTOR_LOST);
+  wire_speed=1;verify_stopped();
+ } else if(!strcmp(mode,"speed_loss")) {
+  wire_speed=0;
+  for(unsigned i=0;i<15;i++)cycle(0,40,1);
+  assert(terminal() && !speed_calls);verify_stopped();
+ } else if(!strcmp(mode,"moving_start")) {
+  rpm10=30;
+  for(unsigned i=0;i<75;i++)cycle(0,40,1);
+  assert(g_visual_xy.reason==100+VISUAL_Y_UNSTABLE && !speed_calls);
+ } else if(!strcmp(mode,"y_negative")) {
+  for(unsigned i=0;i<75;i++)cycle(0,-40,1);
+  assert(!vx && motor_signed_rpm10<0);
  } else if(!strcmp(mode,"gimbal_pause")) {
   gm_raw=4000;cycle(50,40,1);cycle(50,40,1);
   assert(vx==0 && !motor_signed_rpm10 && !terminal());
   gm_raw=4779;for(unsigned i=0;i<25;i++)cycle(50,40,1);
-  assert(vx>0 && motor_signed_rpm10>0);
+  assert(vx>0 && !motor_signed_rpm10);
  } else if(!strcmp(mode,"travel")) {
-  motor_pos=7060;cycle(50,40,1);cycle(50,40,1);assert(terminal());verify_stopped();
+  for(unsigned i=0;i<75;i++)cycle(0,40,1);
+  assert(motor_signed_rpm10>0);
+  motor_pos=7060;cycle(0,40,1);cycle(0,40,1);
+  assert(terminal() && g_visual_xy.reason==100+VISUAL_Y_TRAVEL_LIMIT);verify_stopped();
  } else if(!strcmp(mode,"motor_loss")) {
   wire_motor=0;for(unsigned i=0;i<12;i++)cycle(50,40,1);assert(terminal());wire_motor=1;verify_stopped();
  } else if(!strcmp(mode,"gimbal_loss")) {

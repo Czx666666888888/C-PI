@@ -1,5 +1,6 @@
 #include "competition_port.h"
 #include "id6_position_test.h"
+#include "id6_relative.h"
 #include "competition_config.h"
 #include "robot_control_config.h"
 #include "ops_navigation.h"
@@ -91,7 +92,7 @@ volatile id6_debug_t g_id6_test;
 volatile uint32_t g_id6_stop;
 static uint32_t id6_started,id6_at,id6_query,id6_epoch,id6_drops,id6_stable_at;
 static uint8_t id6_stable;
-static float id6_enable_pos;
+static id6_relative_t id6_ref;
 static void id6_fail(uint32_t error) {
     g_id6_test.fault_stage=g_id6_test.state;
     g_id6_test.tx_drop=(uint8_t)(g_chassis_can_tx_drop_count!=id6_drops);
@@ -132,26 +133,24 @@ void id6_test_poll(void) {
         if(!g_id6_test.fresh || (int32_t)(f.pos_tick-id6_started)<=0 ||
            (int32_t)(f.vel_tick-id6_started)<=0) return;
         if(fabsf(f.rpm)>2.0f) {id6_fail(4);return;}
-        id6_enable_pos=f.pos;
         id6_epoch=f.epoch;
         X_V2_En_Control(6U,true,false);
-        id6_at=HAL_GetTick();g_id6_test.state=ID6_ENABLE;
+        id6_relative_begin(&id6_ref,f.pos,HAL_GetTick());g_id6_test.state=ID6_ENABLE;
     } else if(!g_id6_test.fresh || f.epoch!=id6_epoch) {
         id6_fail(5);return;
     } else if(g_id6_test.state==ID6_ENABLE) {
         float delta=g_id6_test.target_deg;
-        if(fabsf(f.pos-id6_enable_pos)>2.0f || fabsf(f.rpm)>2.0f) {id6_fail(4);return;}
-        /* Require both samples to span the settling interval. Latch once,
-         * without changing the drive's own position counter. */
-        if((int32_t)(f.pos_tick-id6_at)<200 || (int32_t)(f.vel_tick-id6_at)<200) return;
-        g_id6_test.zero_deg=f.pos;
+        int status=id6_relative_step(&id6_ref,f.pos,f.rpm,f.pos_tick,f.vel_tick);
+        if(status<0) {id6_fail(4);return;}
+        if(!status) return;
+        g_id6_test.zero_deg=id6_ref.zero;
         g_id6_test.zero_valid=1U;
         /* raf=2: relative to actual feedback. Do not resend on HOLD or drift. */
         X_V2_Traj_Pos_Control(6U,delta<0?1U:0U,CPI_VISUAL_Y_ACC_RPMPS,CPI_VISUAL_Y_ACC_RPMPS,
                               CPI_VISUAL_Y_MAX_RPM,fabsf(delta),2U,false);
         g_id6_test.commands++;id6_at=HAL_GetTick();g_id6_test.state=ID6_MOVE;
     } else {
-        if(fabsf((f.pos-g_id6_test.zero_deg)-g_id6_test.target_deg)<=2.0f && fabsf(f.rpm)<=2.0f &&
+        if(fabsf(id6_relative_deg(&id6_ref,f.pos)-g_id6_test.target_deg)<=2.0f && fabsf(f.rpm)<=2.0f &&
            (int32_t)(f.pos_tick-id6_at)>0 && (int32_t)(f.vel_tick-id6_at)>0) {
             if(!id6_stable) {id6_stable=1;id6_stable_at=now;}
             if(now-id6_stable_at>=200U) g_id6_test.state=ID6_HOLD;

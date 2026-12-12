@@ -377,7 +377,12 @@ void StartDefaultTask(void const * argument)
       /* Keep complete OPS error counters visible in every joint-test state. */
       snprintf(pi_rows[0], 22, "FE:%lu GM:%s", (unsigned long)g_ops_nav.frame_errors, valid ? "OK" : "LOST");
       snprintf(pi_rows[2], 22, "RX:%lu", (unsigned long)g_ops_nav.rx_errors);
-      snprintf(pi_rows[3], 22, "XY:%lu E:%lu", (unsigned long)g_visual_xy.state, (unsigned long)g_visual_xy.reason);
+      snprintf(pi_rows[3], 22, "XY:%lu %s E:%lu", (unsigned long)g_visual_xy.state,
+               g_visual_xy.state==VISUAL_XY_RUNNING ?
+                 (!g_visual_y.hold_ready ? "210" : g_visual_y_motion_gate ? "Y" :
+                  g_visual_y.y_busy ? "STOP Y" : "X") :
+               g_visual_xy.state==VISUAL_XY_REACHED ? "DONE" : "-",
+               (unsigned long)g_visual_xy.reason);
 #else
       snprintf(pi_rows[3], 22, "STATE:%lu KEY:%lu",
                (unsigned long)g_gm6020_test.state, (unsigned long)g_gm6020_key_test_state);
@@ -385,11 +390,23 @@ void StartDefaultTask(void const * argument)
       for (i = 4U; i < 8U; ++i) pi_rows[i][0] = '\0';
 #if CPI_VISUAL_Y_ALIGN_ENABLE
       if (g_visual_y.state != VISUAL_Y_IDLE) {
+#if CPI_VISUAL_XY_TEST
+        snprintf(pi_rows[4],22,"dx:%+d dy:%+d",(int)g_visual_xy.dx,(int)g_visual_xy.dy);
+        snprintf(pi_rows[5],22,"ID6:%+.1f RPM",(double)g_visual_y.motor_rpm);
+        if(g_visual_y.zero_valid) {
+          snprintf(pi_rows[6],22,"ZERO %+.1f deg",(double)g_visual_y.zero_deg);
+          snprintf(pi_rows[7],22,"REL %+.1f deg",(double)g_visual_y.relative_deg);
+        } else {
+          snprintf(pi_rows[6],22,"ZERO --");
+          snprintf(pi_rows[7],22,"Y:%lu %lu ms",(unsigned long)g_visual_y.state,(unsigned long)g_visual_y.elapsed_ms);
+        }
+#else
         snprintf(pi_rows[4], 22, "Y:%lu dy:%+d", (unsigned long)g_visual_y.state, (int)g_visual_y.dy);
         snprintf(pi_rows[5], 22, "ID6:%+.1f RPM", (double)g_visual_y.motor_rpm);
         snprintf(pi_rows[6], 22, "D:%+.1f S:%.1f", (double)g_visual_y.motor_offset_deg,
                  (double)g_visual_y.motor_total_deg);
         snprintf(pi_rows[7], 22, "Y TIME:%lu ms", (unsigned long)g_visual_y.elapsed_ms);
+#endif
       }
 #endif
 #if CPI_VISUAL_XY_TEST
