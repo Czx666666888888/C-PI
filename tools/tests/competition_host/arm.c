@@ -54,11 +54,13 @@ static void step(void) {
 }
 int main(void) {
     settings=g_competition_config;
-    settings.retract_deg=settings.clearance_lift_deg=0;
+    assert(settings.retract_deg==0 && settings.poses[AP_HOME].extend_deg==0);
+    assert(settings.poses[AP_HOME].contact_lift_deg==0);
+    settings.clearance_lift_deg=0;
     settings.id6_min_deg=settings.lift_min_deg=-1;
     settings.id6_max_deg=settings.lift_max_deg=1;
     settings.grip_settle_ms=200;
-    settings.poses[AP_HOME]=(competition_pose_t){0};
+
     settings.poses[AP_CAR]=(competition_pose_t){
         .hand={9,11,-1,1,1},.surface={19,21,-1,1,1},
         .post_hand={9,11,-1,1,1},.post_surface={19,21,-1,1,1}};

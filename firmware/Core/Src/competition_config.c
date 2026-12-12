@@ -5,14 +5,16 @@
  * UNSET fails validation even when encoder zero is a legitimate teach point.
  * Replace each UNSET once. Leave verification off until tested on hardware. */
 #define UNSET           1000000.0f
-#define REACH_HOME      UNSET
+/* Align both physical marks BEFORE powering the drives. The drives zero at
+ * power-up; feedback alone cannot verify the marks. No software re-zero. */
+#define REACH_HOME      0.0f
 #define REACH_RAW       UNSET
 #define REACH_CAR       UNSET
 #define REACH_GROUND    UNSET
 #define REACH_STACK     REACH_GROUND
 #define REACH_QR        REACH_HOME
 #define LIFT_SAFE       UNSET
-#define LIFT_HOME       UNSET
+#define LIFT_HOME       0.0f
 #define LIFT_RAW        UNSET
 #define LIFT_CAR        UNSET
 #define LIFT_GROUND     UNSET
