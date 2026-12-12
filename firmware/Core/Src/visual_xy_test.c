@@ -11,7 +11,7 @@ volatile uint32_t g_visual_xy_stop;
 static uint32_t armed_at, started, pose_at, pose_frames, settled_at;
 static uint8_t task_requested, pose_settling, settling;
 static pi_target_t binding;
-static uint8_t enabled;
+static uint8_t enabled,xy_task;
 static uint32_t runtime_id;
 static uint8_t running(void) {
     return (uint8_t)(g_visual_xy.state==VISUAL_XY_WAIT_HOLD || g_visual_xy.state==VISUAL_XY_RUNNING);
@@ -39,7 +39,7 @@ static void finish(visual_xy_state_t state, uint32_t reason) {
     g_visual_xy.reason=reason;g_visual_xy.state=(uint32_t)state;
 }
 void visual_xy_test_init(uint32_t now) {
-    enabled=CPI_VISUAL_XY_TEST;
+    enabled=CPI_VISUAL_XY_TEST;xy_task=CPI_VISUAL_XY_TASK;
     g_visual_xy.runtime_request=0;
     armed_at=now;task_requested=pose_settling=settling=0U;
     g_visual_y_motion_gate=0U;
@@ -54,8 +54,8 @@ uint32_t visual_xy_runtime_start(uint32_t now) {
     pi_task_info_t task;
     if(running() || g_visual_xy.state==VISUAL_XY_WAIT_LINK) return 0U;
     pi_link_get_task_info(&task);
-    if(task.state!=PI_TASK_ACTIVE || task.active_task!=PI_TASK_BLOCK) return 0U;
-    visual_xy_test_init(now);enabled=1U;task_requested=1U;
+    if(task.state!=PI_TASK_ACTIVE || (task.active_task!=PI_TASK_BLOCK && task.active_task!=PI_TASK_RING)) return 0U;
+    visual_xy_test_init(now);xy_task=task.active_task;enabled=1U;task_requested=1U;
     g_visual_xy_stop=0U;g_visual_xy.state=VISUAL_XY_WAIT_LINK;
     if(!++runtime_id) ++runtime_id;
     g_visual_xy.runtime_request=runtime_id;
@@ -86,7 +86,7 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
     pi_link_get_control_target(&target);pi_link_get_task_info(&task);
     g_visual_xy.dx=target.dx;g_visual_xy.dy=target.dy;
     g_visual_xy.wait_flags=(pi_link_heartbeat_online()?1U:0U) |
-      ((task.state==PI_TASK_ACTIVE && task.active_task==CPI_VISUAL_XY_TASK)?2U:0U) |
+      ((task.state==PI_TASK_ACTIVE && task.active_task==xy_task)?2U:0U) |
       (target.valid?4U:0U) | (chassis_ready?8U:0U) | (g_ops_pose.valid?16U:0U) |
       (gm6020_get_feedback(0,0)?32U:0U) | (visual_y_align_is_ready()?64U:0U);
     if(g_visual_xy.hold_fault) { finish(VISUAL_XY_FAULT,g_visual_xy.hold_fault==3U?109U:107U);return; }
@@ -110,8 +110,8 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
                            task.state==PI_TASK_TIMEOUT?VISUAL_XY_PI_ACK_TIMEOUT:VISUAL_XY_PI_COMM_LOST,&task);
             finish(VISUAL_XY_FAULT,4U);return;
         }
-        if(task.state!=PI_TASK_ACTIVE || task.active_task!=CPI_VISUAL_XY_TASK ||
-           !target.valid || target.source_type!=7U || target.task!=CPI_VISUAL_XY_TASK ||
+        if(task.state!=PI_TASK_ACTIVE || task.active_task!=xy_task ||
+           !target.valid || target.source_type!=7U || target.task!=xy_task ||
            target.task_generation!=task.generation) return;
         if(!chassis_ready || !g_ops_pose.valid || !gm6020_get_feedback(0,0)) { pose_settling=0U;return; }
         if(!pose_settling) { pose_settling=1U;pose_at=now;pose_frames=g_ops_pose.frames; }

@@ -40,6 +40,7 @@ port = (root/'firmware/Core/Src/competition_port.c').read_text(encoding='utf-8')
 arm = port[port.index('typedef struct {'):port.index('volatile uint32_t g_competition_stop')]
 arm += 'static volatile uint8_t arm_last_stage;\n'
 arm += port[port.index('static uint8_t fresh_axis'):port.index('void competition_can_feedback')]
+arm += port[port.index('static uint8_t ring_action'):port.index('static void reset_selector')]
 arm += port[port.index('typedef enum { A_IDLE'):port.index('void competition_format_oled')]
 (out/'arm_actual.inc').write_text(arm, encoding='utf-8')
 arm_exe = out/'arm.exe'

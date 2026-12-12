@@ -585,14 +585,55 @@ static uint8_t utf8_next(const uint8_t *text, uint16_t length, uint16_t *at, uin
     return *cp>=minimum && *cp<=0x10FFFFU && !(*cp>=0xD800U && *cp<=0xDFFFU);
 }
 
-static pi_selection_t competition_selection;
+static pi_selection_t competition_selection,competition_hand;
 static uint8_t competition_locked, competition_lost;
 static int16_t competition_dx, competition_dy;
 void pi_link_select_block(const pi_selection_t *selection) {
+    pi_link_select_station(selection,NULL);
+}
+void pi_link_select_station(const pi_selection_t *selection,const pi_selection_t *hand) {
     taskENTER_CRITICAL();
+    if(hand) competition_hand=*hand;else competition_hand.enabled=0U;
     competition_selection=*selection;competition_locked=competition_lost=0U;
     reset_filter();
     taskEXIT_CRITICAL();
+}
+static uint8_t inside_selection(const pi_selection_t *s,int16_t x,int16_t y) {
+    return (uint8_t)(x>=s->min_dx && x<=s->max_dx && y>=s->min_dy && y<=s->max_dy);
+}
+/* Called in the same critical section as the temporal filter. A lost lock
+ * cannot bind another candidate until the scheduler explicitly reacquires. */
+static void select_station_target(pi_target_t *t) {
+    const pi_selection_t *s=&competition_selection;
+    uint8_t i,count=0,held=0,ring=(uint8_t)(t->task==PI_TASK_RING);
+    uint8_t n=ring?loc_scratch.ring_count:loc_scratch.block_count;
+    if(competition_lost || ring!=(s->color==0U)) return;
+    for(i=0;loc_scratch.valid && i<n;i++) {
+        int16_t x,y;
+        int32_t dx,dy;
+        if(ring) {x=loc_scratch.rings[i].dx;y=loc_scratch.rings[i].dy;}
+        else {
+            const pi_block_t *b=&loc_scratch.blocks[i];
+            x=b->dx;y=b->dy;
+            if(competition_hand.enabled && inside_selection(&competition_hand,x,y)) {
+                if(b->color!=s->color) {count=2;break;}
+                ++held;continue;
+            }
+            if(b->color!=s->color) continue;
+        }
+        if(!inside_selection(s,x,y)) continue;
+        dx=(int32_t)x-competition_dx;dy=(int32_t)y-competition_dy;
+        if(competition_locked && dx*dx+dy*dy>(int64_t)s->continuity_px*s->continuity_px) {
+            /* Two rings inside the station aperture invalidate slot identity. */
+            if(ring) {count=2;break;}
+            continue;
+        }
+        t->dx=x;t->dy=y;++count;
+    }
+    if(count==1U && (!competition_hand.enabled || held==1U)) {
+        competition_dx=t->dx;competition_dy=t->dy;competition_locked=1U;
+        t->color=s->color;t->valid=1U;
+    } else if(competition_locked) competition_lost=1U;
 }
 static void select_localization_target(void)
 {
@@ -604,24 +645,10 @@ static void select_localization_target(void)
     target.received=1U; target.source_type=7U; target.task=task;
     target.task_generation=g_pi_task_info.generation;
     target.seq=loc_scratch.seq; target.age_ms=loc_scratch.age_ms; target.last_rx_tick=loc_scratch.last_rx_tick;
-    if (task==PI_TASK_BLOCK) {
-        if(competition_selection.enabled) {
-            uint8_t count=0U,selected=0U;
-            pi_selection_t *s=&competition_selection;
-            for(i=0U;loc_scratch.valid && i<loc_scratch.block_count;i++) {
-                const pi_block_t *b=&loc_scratch.blocks[i];
-                int32_t dx=(int32_t)b->dx-competition_dx,dy=(int32_t)b->dy-competition_dy;
-                if(b->color!=s->color || b->dx<s->min_dx || b->dx>s->max_dx ||
-                   b->dy<s->min_dy || b->dy>s->max_dy) continue;
-                if(competition_locked && (dx*dx+dy*dy>(int32_t)s->continuity_px*s->continuity_px)) continue;
-                selected=i;count++;
-            }
-            if(count==1U && !competition_lost) {
-                const pi_block_t *b=&loc_scratch.blocks[selected];
-                target.valid=1U;target.color=b->color;target.dx=b->dx;target.dy=b->dy;
-                competition_dx=b->dx;competition_dy=b->dy;competition_locked=1U;
-            } else if(competition_locked) competition_lost=1U;
-        } else if (loc_scratch.valid && loc_scratch.block_count) {
+    if(competition_selection.enabled) {
+        select_station_target(&target);
+    } else if (task==PI_TASK_BLOCK) {
+        if (loc_scratch.valid && loc_scratch.block_count) {
             const pi_block_t *block=&loc_scratch.blocks[0];
             if (block->color>=1U && block->color<=6U) {
                 target.valid=1U; target.color=block->color;

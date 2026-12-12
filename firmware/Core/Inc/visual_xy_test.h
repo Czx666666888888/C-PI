@@ -22,7 +22,7 @@ extern volatile uint32_t g_visual_xy_stop; /* Write 1 once; no automatic restart
 /* Original StartTask04 ONLY: one combined test after KEY, no full OPS route. */
 void visual_xy_test_init(uint32_t now);
 /* Repeatable runtime core; Task04 only. Existing one-shot entry remains intact.
- * Caller first selects/locks a BLOCK target and obtains the matching TASK_ACK.
+ * Caller first selects/locks a BLOCK or RING target and obtains the matching TASK_ACK.
  * Return monotonic request ID; 0 if previous operation is active. */
 uint32_t visual_xy_runtime_start(uint32_t now);
 void visual_xy_runtime_cancel(void);

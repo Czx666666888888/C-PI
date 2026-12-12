@@ -34,7 +34,7 @@ static volatile uint8_t arm_cancel,need_align,align_finished,align_released,arm_
 volatile uint32_t g_competition_stop;
 volatile competition_fault_t g_competition_fault;
 static volatile uint8_t arm_last_stage;
-static uint8_t dispatched,qr_step,qr_locked,qr_task_sent,block_task_sent,xy_started;
+static uint8_t dispatched,qr_step,qr_locked,qr_task_sent,xy_started;
 static uint32_t nav_id,stable_at,stable_frames,qr_at,xy_wait_at,source_stable_at;
 static uint32_t xy_id,expected_generation;
 static uint8_t expected_pi_task,pi_bound;
@@ -180,7 +180,7 @@ static uint8_t action_window(const mission_request_t *q) {
 }
 void competition_init(uint32_t now) {
     mission_init(&g_mission,now);task04_tick=now;dispatched=0;stable=0;
-    arm_cancel=0;g_competition_stop=0;qr_task_sent=block_task_sent=0;
+    arm_cancel=0;g_competition_stop=0;qr_task_sent=expected_pi_task=pi_bound=0;
     if(competition_config_error()) fault(ME_CONFIG,competition_config_error(),now);
 }
 static void scan_poll(uint32_t now) {
@@ -217,17 +217,27 @@ static void scan_poll(uint32_t now) {
         if(!nav_id) fault(ME_REQUEST,0x72005,now);
     }
 }
+static uint8_t ring_action(uint8_t action) {
+    return (uint8_t)(action==PLACE_C || action==PLACE_T);
+}
 static void reset_selector(const mission_request_t *q) {
     pi_selection_t s=q->action==PICK_RAW?cfg()->raw_window:cfg()->regrasp_window;
-    s.color=q->color;pi_link_select_block(&s);selector_set=1;source_stable=0;xy_wait_at=HAL_GetTick();
+    competition_roi_t h=cfg()->poses[AP_STACK].post_hand;
+    pi_selection_t hand={1,0,0,0,0,0,0};
+    hand.min_dx=h.xmin;hand.max_dx=h.xmax;hand.min_dy=h.ymin;hand.max_dy=h.ymax;
+    s.color=ring_action(q->action)?0:q->color;
+    pi_link_select_station(&s,q->action==STACK_T?&hand:NULL);
+    selector_set=1;source_stable=0;xy_wait_at=HAL_GetTick();
 }
 static void alignment_poll(uint32_t now) {
     pi_target_t target;const mission_request_t *q=&g_mission.request;
-    if(!need_align || align_finished) return;
+    if(!need_align || align_finished || !pi_bound) return;
     if(!selector_set) reset_selector(q);
     if(!xy_started) {
         pi_link_get_control_target(&target);
-        if(!target.valid || target.color!=q->color || (int32_t)(target.last_rx_tick-xy_wait_at)<=0) {
+        if(!target.valid || target.task!=expected_pi_task || target.task_generation!=expected_generation ||
+           target.color!=(ring_action(q->action)?0:q->color) ||
+           (int32_t)(target.last_rx_tick-target.age_ms-xy_wait_at)<=0) {
             source_stable=0;
             /* No target in a new raw visit means WAIT, never skip that colour.
              * A failed lock can be retired and reacquired while still ungrasped. */
@@ -243,16 +253,22 @@ static void alignment_poll(uint32_t now) {
         if(!xy_id) {fault(ME_REQUEST,0x73001,now);return;}
         xy_started=1;return;
     }
+    /* A lock can also disappear during the XY pose-ready dwell. */
+    if(g_visual_xy.state==VISUAL_XY_WAIT_LINK) {
+        pi_link_get_control_target(&target);
+        if(!target.valid) {visual_xy_runtime_cancel();align_finished=2;return;}
+    }
     visual_xy_test_poll(now,1);
     if(g_visual_xy.runtime_request!=xy_id) {fault(ME_REQUEST,0x73002,now);return;}
     if(g_visual_xy.state==VISUAL_XY_REACHED) {
         visual_xy_runtime_cancel();align_finished=1;return;
     }
     if(g_visual_xy.state>=VISUAL_XY_STOPPED) {
-        /* Only an ungrasped visual target loss may reacquire the same item.
+        /* Only before contact may we retract and reacquire this same target.
          * All link/OPS/actuator failures are latched by the global gates. */
-        if(g_visual_xy.reason==8U && pi_link_heartbeat_online() && g_ops_pose.valid &&
-           g_visual_y.state!=VISUAL_Y_MOTOR_LOST && g_visual_y.state!=VISUAL_Y_GIMBAL_LOST) {
+        if((g_visual_xy.reason==8U || g_visual_xy.reason==100U+VISUAL_Y_TARGET_LOST) &&
+           pi_link_heartbeat_online() && g_ops_pose.valid &&
+           g_visual_y.state<=VISUAL_Y_TARGET_LOST) {
             visual_xy_runtime_cancel();align_finished=2;return;
         }
         fault(ME_TARGET,0x73000U+g_visual_xy.reason,now);
@@ -332,19 +348,22 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
     else {
         if(!action_window(&q)) {fault(ME_NAV,0x74008,now);return;}
         if(q.action!=ARM_HOME && q.action!=ARM_STOW && q.action!=ARM_SCAN) {
-            if(!block_task_sent) {
-                if(!request_pi(PI_TASK_BLOCK)) {fault(ME_REQUEST,0x74009,now);return;}
-                block_task_sent=1;
-            }
+            /* RING has no block data. After Task06 stops ID6, switch back
+             * once for fresh hand/destination proof before lowering. */
+            uint8_t wanted=ring_action(q.action) && align_released!=1U?PI_TASK_RING:PI_TASK_BLOCK;
+            if(expected_pi_task!=wanted && !request_pi(wanted)) {fault(ME_REQUEST,0x74009,now);return;}
             if(task_fault()) {fault(ME_LINK,0x7400A,now);return;}
         }
-        if(align_released==2U) {align_finished=0;align_released=0;xy_started=0;reset_selector(&q);}
+        if(align_released==2U) {
+            xy_started=0;reset_selector(&q);
+            taskENTER_CRITICAL();align_released=0;align_finished=0;taskEXIT_CRITICAL();
+        }
         alignment_poll(now);
         taskENTER_CRITICAL();r=arm_result;taskEXIT_CRITICAL();
         if(arm_received_id==q.id) g_mission.child_received=1;
         if(r.id==q.id && r.done) {
             if(q.phase==P_HOME && q.action==ARM_STOW && !whole_vehicle_home()) {fault(ME_NAV,0x7400D,now);return;}
-            if(r.raw_error==0x81030U || r.raw_error==0x81031U) {
+            if(r.raw_error==0x81030U || r.raw_error==0x81031U || r.raw_error==0x81032U) {
                 g_mission.child_mechanical=r.mechanical;fault(ME_UNCONFIRMED,r.raw_error,now);
             } else accepted(now,r.raw_error,r.mechanical,r.material);
         }
@@ -358,10 +377,10 @@ uint8_t competition_drive_permitted(uint32_t now) {
 
 /* Arm action child FSM. Every motor setpoint is sent once on state entry;
  * feedback queries are polling only. ID6 is reach; motor5 is lift.
- * PICK_RAW/PICK_C use the same XY core then relinquish 210deg ownership before
+ * All external transfers use the same XY core then relinquish 210deg ownership before
  * any station/car pose can arm the GM6020 controller. */
 typedef enum { A_IDLE,A_RETRACT,A_CLEAR,A_ROTATE,A_EXTEND,A_ALIGN,A_LOWER,
-               A_BEFORE,A_GRIP,A_RAISE,A_RETURN,A_AFTER,A_STOWED,A_OUT_ZERO,A_BACK_ZERO,A_BACK_WORK } arm_state_t;
+               A_BEFORE,A_GRIP,A_RAISE,A_RETURN,A_AFTER,A_STOWED,A_OUT_ZERO,A_BACK_ZERO,A_BACK_WORK,A_REZERO,A_VERIFY_HOLD } arm_state_t;
 static arm_state_t ast;
 static mission_request_t aq;
 static uint32_t arm_started,phase_started,pose_frames[2],axis_epoch[2],axis_errors[2],gm_epoch;
@@ -441,6 +460,8 @@ static void move_axis(uint8_t index,float target,uint32_t now) {
     axis_feedback_t a;float delta;uint8_t addr=(uint8_t)(5U+index);
     if(!fresh_axis(&a,index,now)) {arm_finish(0x81001U+index,0);return;}
     target_axis=target;delta=target-a.pos;pose_frames[index]=a.frames;
+    /* Already at the mark: wait for new feedback, avoid zero-length moves. */
+    if(index==1U && delta==0.0f && fabsf(a.rpm)<=2.0f) return;
     /* Preserve existing driver and limits. New taught targets, same ID6 20RPM;
      * lift uses the existing 300RPM/800RPMps driver envelope. */
     vTaskSuspendAll();
@@ -524,9 +545,11 @@ int16_t competition_arm_poll(uint32_t now) {
        f[0].errors!=axis_errors[0] || f[1].errors!=axis_errors[1]) {arm_finish(0x81011,0);return 0;}
     if((ast!=A_ALIGN && now-phase_started>=cfg()->action_timeout_ms) ||
        now-arm_started>=cfg()->raw_wait_ms+12U*cfg()->action_timeout_ms) {
-        arm_finish(ast==A_BEFORE?0x81030U:ast==A_AFTER?0x81031U:0x81012U,0);return 0;
+        arm_finish(ast==A_BEFORE?0x81030U:ast==A_AFTER?0x81031U:ast==A_VERIFY_HOLD?0x81032U:0x81012U,0);return 0;
     }
-    if(!homing() && aq.action!=ARM_SCAN && !task_active(PI_TASK_BLOCK)) return gimbal_update(gm.rotor_angle,gm.rotor_speed);
+    if(!homing() && aq.action!=ARM_SCAN &&
+       !task_active(ring_action(aq.action) && ast!=A_VERIFY_HOLD && !align_released?PI_TASK_RING:PI_TASK_BLOCK))
+        return gimbal_update(gm.rotor_angle,gm.rotor_speed);
     if(ast==A_ALIGN) {
         int16_t prepared=0;
         if(now-phase_started>=cfg()->raw_wait_ms) {arm_finish(0x81023,0);return 0;}
@@ -541,14 +564,17 @@ int16_t competition_arm_poll(uint32_t now) {
         if(align_released) return gimbal_update(gm.rotor_angle,gm.rotor_speed);
         visual_y_align_release();
         gimbal_goto_angle(COMP_WORK_DEG);
-        if(align_finished==1U) {need_align=0;phase(A_LOWER,now);}
-        align_released=align_finished;
+        need_align=0;
+        if(align_finished==1U) {
+            phase(picking()?A_LOWER:A_VERIFY_HOLD,now);
+            align_released=1;
+        } else phase(A_REZERO,now);
         return gimbal_update(gm.rotor_angle,gm.rotor_speed);
     }
     if(!was_entered) {
         entered=1;
         switch(ast) {
-        case A_RETRACT:case A_RETURN:move_axis(1,cfg()->retract_deg,now);break;
+        case A_REZERO:case A_RETRACT:case A_RETURN:move_axis(1,cfg()->retract_deg,now);break;
         case A_CLEAR:move_axis(0,cfg()->clearance_lift_deg,now);break;
         /* Both legs use the original shortest-path PID. 60 -> 0 -> 210
          * gives -60 then -150, never the direct +150 shortcut. */
@@ -579,10 +605,23 @@ int16_t competition_arm_poll(uint32_t now) {
     else if(ast==A_ROTATE && settled(gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed),now)) {
         if(aq.action==ARM_HOME) phase(A_STOWED,now);
         else if(aq.action==ARM_STOW) phase(A_LOWER,now);
-        else phase(A_EXTEND,now);
+        else if(car_action() || aq.action==ARM_SCAN) phase(A_EXTEND,now);
+        else if(fabsf(f[1].pos-cfg()->retract_deg)>2.0f || fabsf(f[1].rpm)>2.0f) {
+            arm_finish(0x81015,0);return 0;
+        } else {phase(A_ALIGN,now);need_align=1;}
+    } else if(ast==A_REZERO && settled(axis_reached(1,now),now)) {
+        /* Task04 retires the previous ID and resets the selector only now. */
+        phase(A_ALIGN,now);need_align=1;align_released=2;
+    } else if(ast==A_VERIFY_HOLD) {
+        pi_localization_t l;
+        pi_link_get_localization(&l);
+        if(!l.valid || l.age_ms>400U || now-l.last_rx_tick>400U-l.age_ms ||
+           (int32_t)(l.last_rx_tick-l.age_ms-phase_started)<=0 ||
+           view(ap->post_hand,&l)!=2U || fabsf(f[1].rpm)>2.0f) proof_stable=0;
+        else if(!proof_stable) {proof_at=now;proof_seq=l.seq;proof_stable=1;}
+        else if(now-proof_at>=200U && l.seq!=proof_seq) phase(A_LOWER,now);
     } else if(ast==A_EXTEND && settled(axis_reached(1,now),now)) {
-        if(aq.action==PICK_RAW || aq.action==PICK_C) {need_align=1;phase(A_ALIGN,now);}
-        else phase(A_LOWER,now);
+        phase(A_LOWER,now);
     } else if(ast==A_LOWER && settled(axis_reached(0,now),now)) phase((homing()||aq.action==ARM_SCAN)?A_STOWED:A_BEFORE,now);
     else if(ast==A_BEFORE && proof(now,0)) phase(A_GRIP,now);
     else if(ast==A_GRIP && now-phase_started>=cfg()->grip_settle_ms) phase(A_RAISE,now);

@@ -30,6 +30,11 @@ static void send_frame(unsigned type,const uint8_t *payload,unsigned n,int bad) 
 }
 static void hb(void) {const uint8_t p[4]={0};send_frame(1,p,4,0);}
 static void visual(int dx,int dy,unsigned color,int bad) {
+ if(g_pi_task_info.active_task==PI_TASK_RING) {
+  /* Desired ring is the last observation, not the middle or first one. */
+  uint8_t p[16]={0,0,0,3,120,0,0,0,200,0,0,0,dx,dx>>8,dy,dy>>8};
+  send_frame(7,p,sizeof(p),bad);return;
+ }
  uint8_t p[9]={0,0,1,0};p[4]=color;p[5]=dx;p[6]=dx>>8;p[7]=dy;p[8]=dy>>8;send_frame(7,p,9,bad);
 }
 static void pose_frame(void) {
@@ -39,7 +44,7 @@ static void pose_frame(void) {
 }
 static void ack_task(void) {
  if(ack_enabled && g_pi_task_info.state==PI_TASK_WAIT_ACK) {
-  uint8_t p[5]={(uint8_t)g_pi_task_info.request_seq,(uint8_t)(g_pi_task_info.request_seq>>8),2,ack_status?0:2,ack_status};send_frame(8,p,5,0);
+  uint8_t p[5]={(uint8_t)g_pi_task_info.request_seq,(uint8_t)(g_pi_task_info.request_seq>>8),g_pi_task_info.requested_task,ack_status?0:g_pi_task_info.requested_task,ack_status};send_frame(8,p,5,0);
  }
 }
 static uint8_t terminal(void) {return g_visual_xy.state>=VISUAL_XY_REACHED;}
@@ -92,6 +97,39 @@ int main(int argc,char **argv) {
   assert(ops_nav_stop());ops_nav_step(tick,1,&vx,&vy,&wz);
   id=ops_nav_move_to(.1f,0,0);assert(id && g_ops_goal.max_speed_mps==.5f && g_ops_goal.timeout_ms==20000);
   puts("limited_goal PASS");return 0;
+ }
+ if(!strcmp(mode,"ring_station") || !strcmp(mode,"stack_station")) {
+  int ring=!strcmp(mode,"ring_station");
+  pi_filter_config_t filter={320,240,12};pi_link_configure_filter(&filter);hb();
+  gimbal_PID_init();visual_y_align_init();visual_xy_test_init(tick);visual_xy_runtime_cancel();
+  assert(pi_link_request_task(ring?PI_TASK_RING:PI_TASK_BLOCK));pi_link_process();ack_task();
+  pi_selection_t choose={1,ring?0:5,-80,80,-80,80,24},hand={1,0,60,70,-10,10,0};
+  pi_link_select_station(&choose,ring?NULL:&hand);
+  pi_target_t t;
+  for(int i=0;i<8;i++) {
+   tick+=60;hb();
+   if(ring) visual(30,20,0,0);
+   else {uint8_t p[]={0,0,2,0,5,65,0,0,0,5,30,0,20,0};send_frame(7,p,sizeof p,0);}
+  }
+  pi_link_get_control_target(&t);assert(t.valid && t.dx==30 && t.dy==20 && t.color==choose.color);
+  if(ring) {
+   uint8_t p[]={0,0,0,2,30,0,20,0,40,0,20,0};send_frame(7,p,sizeof p,0);
+   pi_link_get_control_target(&t);assert(!t.valid);
+   pi_link_select_station(&choose,NULL);
+   assert(visual_xy_runtime_start(tick));
+   for(unsigned i=0;i<180 && g_visual_xy.state!=VISUAL_XY_RUNNING;i++) cycle(30,20,0);
+   for(unsigned i=0;i<5;i++) cycle(30,20,0);
+   assert(vx>0 && motor_signed_rpm10>0);
+   for(unsigned i=0;i<20;i++) cycle(15,10,0);
+   for(unsigned i=0;i<180 && g_visual_xy.state!=VISUAL_XY_REACHED;i++) cycle(0,0,0);
+   assert(g_visual_xy.state==VISUAL_XY_REACHED && task_count==1);
+  } else {
+   visual(65,0,5,0);pi_link_get_control_target(&t);assert(!t.valid);
+   pi_link_select_station(&choose,&hand);
+   for(int i=0;i<7;i++) {tick+=60;hb();visual(30,20,5,0);}
+   pi_link_get_control_target(&t);assert(!t.valid);
+  }
+  puts("station selection PASS");return 0;
  }
  if(!strcmp(mode,"selection")) {
   pi_filter_config_t filter={320,240,12};pi_link_configure_filter(&filter);hb();

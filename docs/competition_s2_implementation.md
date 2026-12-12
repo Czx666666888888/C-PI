@@ -10,9 +10,9 @@
 |---|---|
 | `competition.c`总赛程FSM | WAIT_READY→RUNNING→COMPLETE/FAILED；通过带phase/batch/item的有限操作序列调度两批；始终只有一个未完成request ID |
 | 转场子状态机（Task04） | 执行参数表中的每个单轴点；只提交一次，等待OPS ack_id匹配且REACHED；跨区前库存可信、手空、收臂，禁止对角跨区 |
-| 工位动作子状态机（Task06） | HOME/PICK_RAW/STOW_A/B/C/TAKE_A/B/C/PLACE_C/PICK_C/PLACE_T/STACK_T/STOW；共用动作参数，不复制两批；初始HOME检查两轴零读数和6020角度，机械标记由操作员在驱动上电前对齐，不在蓝区先展开；其余动作退伸缩→升至安全层→工位角→伸出→必要的XY→接触层→动作前复核→开闭夹爪→携物层→缩回→动作后复核 |
+| 工位动作子状态机（Task06） | HOME/PICK_RAW/STOW_A/B/C/TAKE_A/B/C/PLACE_C/PICK_C/PLACE_T/STACK_T/STOW；共用动作参数，不复制两批；初始HOME检查两轴零读数和6020角度，机械标记由操作员在驱动上电前对齐，不在蓝区先展开；其余动作退伸缩→升至安全层→工位角→车槽定距伸缩或外部零点XY→接触层→动作前复核→开闭夹爪→携物层→缩回→动作后复核 |
 | 可重复XY核心 | `visual_xy_runtime_start()`返回新ID，拒绝忙时重复；Task04唯一底盘X输出，Task06唯一ID6/6020输出；沿用两轴共同到位、200ms稳定、10秒期限；取消和ID匹配后由Task06释放210°视觉所有权，再显式提交工位角 |
-| `pi_link`/MAIN_Task | 保留115200 8N1 UART6 V1、长度/CRC/序号/年龄/心跳/TASK_ACK；二维码只在当前扫码会话接受新鲜完整15字节结果；比赛不启用自动QR重连或双击KEY切任务；BLOCK选预期颜色+窗口+目标连续性，不用blocks[0] |
+| `pi_link`/MAIN_Task | 保留115200 8N1 UART6 V1、长度/CRC/序号/年龄/心跳/TASK_ACK；二维码只在当前扫码会话接受新鲜完整15字节结果；比赛不启用自动QR重连或双击KEY切任务；BLOCK选预期颜色+窗口+目标连续性，不用blocks[0]。比赛空环放置在对应OPS槽位选唯一窗内圆心，释放对位后切回BLOCK进行物料确认 |
 | 显示任务 | 只读；完整15字节任务码两行16×32大字，统计大字与小字诊断轮播；字体毫米高度仍须现场测量 |
 
 Task04调用既有`ops_nav_step`后是唯一`chassis_set_target`调用入口。Task06调用既有6020 PID、X_V2轨迹和SG90驱动，ID5是升降、ID6是伸缩。位置/速度包独立校验并限制100ms新鲜度；反馈会话跨动作保存，失联后新包不能续跑。ID5使用新的比赛反馈快照，避免把历史Lift驱动的“曾收到反馈”当成新鲜位置；没有替换历史Lift驱动。总线命令复用现有调度器暂停保护，等待均由子状态推进，不调用阻塞升降测试函数。
@@ -20,6 +20,8 @@ Task04调用既有`ops_nav_step`后是唯一`chassis_set_target`调用入口。T
 协议层TASK_ACK只确认Pi接收识别任务。机构子任务收到请求、机械到位和物料确认分别保存；动作日志中的`received`仅表示子任务接收同一请求，不虚称X_V2带有不存在的请求ID反馈。`g_competition_fault`锁存首次失败时Pi任务序号/ACK原始状态、OPS状态与错误计数、机构阶段及电机错误，链路恢复不覆盖。`g_mission`包含独立车槽/C/底层/叠层/夹爪的颜色与known状态，`log[]`保存每次动作ID、批次、物料、阶段、三类确认和原始故障。动作失败可能已移动货物时，将相关库存标为UNKNOWN，停止推进并保留首个错误。统计仅在成功确认场地取放后更新，车槽中转不计数。
 
 车槽存取共用伸缩和升降参数。Task06仅在车槽操作离开210°，B/C往返均经0°，完成动作后先复核再转回并等待稳定。软件测试 `tools/tests/competition_host/arm.c` 编译实际Task06动作状态机片段，注入模拟轴反馈与相机数据，核对三槽存取、回程目标顺序和待机保持。未模拟电机动力学。
+
+外部五种动作都从 ID6 零点启动。Task04 依据当前任务的 generation 选择 BLOCK 或 RING，Task06 在视觉释放后保持实际伸距。码垛按已确认的底件颜色表选槽，排除夹爪窗口内的同色件。确认失败锁停，`0x81032` 表示下降前未确认持物和伸缩静止，`0x81015` 表示开始对齐前 ID6 已偏离零位或未静止。
 
 ## 示例156+123+516+231
 
@@ -42,14 +44,14 @@ N→J→RLINE→实际R后，第二批按黑/红/浅蓝等待各自有效、稳�
 | 实际执行命令 | 结果 |
 |---|---|
 | `python tools/test_competition.py` | 两个不同任务码、相同/不同工位航向均走到S2；130请求/57腿或143请求/63腿/7次J转向；抓12/放12。错误ID、重复结果、缺物料确认、第二批等待、失联锁定、夹爪持货、底件表不可信均停止推进。注入确认，不是物理仿真 |
-| `python tools/test_visual_xy.py` | 30场景＋4启动组合通过，包括重复运行新ID、释放210°、候选选色/连续性、限速API，以及原CRC/旧序号/过期/失联停车 |
+| `python tools/test_visual_xy.py` | 32场景＋4启动组合通过，包括非中环目标、同色手持件与底件分离，重复运行新ID、释放210°、候选选色/连续性、限速API，以及原CRC/旧序号/过期/失联停车 |
 | `python tools/test_visual_y.py` | 44场景通过，原接口/反馈间断/释放/行程/超时等 |
 | `python tools/test_pi_uart6.py` | 11后端/协议场景＋4 USB隔离组合通过；UART6/OPS1分派、CRC/序号/年龄/断线不续跑 |
 | `python tools/check_firmware.py` | 80个源文件入口，无缺失；ARMCC5.06u7、DFP3.0.0未变 |
-| `./tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe` | 默认XY配置0 Errors / 6 Warnings，Code61232/RO1540/RW1376/ZI38880；`.local/keil-20261212-124941-416.log` |
-| `./.local/competition-enabled-build/tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe` | 隔离副本仅把比赛开关置1，0 Errors / 6 Warnings，Code73884/RO4620/RW1560/ZI46528；`.local/competition-enabled-build/.local/keil-20261212-124852-146.log` |
+| `./tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe` | 默认XY配置0 Errors / 6 Warnings，Code61412/RO1540/RW1380/ZI38892；`.local/keil-20261212-210939-088.log` |
+| `./.local/competition-enabled-build/tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe` | 隔离副本仅把比赛开关置1，0 Errors / 6 Warnings，Code74340/RO3872/RW1568/ZI46536；`.local/competition-enabled-build/.local/keil-20261212-210909-791.log` |
 | `git -c core.whitespace=cr-at-eol diff --check -- firmware tools docs README.md` | 无空白错误；沿用既有CRLF策略，不统一重写旧文件换行 |
 
 6项编译警告来自SG90头文件末尾缺换行（新模块引用使它多出现一次）、原CAN未引用函数及原底盘未引用变量；没有更换Pack、编译器或清理用户驱动参数。受限环境最初一次构建exit15且未产生日志，不计为成功；之后实际完成上述两次零错误构建。
 
-**遗留阻断：**`verified=0`；剩余8个公共位置角、对标重复性、夹爪稳定时间、物料前后复核窗口、真实上下层辨识能力、车身包络和合法矩形、场地变换及各工位朝向、OLED物理字体高度、裁判限时均未实测填入。当前仅开启比赛开关会锁定显示配置错误，不会伪装可跑。码垛的“同色物体中心可见”不能证明“在底件上平稳堆叠”，若现有相机视野无法区分两层，必须解决确认能力后再签核，不能放宽代码为延时成功。
+**遗留阻断：**`verified=0`；剩余6个公共位置角、对标重复性、夹爪稳定时间、物料前后复核窗口、真实上下层辨识能力、车身包络和合法矩形、场地变换及各工位朝向、OLED物理字体高度、裁判限时均未实测填入。当前仅开启比赛开关会锁定显示配置错误，不会伪装可跑。码垛的“同色物体中心可见”不能证明“在底件上平稳堆叠”，若现有相机视野无法区分两层，必须解决确认能力后再签核，不能放宽代码为延时成功。

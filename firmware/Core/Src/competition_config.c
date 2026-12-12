@@ -8,9 +8,9 @@
 /* Align both physical marks BEFORE powering the drives. The drives zero at
  * power-up; feedback alone cannot verify the marks. No software re-zero. */
 #define REACH_HOME      0.0f
-#define REACH_RAW       UNSET
+#define REACH_RAW       REACH_HOME /* external XY starts at the mark */
 #define REACH_CAR       UNSET
-#define REACH_GROUND    UNSET
+#define REACH_GROUND    REACH_HOME
 #define REACH_STACK     REACH_GROUND
 #define REACH_QR        REACH_HOME
 #define LIFT_SAFE       UNSET
@@ -74,6 +74,8 @@ const competition_config_t g_competition_config={
         {REACH_QR,     LIFT_QR,     LIFT_SAFE} /* defaults to folded; verify QR visibility */
     },
     .raw_window={0}, /* enabled,color(overridden),min_dx,max_dx,min_dy,max_dy,continuity_px */
+    /* Shared aperture at the taught OPS point: only the intended C/T
+     * slot may enter it, from zero reach through convergence. */
     .regrasp_window={0}
 };
 static uint8_t finite_value(float x) { return (uint8_t)(x==x && x>-1000000.0f && x<1000000.0f); }

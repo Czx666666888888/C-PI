@@ -19,7 +19,8 @@
 #define visual_y_align_release()
 #define visual_y_align_prepare_hold(v) 0
 #define visual_y_align_step(...) 0
-#define task_active(x) 1
+static int active_task=PI_TASK_BLOCK;
+#define task_active(x) ((x)==active_task)
 #define competition_config_error() 0
 typedef struct {uint16_t rotor_angle;int16_t rotor_speed;} moto_info_t;
 static struct {int hold_owned;} g_visual_y;
@@ -40,9 +41,12 @@ static void SG90_SetAngle(int a) {grip=a;}
 void pi_link_get_localization(pi_localization_t *l) {
     memset(l,0,sizeof *l);l->valid=l->block_count=1;l->seq=l->last_rx_tick=task04_tick;
     l->blocks[0].color=aq.color;
+    if(aq.action==STACK_T) {
+        l->block_count=2;l->blocks[1].color=aq.color;l->blocks[1].dx=30;
+    }
     l->blocks[0].dx=(picking()==(ast==A_AFTER))?10:20;
 }
-void pi_link_get_control_target(pi_target_t *t) {assert(0);}
+void pi_link_get_control_target(pi_target_t *t) {*t=(pi_target_t){.valid=1,.color=aq.color};}
 static void step(void) {
     task04_tick+=20;
     for(int i=0;i<2;i++) {
@@ -86,5 +90,29 @@ int main(void) {
         assert(travel==-150-slot*30);
         step();assert(angle==210 && n==(slot?4:2));
     }
+    const int outside[]={PICK_RAW,PLACE_C,PICK_C,PLACE_T,STACK_T};
+    for(int j=0;j<5;j++) {
+        n=0;arm_box.id++;arm_box.action=outside[j];
+        active_task=ring_action(arm_box.action)?PI_TASK_RING:PI_TASK_BLOCK;
+        need_align=align_finished=align_released=0;
+        int p=outside[j]==PICK_RAW?AP_RAW:outside[j]==STACK_T?AP_STACK:AP_GROUND;
+        assert(settings.poses[p].extend_deg==0);
+        settings.poses[p]=settings.poses[AP_CAR];
+        settings.poses[p].base=settings.poses[p].post_base=(competition_roi_t){29,31,-1,1,1};
+        for(int i=0;i<100 && !need_align;i++) {step();assert(ast!=A_EXTEND);}
+        assert(need_align && ast==A_ALIGN && angle==210);
+        align_finished=2;step();assert(ast==A_REZERO && !need_align);
+        for(int i=0;i<50 && align_released!=2;i++) step();
+        assert(need_align && align_released==2 && ast==A_ALIGN);
+        align_released=0;align_finished=1;step();
+        assert(align_released==1 && !need_align);
+        if(active_task==PI_TASK_RING) {
+            for(int i=0;i<20;i++) {step();assert(ast==A_VERIFY_HOLD);}
+            active_task=PI_TASK_BLOCK;
+        }
+        for(int i=0;i<240 && arm_result.id!=arm_box.id;i++) step();
+        assert(arm_result.id==arm_box.id && arm_result.material && arm_result.mechanical);
+    }
+    puts("PASS Task06 external zero start, loss/retract, RING to BLOCK handoff and stack (synthetic)");
     puts("PASS Task06 STOW/TAKE A/B/C; decreasing returns -150/-180/-210 and idle hold (synthetic)");
 }
