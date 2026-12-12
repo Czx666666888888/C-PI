@@ -166,6 +166,8 @@
 #include "pi_link.h"
 #include "robot_control_config.h"
 #include "ops_navigation.h"
+#include "competition.h"
+#include <string.h>
 #include "usart.h"
 /* USER CODE END Includes */
 
@@ -308,7 +310,7 @@ void StartDefaultTask(void const * argument)
    * 判断: 目标≠0 而实测=0 → 电机没转(接线/使能/地址); 目标=0 → 遥控没给指令
    * Line8: CAN 接收诊断 */
 
-#if !CPI_GM6020_POSITION_TEST && !CPI_VISUAL_XY_TEST
+#if !CPI_GM6020_POSITION_TEST && !CPI_VISUAL_XY_TEST && !CPI_COMPETITION_ENABLE
   float    wrpm[4];
   float    wcmd[4];
   char     line[22];
@@ -321,7 +323,30 @@ void StartDefaultTask(void const * argument)
 
   for(;;)
   {
-#if CPI_GM6020_POSITION_TEST || CPI_VISUAL_XY_TEST
+#if CPI_COMPETITION_ENABLE
+    {
+      static uint8_t last_page=255U;
+      uint8_t page=(uint8_t)((HAL_GetTick()/3000U)%3U);
+      competition_format_oled(pi_rows);
+      if(page!=last_page) {OLED_Clear();last_page=page;}
+      if(page==0U && g_mission.code[0]) {
+        char top[9],bottom[9];
+        memcpy(top,g_mission.code,8U);top[8]=0;
+        memcpy(bottom,g_mission.code+8U,7U);bottom[7]=' ';bottom[8]=0;
+        OLED_ShowString(1U,1U,top);OLED_ShowString(2U,1U,bottom);
+      } else if(page==1U) {
+        char count[9];
+        snprintf(count,sizeof(count),"PICK %2u ",g_mission.picks);OLED_ShowString(1U,1U,count);
+        snprintf(count,sizeof(count),"DROP %2u ",g_mission.places);OLED_ShowString(2U,1U,count);
+      } else for(i=0U;i<8U;i++) {
+        uint8_t col;
+        OLED_ShowString_6x8((uint8_t)(i+1U),1U,pi_rows[i]);
+        for(col=(uint8_t)strlen(pi_rows[i]);col<21U;col++) OLED_ShowChar_6x8((uint8_t)(i+1U),(uint8_t)(col+1U),' ');
+      }
+    }
+    osDelay(TASK_OLED_PERIOD_MS);
+    continue;
+#elif CPI_GM6020_POSITION_TEST || CPI_VISUAL_XY_TEST
     /* Test page takes precedence over the Pi page; use fresh CAN feedback,
      * never the target angle or a cached test-task observation. */
     {
@@ -661,7 +686,21 @@ void StartTask03(void const * argument)
 void StartTask04(void const * argument)
 {
   /* USER CODE BEGIN StartTask04 */
-#if CPI_VISUAL_XY_TEST
+#if CPI_COMPETITION_ENABLE
+  float vx,vy,wz;
+  g_control_mode=CONTROL_MODE_AUTO;g_tower_mode_active=0U;
+  chassis_set_external_pose_control(true);
+  competition_init(HAL_GetTick());
+  for(;;) {
+    uint32_t now=HAL_GetTick();
+    OPS_UART_ServiceReceive();(void)ops_nav_receive_pose(now);
+    competition_poll(now,g_chassis_ready);
+    ops_nav_step(now,g_chassis_ready,&vx,&vy,&wz);
+    if(!competition_drive_permitted(now)) vx=vy=wz=0;
+    taskENTER_CRITICAL();chassis_set_target(vx,vy,wz);taskEXIT_CRITICAL();
+    osDelay(TASK_NAV_PERIOD_MS);
+  }
+#elif CPI_VISUAL_XY_TEST
   float vx, vy, wz;
   g_control_mode = CONTROL_MODE_AUTO;
   g_tower_mode_active = 0U;
@@ -866,7 +905,7 @@ void StartTask05(void const * argument)
     CPI_PI_IMAGE_WIDTH / 2U, CPI_PI_IMAGE_HEIGHT / 2U, CPI_PI_CLUSTER_RADIUS_PX
   };
   pi_link_configure_filter(&filter);
-#if !CPI_VISUAL_XY_TEST
+#if !CPI_VISUAL_XY_TEST && !CPI_COMPETITION_ENABLE
   pi_link_enable_auto_qr();
 #endif
   pi_link_key_init(HAL_GPIO_ReadPin(KEY_GPIO_Port, KEY_Pin) == GPIO_PIN_RESET, HAL_GetTick());
@@ -878,7 +917,9 @@ void StartTask05(void const * argument)
     PI_UART6_ServiceReceive();
 #endif
     pi_link_process();
+#if !CPI_COMPETITION_ENABLE
     (void)pi_link_key_poll(HAL_GPIO_ReadPin(KEY_GPIO_Port, KEY_Pin) == GPIO_PIN_RESET, HAL_GetTick());
+#endif
     osDelay(TASK_PI_PERIOD_MS);
   }
   /* USER CODE END StartTask05 */
@@ -898,7 +939,16 @@ void StartTask06(void const * argument)
   uint32_t visual_manual_request = 0U;
   visual_y_align_init();
 #endif
-#if CPI_VISUAL_XY_TEST
+#if CPI_COMPETITION_ENABLE
+  (void)visual_manual_request;
+  g_tower_mode_active=0U;
+  competition_arm_init();
+  for(;;) {
+    g_6020_voltage_cmd=competition_arm_poll(HAL_GetTick());
+    set_GM6020_motor_voltage(&hcan1,g_6020_voltage_cmd);
+    osDelay(TASK_TOWER_PERIOD_MS);
+  }
+#elif CPI_VISUAL_XY_TEST
   (void)visual_manual_request;
   g_tower_mode_active = 0U;
   for (;;)

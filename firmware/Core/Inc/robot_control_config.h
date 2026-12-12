@@ -1,6 +1,11 @@
 /* 实际编译参数见下方宏定义；运行调用参数及默认值在对应.c文件顶部。 */
 #ifndef ROBOT_CONTROL_CONFIG_H
 #define ROBOT_CONTROL_CONFIG_H
+/* Competition is opt-in. Keep the current one-shot XY test unchanged by default.
+ * Competition overrides ALL historical boot/test modes, including double KEY. */
+#ifndef CPI_COMPETITION_ENABLE
+#define CPI_COMPETITION_ENABLE 0
+#endif
 /* Current physical Pi link: GPIO UART -> C-board USART6, 115200 8N1.
  * 0 selects the previous USB CDC backend. USART1 remains OPS-only. */
 #ifndef CPI_PI_UART6_ENABLE
@@ -71,5 +76,18 @@
  * 0: restore manual-only trigger. This is a motion test firmware. */
 #ifndef CPI_OPS_KEY_Y10CM_TEST
 #define CPI_OPS_KEY_Y10CM_TEST 1 /* 1启动main选定的KEY动作，0手动；宏名不代表当前距离 */
+#endif
+#if CPI_COMPETITION_ENABLE
+#undef CPI_VISUAL_XY_TEST
+#define CPI_VISUAL_XY_TEST 0
+#undef CPI_GM6020_POSITION_TEST
+#define CPI_GM6020_POSITION_TEST 0
+#undef CPI_CHASSIS_STRAIGHT_TEST
+#define CPI_CHASSIS_STRAIGHT_TEST 0
+#undef CPI_OPS_KEY_Y10CM_TEST
+#define CPI_OPS_KEY_Y10CM_TEST 0
+#if !CPI_PI_UART6_ENABLE || !CPI_OPS_NAV_ENABLE || !CPI_VISUAL_Y_ALIGN_ENABLE
+#error Competition requires UART6, OPS1 and visual Y support
+#endif
 #endif
 #endif

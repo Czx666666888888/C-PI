@@ -1,0 +1,27 @@
+# 启停区2初赛：一页操作说明
+
+**UNVERIFIED。当前默认仍是原 XY 测试。比赛代码已接入，但实车配置未完成，不能直接当作已验收的整场固件。**
+
+赛前在 `firmware/Core/Src/competition_config.c` 装载一次教点：场地→OPS转换、起始/扫码及各工位车头航向、原料实际Y、灰道/启停区合法矩形、车身相对OPS参考点的四向包络；填写15组机构姿态（含扫码观察姿态）、ID5升降/ID6伸缩编码器范围、夹爪开闭角、动作前后相机物料确认窗口及裁判确认限时。参数说明见 [教点与验收表](competition_s2_teaching.md)。`verified=0`、所有机构点及确认窗口均尚未填写；不要只把 `verified` 改成127跳过标定。相机看不到夹爪持物或不能区分底件/叠层时，无法确认真实全程，应保持阻断。
+
+完成标定后，把 `firmware/Core/Inc/robot_control_config.h` 的 **`CPI_COMPETITION_ENABLE` 改为1**；无需修改原XY、6020或旧OPS测试开关，比赛模式会统一排除它们及双击KEY切任务。改回0恢复原XY默认测试接口。
+
+Windows在 `D:\26C-PI` 构建：
+
+```powershell
+python tools/test_competition.py
+./tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe
+```
+
+由你确认并烧录对应固件；本次没有烧录或部署。Pi 保留现有相机算法和 GPIO UART 配置，实际工程目录为既定 `/home/pi/cpi-vision`，启动命令：
+
+```bash
+cd /home/pi/cpi-vision
+python3 main.py --mode combined --config config/default.json
+```
+
+`config/default.json` 使用 `/dev/serial0`、115200 8N1。确认现场运行的是此目录的匹配源码、串口控制台不占用serial0；本次未登录Pi核对目录或服务。不要同时启动第二份相机/串口服务。Pi GPIO UART接C板USART6，OPS9独占USART1，CRSF不接。
+
+摆车到已教好的S2中心：夹爪空、A/B/C车槽空、机构收拢，C/T场地初始状态符合比赛；OPS已连续更新，Pi combined已在线。比赛开始时**仅按一次板载PA0 KEY**，原启动门控后自动预检、扫码、两批搬运、同色码垛和回库；第二批无料时在原料工位等有效观测，不需第二次KEY。
+
+显示每3秒轮换：完整任务码大字两行、场地抓/放大字统计、阶段/批次/请求/原始故障诊断。正常整轮为 PICK 12 / DROP 12，车槽取放不重复计数；OLED字形实际高度≥12mm和顶部可见性仍须量测。`STATE:3`为成功锁定，`STATE:4`为失败锁定。失败不续跑、不跳单、不自动部分回库；保留阶段、货物序号、计数、库存可信状态和动作日志。停车后由人查清原因再重新准备并复位。

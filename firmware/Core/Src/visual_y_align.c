@@ -125,6 +125,8 @@ uint8_t visual_y_align_prepare_hold(int16_t *voltage) {
 }
 void visual_y_align_release(void) {
     if(owned) { finish(VISUAL_Y_STOPPED); gimbal_stop(); }
+    else if(prepare_started) gimbal_stop();
+    prepare_started=prepare_fault=prepare_holding=prepare_settling=0U;
     owned=0U;g_visual_y.hold_owned=0U;
     g_visual_y.ack_id=g_visual_y_command.request_id;
 }

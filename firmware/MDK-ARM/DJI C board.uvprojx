@@ -444,6 +444,21 @@
               <FilePath>../Core/Src/pi_link.c</FilePath>
             </File>
             <File>
+              <FileName>competition.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\Src\competition.c</FilePath>
+            </File>
+            <File>
+              <FileName>competition_config.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\Src\competition_config.c</FilePath>
+            </File>
+            <File>
+              <FileName>competition_port.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\Src\competition_port.c</FilePath>
+            </File>
+            <File>
               <FileName>visual_xy_test.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/visual_xy_test.c</FilePath>

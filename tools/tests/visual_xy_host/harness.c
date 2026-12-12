@@ -80,6 +80,51 @@ static void verify_stopped(void) {
 }
 int main(int argc,char **argv) {
  assert(argc==2);const char *mode=argv[1];
+ if(!strcmp(mode,"limited_goal")) {
+  for(unsigned i=0;i<30;i++) {tick+=10;pose_frame();(void)ops_nav_receive_pose(tick);}
+  assert(g_ops_pose.valid);
+  assert(!ops_nav_move_to_limited(.1f,0,0,.001f,30000));
+  assert(!ops_nav_move_to_limited(.1f,0,0,1.0f,30000));
+  assert(!ops_nav_move_to_limited(.1f,0,0,.05f,0));
+  uint32_t id=ops_nav_move_to_limited(.1f,0,0,.05f,30000);
+  assert(id && g_ops_goal.max_speed_mps==.05f && g_ops_goal.timeout_ms==30000);
+  ops_nav_step(tick,1,&vx,&vy,&wz);assert(g_ops_nav.ack_id==id);
+  assert(ops_nav_stop());ops_nav_step(tick,1,&vx,&vy,&wz);
+  id=ops_nav_move_to(.1f,0,0);assert(id && g_ops_goal.max_speed_mps==.5f && g_ops_goal.timeout_ms==20000);
+  puts("limited_goal PASS");return 0;
+ }
+ if(!strcmp(mode,"selection")) {
+  pi_filter_config_t filter={320,240,12};pi_link_configure_filter(&filter);hb();
+  assert(pi_link_request_task(PI_TASK_BLOCK));pi_link_process();ack_task();
+  pi_selection_t choose={1,5,-100,100,-100,100,24};pi_link_select_block(&choose);
+  pi_target_t t;
+  for(unsigned i=0;i<7;i++) {
+   uint8_t p[19]={0,0,3,0,1,0,0,0,0,5,50,0,40,0,5,150,0,40,0};
+   tick+=60;hb();send_frame(7,p,sizeof(p),0);
+  }
+  pi_link_get_control_target(&t);assert(t.valid && t.color==5 && t.dx==50);
+  /* Same-colour second object cannot replace a disappeared bound target. */
+  for(unsigned i=0;i<7;i++) {tick+=60;hb();visual(-50,40,5,0);}
+  pi_link_get_control_target(&t);assert(!t.valid);
+  pi_link_select_block(&choose);
+  for(unsigned i=0;i<7;i++) {tick+=60;hb();visual(-50,40,5,0);}
+  pi_link_get_control_target(&t);assert(t.valid && t.dx==-50);
+  puts("selection PASS");return 0;
+ }
+ if(!strcmp(mode,"runtime_repeat")) {
+  setup_xy();
+  for(unsigned i=0;i<100 && g_visual_xy.state!=VISUAL_XY_REACHED;i++) cycle(0,0,1);
+  assert(g_visual_xy.state==VISUAL_XY_REACHED);visual_y_align_release();
+  uint32_t first=visual_xy_runtime_start(tick);assert(first);
+  assert(!visual_xy_runtime_start(tick));
+  for(unsigned i=0;i<200 && g_visual_xy.state!=VISUAL_XY_REACHED;i++)cycle(0,0,1);
+  assert(g_visual_xy.state==VISUAL_XY_REACHED && g_visual_xy.runtime_request==first && task_count==1);
+  visual_y_align_release();uint32_t second=visual_xy_runtime_start(tick);assert(second>first);
+  for(unsigned i=0;i<200 && g_visual_xy.state!=VISUAL_XY_REACHED;i++)cycle(0,0,1);
+  assert(g_visual_xy.state==VISUAL_XY_REACHED && g_visual_xy.runtime_request==second && task_count==1);
+  visual_xy_runtime_cancel();visual_y_align_release();assert(!g_visual_y.hold_owned);
+  assert(!visual_xy_test_drive_permitted(tick));puts("runtime_repeat PASS");return 0;
+ }
  if(!strncmp(mode,"pi_",3)) {
   char rows[4][22];
   unsigned expected=VISUAL_XY_PI_COMM_LOST;

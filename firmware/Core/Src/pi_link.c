@@ -585,17 +585,43 @@ static uint8_t utf8_next(const uint8_t *text, uint16_t length, uint16_t *at, uin
     return *cp>=minimum && *cp<=0x10FFFFU && !(*cp>=0xD800U && *cp<=0xDFFFU);
 }
 
+static pi_selection_t competition_selection;
+static uint8_t competition_locked, competition_lost;
+static int16_t competition_dx, competition_dy;
+void pi_link_select_block(const pi_selection_t *selection) {
+    taskENTER_CRITICAL();
+    competition_selection=*selection;competition_locked=competition_lost=0U;
+    reset_filter();
+    taskEXIT_CRITICAL();
+}
 static void select_localization_target(void)
 {
     pi_target_t target;
     uint8_t i, task=g_pi_task_info.active_task;
     if (!task_managed || !result_allowed(7U) || !g_pi_filter_info.configured) return;
+    taskENTER_CRITICAL(); /* selector + filter are one publication */
     memset(&target,0,sizeof(target));
     target.received=1U; target.source_type=7U; target.task=task;
     target.task_generation=g_pi_task_info.generation;
     target.seq=loc_scratch.seq; target.age_ms=loc_scratch.age_ms; target.last_rx_tick=loc_scratch.last_rx_tick;
     if (task==PI_TASK_BLOCK) {
-        if (loc_scratch.valid && loc_scratch.block_count) {
+        if(competition_selection.enabled) {
+            uint8_t count=0U,selected=0U;
+            pi_selection_t *s=&competition_selection;
+            for(i=0U;loc_scratch.valid && i<loc_scratch.block_count;i++) {
+                const pi_block_t *b=&loc_scratch.blocks[i];
+                int32_t dx=(int32_t)b->dx-competition_dx,dy=(int32_t)b->dy-competition_dy;
+                if(b->color!=s->color || b->dx<s->min_dx || b->dx>s->max_dx ||
+                   b->dy<s->min_dy || b->dy>s->max_dy) continue;
+                if(competition_locked && (dx*dx+dy*dy>(int32_t)s->continuity_px*s->continuity_px)) continue;
+                selected=i;count++;
+            }
+            if(count==1U && !competition_lost) {
+                const pi_block_t *b=&loc_scratch.blocks[selected];
+                target.valid=1U;target.color=b->color;target.dx=b->dx;target.dy=b->dy;
+                competition_dx=b->dx;competition_dy=b->dy;competition_locked=1U;
+            } else if(competition_locked) competition_lost=1U;
+        } else if (loc_scratch.valid && loc_scratch.block_count) {
             const pi_block_t *block=&loc_scratch.blocks[0];
             if (block->color>=1U && block->color<=6U) {
                 target.valid=1U; target.color=block->color;
@@ -631,6 +657,7 @@ static void select_localization_target(void)
     }
     /* Keep C-board temporal consensus as well as the Pi confirmation. */
     filter_target(&target);
+    taskEXIT_CRITICAL();
 }
 
 static void accept_extended(uint16_t seq)

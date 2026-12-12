@@ -1,0 +1,90 @@
+/* Software order/evidence contract only. Does NOT simulate hardware. */
+#include "competition.h"
+#include "competition_config.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+static mission_t m;
+static uint32_t tick=100;
+static mission_request_t next(void) {
+    mission_request_t q;assert(mission_next(&m,++tick,&q));return q;
+}
+static void complete(mission_request_t q,const char *code) {
+    mission_result_t r;memset(&r,0,sizeof(r));r.id=q.id;r.received=r.done=r.mechanical=r.material=1;
+    if(q.kind==MC_QR) memcpy(r.qr,code,16);
+    mission_accept(&m,&r,++tick);
+}
+static void init(void) {mission_init(&m,tick);mission_ready(&m,tick);}
+static void whole(const char *code) {
+    mission_request_t q,unused;float x=0,y=0,yaw=g_competition_config.chassis_yaw_deg;
+    unsigned raw=0,cp[2]={0},ck[2]={0},flat=0,stack=0,qr=0,navs=0,turns=0;
+    FILE *f=fopen(".local/competition-sequence.csv","w");assert(f);
+    fprintf(f,"request,batch,item,phase,kind,action,slot,color,x_m,y_m,picks,places\n");
+    init();
+    for(unsigned n=0;n<224;n++) {
+        if(!mission_next(&m,++tick,&q)) {assert(m.state==M_COMPLETE);break;}
+        assert(!mission_next(&m,tick,&unused)); /* exactly one outstanding */
+        if(q.kind==MC_QR) {qr++;assert(qr==1);}
+        if(q.kind==MC_NAV) {
+            assert(m.arm_stowed && m.hand.known && !m.hand.color);
+            assert(fabsf(x-q.x)<.0001f || fabsf(y-q.y)<.0001f);x=q.x;y=q.y;navs++;
+            assert(q.yaw_deg==yaw);
+        }
+        if(q.kind==MC_TURN) {
+            assert(m.arm_stowed && !m.hand.color);
+            assert(fabsf(x+1.05f)<.0001f && fabsf(y-1.05f)<.0001f);
+            yaw=q.yaw_deg;turns++;
+        }
+        if(q.kind==MC_ARM) {
+            if(q.action==PICK_RAW) {assert(q.color==(unsigned)(code[q.batch*8+q.item]-'0'));assert(!m.car[q.item].color);raw++;}
+            if(q.action==PLACE_C) {assert(q.slot==(unsigned)(code[q.batch*8+4+q.item]-'1'));cp[q.batch]++;}
+            if(q.action==PICK_C) {assert(cp[q.batch]==3);ck[q.batch]++;}
+            if(q.action==PLACE_T) {assert(ck[0]==3);flat++;assert(!m.store_slot_by_color[q.color]);}
+            if(q.action==STACK_T) {
+                assert(flat==3 && ck[1]==3);assert(m.store_slot_by_color[q.color]==q.slot+1U);
+                if(!strcmp(code,"156+123+516+231")) {
+                    unsigned slots[3]={1,0,2};assert(q.slot==slots[q.item]); /* T2/T1/T3 */
+                }
+                stack++;
+            }
+        }
+        mission_result_t wrong={0};wrong.id=q.id+1;wrong.received=wrong.done=wrong.mechanical=wrong.material=1;
+        unsigned pc=m.pc;mission_accept(&m,&wrong,tick);assert(m.pc==pc && m.awaiting);
+        complete(q,code);assert(m.state==M_RUNNING && m.pc==pc+1);
+        unsigned picks=m.picks,places=m.places;complete(q,code);assert(m.pc==pc+1 && m.picks==picks && m.places==places);
+        fprintf(f,"%lu,%u,%u,%u,%u,%u,%u,%u,%.3f,%.3f,%u,%u\n",(unsigned long)q.id,q.batch+1,q.item+1,q.phase,q.kind,q.action,q.slot+1,q.color,q.x,q.y,m.picks,m.places);
+    }
+    fclose(f);
+    assert(m.state==M_COMPLETE && qr==1 && raw==6 && flat==3 && stack==3 && cp[0]==3 && cp[1]==3 && ck[0]==3 && ck[1]==3);
+    assert(m.picks==12 && m.places==12 && x==0 && y==0 && m.arm_stowed);
+    for(unsigned i=0;i<3;i++) assert(m.bottom[i].known && m.top[i].known && m.bottom[i].color==m.top[i].color && !m.car[i].color && !m.c[i].color);
+    assert(m.log_count<MISSION_LOG_SIZE);
+    if(g_competition_config.raw_yaw_deg!=g_competition_config.chassis_yaw_deg) assert(turns==7);
+    printf("whole %s: %u requests, %u legs, %u J turns, P12/D12 PASS\n",code,m.length,navs,turns);
+}
+static mission_request_t advance_to(uint8_t action,uint8_t batch) {
+    for(unsigned n=0;n<224;n++) {mission_request_t q=next();if(q.kind==MC_ARM && q.action==action && q.batch==batch)return q;complete(q,"156+123+516+231");}
+    assert(0);return m.request;
+}
+int main(void) {
+    const char *bad[]={"156+123+516+23","156+123+516+231x","156-123+516+231","116+123+516+231","156+113+516+231","156+124+516+231","156+123+716+231","156+123+426+231","156+123+551+231","156+123+516+230"};
+    for(unsigned i=0;i<sizeof(bad)/sizeof(*bad);i++) {memset(&m,0,sizeof(m));assert(!mission_parse_code(&m,bad[i],(uint8_t)strlen(bad[i])));assert(!m.code[0]);}
+    assert(competition_config_error()==0x1007f);puts("strict QR / unfilled calibration blocks PASS");
+    whole("234+312+423+213");whole("156+123+516+231");
+    init();mission_request_t q=advance_to(PICK_RAW,0);mission_result_t r={0};r.id=q.id;r.received=r.done=r.mechanical=1;
+    mission_accept(&m,&r,++tick);assert(m.state==M_FAILED && m.error==ME_UNCONFIRMED && !m.picks && !m.hand.known);
+    complete(q,"156+123+516+231");assert(m.state==M_FAILED && !m.picks);puts("material unknown / late success cannot resume PASS");
+    init();q=advance_to(PLACE_T,0);r=(mission_result_t){0};r.id=q.id;r.received=r.done=r.mechanical=1;
+    mission_accept(&m,&r,++tick);assert(m.state==M_FAILED && !m.store_slot_by_color[q.color] && !m.bottom[q.slot].known);puts("failed bottom never registers colour map PASS");
+    init();q=advance_to(PICK_RAW,1);unsigned pc=m.pc,count=m.picks;
+    for(unsigned i=0;i<100;i++) assert(!mission_next(&m,++tick,&q));
+    assert(m.pc==pc && m.picks==count && !m.hand.color);puts("second raw waits without fake refill or resubmission PASS");
+    mission_fail(&m,ME_LINK,123,++tick);mission_ready(&m,tick);assert(m.state==M_FAILED && m.raw_error==123);puts("link loss latches original failure PASS");
+    init();q=next();complete(q,"156+123+516+231");m.hand.color=1;assert(!mission_next(&m,++tick,&q) && m.error==ME_INVENTORY);puts("cross-zone hand cargo blocks PASS");
+    init();q=advance_to(STACK_T,1);
+    /* Roll back only the harness dispatch to test the invariant before sending. */
+    m.awaiting=0;m.store_slot_by_color[q.color]=0;
+    assert(!mission_next(&m,++tick,&q) && m.error==ME_INVENTORY);puts("stack requires confirmed colour map PASS");
+    puts("hardware UNVERIFIED; injected confirmations only");return 0;
+}

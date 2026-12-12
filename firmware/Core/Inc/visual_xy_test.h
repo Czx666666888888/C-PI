@@ -15,11 +15,17 @@ typedef struct {
     uint8_t pi_fault, pi_state, pi_ack_status, pi_requested_task;
     uint16_t pi_request_seq; /* First Pi failure snapshot; reset only by init. */
     uint8_t hold_fault; /* Task06 startup hold fault, latched until reset. */
+    uint32_t runtime_request; /* repeatable API identity; 0 for original boot test */
 } visual_xy_debug_t;
 extern volatile visual_xy_debug_t g_visual_xy;
 extern volatile uint32_t g_visual_xy_stop; /* Write 1 once; no automatic restart. */
 /* Original StartTask04 ONLY: one combined test after KEY, no full OPS route. */
 void visual_xy_test_init(uint32_t now);
+/* Repeatable runtime core; Task04 only. Existing one-shot entry remains intact.
+ * Caller first selects/locks a BLOCK target and obtains the matching TASK_ACK.
+ * Return monotonic request ID; 0 if previous operation is active. */
+uint32_t visual_xy_runtime_start(uint32_t now);
+void visual_xy_runtime_cancel(void);
 /* OLED owner: override lower four rows on a latched Pi failure. */
 uint8_t visual_xy_test_format_pi_fault(char rows[4][22]);
 void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready);

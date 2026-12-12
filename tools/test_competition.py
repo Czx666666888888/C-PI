@@ -1,0 +1,36 @@
+"""Minimal complete-round C scheduler check; no serial connection or motor I/O."""
+from pathlib import Path
+import shutil
+import subprocess
+
+root = Path(__file__).resolve().parents[1]
+out = root / '.local/competition-tests'
+out.mkdir(parents=True, exist_ok=True)
+gcc = shutil.which('gcc')
+assert gcc, 'Host gcc required for software-only checks'
+exe = out / 'core.exe'
+command = [gcc, '-std=c99', '-Wall', '-Wextra', '-Werror',
+                '-I', str(root/'firmware/Core/Inc'),
+                str(root/'tools/tests/competition_host/core.c'),
+                str(root/'firmware/Core/Src/competition.c')]
+config = root/'firmware/Core/Src/competition_config.c'
+fixture = out/'different_headings.c'
+text = config.read_text(encoding='utf-8')
+assert '.raw_yaw_deg=0,.c_yaw_deg=0,.t_yaw_deg=0,' in text
+fixture.write_text(text.replace('.raw_yaw_deg=0,.c_yaw_deg=0,.t_yaw_deg=0,',
+                               '.raw_yaw_deg=90,.c_yaw_deg=180,.t_yaw_deg=270,'), encoding='utf-8')
+heading_exe = out/'headings.exe'
+subprocess.run(command+[str(fixture), '-lm', '-o', str(heading_exe)], check=True)
+subprocess.run([str(heading_exe)], cwd=root, check=True)
+subprocess.run(command+[str(config), '-lm', '-o', str(exe)], check=True)
+subprocess.run([str(exe)], cwd=root, check=True)
+# Preprocess the real boot path with conflicting legacy flags; competition wins.
+text = (root/'firmware/Core/Src/main.c').read_text(encoding='utf-8-sig')
+selection = text.split('/* USER CODE END 2 */', 1)[1].split('/* Call init function', 1)[0]
+args = [gcc, '-E', '-P', '-x', 'c', '-I', str(root/'firmware/Core/Inc'),
+        '-DCPI_COMPETITION_ENABLE=1', '-DCPI_VISUAL_XY_TEST=1',
+        '-DCPI_GM6020_POSITION_TEST=1', '-DCPI_CHASSIS_STRAIGHT_TEST=1', '-']
+result = subprocess.run(args, input='#include "robot_control_config.h"\n'+selection,
+                        capture_output=True, text=True, check=True)
+assert 'ops_nav_test_route()' not in result.stdout and 'chassis_forward_for(' not in result.stdout
+print('PASS competition exclusive boot; trace .local/competition-sequence.csv; hardware UNVERIFIED')

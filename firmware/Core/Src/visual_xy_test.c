@@ -11,6 +11,8 @@ volatile uint32_t g_visual_xy_stop;
 static uint32_t armed_at, started, pose_at, pose_frames, settled_at;
 static uint8_t task_requested, pose_settling, settling;
 static pi_target_t binding;
+static uint8_t enabled;
+static uint32_t runtime_id;
 static uint8_t running(void) {
     return (uint8_t)(g_visual_xy.state==VISUAL_XY_WAIT_HOLD || g_visual_xy.state==VISUAL_XY_RUNNING);
 }
@@ -37,6 +39,8 @@ static void finish(visual_xy_state_t state, uint32_t reason) {
     g_visual_xy.reason=reason;g_visual_xy.state=(uint32_t)state;
 }
 void visual_xy_test_init(uint32_t now) {
+    enabled=CPI_VISUAL_XY_TEST;
+    g_visual_xy.runtime_request=0;
     armed_at=now;task_requested=pose_settling=settling=0U;
     g_visual_y_motion_gate=0U;
     g_visual_xy.x_request=g_visual_xy.y_request=0U;g_visual_xy.reason=0U;
@@ -46,12 +50,27 @@ void visual_xy_test_init(uint32_t now) {
     g_visual_xy.service_tick=now;g_visual_xy.elapsed_ms=0U;
     g_visual_xy.state=CPI_VISUAL_XY_TEST?VISUAL_XY_WAIT_LINK:VISUAL_XY_OFF;
 }
+uint32_t visual_xy_runtime_start(uint32_t now) {
+    pi_task_info_t task;
+    if(running() || g_visual_xy.state==VISUAL_XY_WAIT_LINK) return 0U;
+    pi_link_get_task_info(&task);
+    if(task.state!=PI_TASK_ACTIVE || task.active_task!=PI_TASK_BLOCK) return 0U;
+    visual_xy_test_init(now);enabled=1U;task_requested=1U;
+    g_visual_xy_stop=0U;g_visual_xy.state=VISUAL_XY_WAIT_LINK;
+    if(!++runtime_id) ++runtime_id;
+    g_visual_xy.runtime_request=runtime_id;
+    return runtime_id;
+}
+void visual_xy_runtime_cancel(void) {
+    if(enabled) finish(VISUAL_XY_STOPPED,0U);
+    enabled=0U;
+}
 uint8_t visual_xy_test_y_permitted(uint32_t now) {
-    return (uint8_t)(CPI_VISUAL_XY_TEST && running() &&
+    return (uint8_t)(enabled && running() &&
       (uint32_t)(now-g_visual_xy.service_tick)<CPI_VISUAL_XY_SERVICE_TIMEOUT_MS);
 }
 uint8_t visual_xy_test_drive_permitted(uint32_t now) {
-    return (uint8_t)(CPI_VISUAL_XY_TEST && g_visual_xy.state==VISUAL_XY_RUNNING &&
+    return (uint8_t)(enabled && g_visual_xy.state==VISUAL_XY_RUNNING &&
       g_visual_y.hold_ready &&
       (uint32_t)(now-g_visual_y.service_tick)<CPI_VISUAL_XY_SERVICE_TIMEOUT_MS &&
       (uint32_t)(now-g_visual_xy.service_tick)<CPI_VISUAL_XY_SERVICE_TIMEOUT_MS);

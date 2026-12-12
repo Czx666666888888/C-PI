@@ -122,5 +122,14 @@ void pi_link_configure_filter(const pi_filter_config_t *config);
  * rings from 0x07, retaining temporal consensus. Unknown/white blocks do not authorize motion.
  * A task switch, lost source, empty result or expired observation invalidates it. */
 void pi_link_get_control_target(pi_target_t *target);
+/* Competition candidate lock: all LOCALIZATION candidates, expected colour,
+ * taught dx/dy rectangle and continuity. Ambiguous/missing/jumped target yields
+ * INVALID until a new explicit selection. Legacy XY selection is unchanged. */
+typedef struct {
+    uint8_t enabled, color;
+    int16_t min_dx, max_dx, min_dy, max_dy;
+    uint16_t continuity_px;
+} pi_selection_t;
+void pi_link_select_block(const pi_selection_t *selection);
 uint8_t pi_link_heartbeat_online(void);
 #endif

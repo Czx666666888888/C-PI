@@ -86,6 +86,9 @@ uint32_t ops_nav_rotate_90(void);
  * 1.0rad/s maximum and 10s timeout. Returns request ID, or 0 if invalid/busy/no pose.
  * Call once from task context; UART_RX_Task remains the only motion owner. */
 uint32_t ops_nav_move_to(float x_m, float y_m, float yaw_deg);
+/* Mission approach/search cap; cannot raise the existing default speed.
+ * Same navigation owner/PID; no driver parameter changes. */
+uint32_t ops_nav_move_to_limited(float x_m,float y_m,float yaw_deg,float speed_mps,uint32_t timeout_ms);
 /* Same absolute target, but keep correcting after arrival. Every correction has
  * the same 10s timeout; settled holding has no overall time limit.
  * Explicit stop/fault releases hold; fresh data alone never resumes it. */

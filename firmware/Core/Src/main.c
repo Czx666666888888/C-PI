@@ -194,7 +194,9 @@ int main(void)
   init_vrefint_reciprocal();                                /* ADC 内部基准电压校准 */
   /* USER CODE END 2 */
 
-#if CPI_VISUAL_XY_TEST
+#if CPI_COMPETITION_ENABLE
+  /* One physical KEY gate above starts the competition tasks. No legacy route. */
+#elif CPI_VISUAL_XY_TEST
   /* KEY selects joint visual XY only; no full route or timed chassis boot move. */
 #elif CPI_GM6020_POSITION_TEST
   /* KEY task runs the GM6020 pose sequence; the original OPS route stays below. */

@@ -228,15 +228,15 @@ uint32_t ops_nav_stop(void) {
     taskEXIT_CRITICAL();return id;
 }
 /* 向目标邮箱提交绝对OPS坐标及航向；只发布请求，不在本函数直接发电机命令。 */
-static uint32_t submit_absolute(float x, float y, float yaw_deg, uint32_t hold) {
+static uint32_t submit_absolute(float x, float y, float yaw_deg, uint32_t hold, float speed, uint32_t timeout) {
     uint32_t id=0U;
     if(!finite_float(x)||!finite_float(y)||!finite_float(yaw_deg)||
        fabsf(x)>NAV_MAX_ABS_POSITION_M||fabsf(y)>NAV_MAX_ABS_POSITION_M) return 0U;
     taskENTER_CRITICAL();
     if(!running && !arming && g_ops_pose.valid && g_ops_goal.request_id==g_ops_nav.ack_id) {
         g_ops_goal.x_m=x; g_ops_goal.y_m=y; g_ops_goal.yaw_deg=yaw_deg;
-        g_ops_goal.max_speed_mps=NAV_DEFAULT_SPEED_MPS; g_ops_goal.max_wz_radps=NAV_DEFAULT_WZ_RADPS;
-        g_ops_goal.timeout_ms=NAV_DEFAULT_TIMEOUT_MS; g_ops_goal.command=1U; g_ops_goal.hold_position=hold;
+        g_ops_goal.max_speed_mps=speed; g_ops_goal.max_wz_radps=NAV_DEFAULT_WZ_RADPS;
+        g_ops_goal.timeout_ms=timeout; g_ops_goal.command=1U; g_ops_goal.hold_position=hold;
         id=g_ops_goal.request_id+1U; if(!id) id=1U;
         __DMB(); g_ops_goal.request_id=id;
     }
@@ -245,11 +245,16 @@ static uint32_t submit_absolute(float x, float y, float yaw_deg, uint32_t hold) 
 }
 /* 一次到位接口：目标为世界坐标米和航向度，到位后结束本次导航。 */
 uint32_t ops_nav_move_to(float x, float y, float yaw_deg) {
-    return submit_absolute(x,y,yaw_deg,0U);
+    return submit_absolute(x,y,yaw_deg,0U,NAV_DEFAULT_SPEED_MPS,NAV_DEFAULT_TIMEOUT_MS);
+}
+uint32_t ops_nav_move_to_limited(float x,float y,float yaw,float speed,uint32_t timeout) {
+    if(!finite_float(speed) || speed<MIN_TRANSLATION_MPS || speed>NAV_DEFAULT_SPEED_MPS ||
+       timeout<NAV_MIN_DURATION_MS || timeout>NAV_MAX_DURATION_MS) return 0U;
+    return submit_absolute(x,y,yaw,0U,speed,timeout);
 }
 /* 持续保持接口：到位后保留固定目标，偏离后再次修正；故障或明确停止会解除保持。 */
 uint32_t ops_nav_hold_at(float x, float y, float yaw_deg) {
-    return submit_absolute(x,y,yaw_deg,1U);
+    return submit_absolute(x,y,yaw_deg,1U,NAV_DEFAULT_SPEED_MPS,NAV_DEFAULT_TIMEOUT_MS);
 }
 uint32_t ops_nav_debug_y10cm(void) {
     return ops_nav_hold_at(0.0f,NAV_MM_TO_M(NAV_DEBUG_Y_STEP_MM),g_ops_pose.yaw_deg);
