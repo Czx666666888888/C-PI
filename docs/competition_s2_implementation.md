@@ -12,7 +12,7 @@
 | 转场子状态机（Task04） | 执行参数表中的每个单轴点；只提交一次，等待OPS ack_id匹配且REACHED；跨区前库存可信、手空、收臂，禁止对角跨区 |
 | 工位动作子状态机（Task06） | HOME/PICK_RAW/STOW_A/B/C/TAKE_A/B/C/PLACE_C/PICK_C/PLACE_T/STACK_T/STOW；共用动作参数，不复制两批；初始HOME检查两轴零读数和6020角度，机械标记由操作员在驱动上电前对齐，不在蓝区先展开；其余动作退伸缩→升至安全层→工位角→车槽定距伸缩或外部零点XY→接触层→动作前复核→开闭夹爪→携物层→缩回→动作后复核 |
 | 可重复XY核心 | `visual_xy_runtime_start()`返回新ID，拒绝忙时重复；Task04唯一底盘X输出，Task06唯一ID6/6020输出；沿用两轴共同到位、200ms稳定、10秒期限；取消和ID匹配后由Task06释放210°视觉所有权，再显式提交工位角 |
-| `pi_link`/MAIN_Task | 保留115200 8N1 UART6 V1、长度/CRC/序号/年龄/心跳/TASK_ACK；二维码只在当前扫码会话接受新鲜完整15字节结果；比赛不启用自动QR重连或双击KEY切任务；BLOCK选预期颜色+窗口+目标连续性，不用blocks[0]。比赛空环放置在对应OPS槽位选唯一窗内圆心，释放对位后切回BLOCK进行物料确认 |
+| `pi_link`/MAIN_Task | 保留115200 8N1 UART6 V1、长度/CRC/序号/年龄/心跳/TASK_ACK；二维码只在当前扫码会话接受新鲜完整15字节结果；比赛不启用自动QR重连或双击KEY切任务；BLOCK选预期颜色+窗口+目标连续性，不用blocks[0]。比赛空环由 Task04 传入目标槽及已确认空槽掩码，三环按 dx 从小到大编号，部分视野结合 OPS 工位窗口、相对顺序、库存和当前锁定位置判断，释放对位后切回BLOCK进行物料确认 |
 | 显示任务 | 只读；完整15字节任务码两行16×32大字，统计大字与小字诊断轮播；字体毫米高度仍须现场测量 |
 
 Task04调用既有`ops_nav_step`后是唯一`chassis_set_target`调用入口。Task06调用既有6020 PID、X_V2轨迹和SG90驱动，ID5是升降、ID6是伸缩。位置/速度包独立校验并限制100ms新鲜度；反馈会话跨动作保存，失联后新包不能续跑。ID5使用新的比赛反馈快照，避免把历史Lift驱动的“曾收到反馈”当成新鲜位置；没有替换历史Lift驱动。总线命令复用现有调度器暂停保护，等待均由子状态推进，不调用阻塞升降测试函数。
@@ -44,12 +44,12 @@ N→J→RLINE→实际R后，第二批按黑/红/浅蓝等待各自有效、稳�
 | 实际执行命令 | 结果 |
 |---|---|
 | `python tools/test_competition.py` | 两个不同任务码、相同/不同工位航向均走到S2；130请求/57腿或143请求/63腿/7次J转向；抓12/放12。错误ID、重复结果、缺物料确认、第二批等待、失联锁定、夹爪持货、底件表不可信均停止推进。注入确认，不是物理仿真 |
-| `python tools/test_visual_xy.py` | 32场景＋4启动组合通过，包括非中环目标、同色手持件与底件分离，重复运行新ID、释放210°、候选选色/连续性、限速API，以及原CRC/旧序号/过期/失联停车 |
+| `python tools/test_visual_xy.py` | 33场景＋4启动组合通过，包括非中环目标、同色手持件与底件分离，重复运行新ID、释放210°、候选选色/连续性、限速API，以及原CRC/旧序号/过期/失联停车 |
 | `python tools/test_visual_y.py` | 44场景通过，原接口/反馈间断/释放/行程/超时等 |
 | `python tools/test_pi_uart6.py` | 11后端/协议场景＋4 USB隔离组合通过；UART6/OPS1分派、CRC/序号/年龄/断线不续跑 |
 | `python tools/check_firmware.py` | 80个源文件入口，无缺失；ARMCC5.06u7、DFP3.0.0未变 |
-| `./tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe` | 默认XY配置0 Errors / 6 Warnings，Code61412/RO1540/RW1380/ZI38892；`.local/keil-20261212-210939-088.log` |
-| `./.local/competition-enabled-build/tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe` | 隔离副本仅把比赛开关置1，0 Errors / 6 Warnings，Code74340/RO3872/RW1568/ZI46536；`.local/competition-enabled-build/.local/keil-20261212-210909-791.log` |
+| `./tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe` | 默认XY配置0 Errors / 6 Warnings，Code61932/RO1540/RW1384/ZI38896；`.local/keil-20261212-211708-865.log` |
+| `./.local/competition-enabled-build/tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe` | 隔离副本仅把比赛开关置1，0 Errors / 6 Warnings，Code74996/RO3872/RW1572/ZI46540；`.local/competition-enabled-build/.local/keil-20261212-211639-781.log` |
 | `git -c core.whitespace=cr-at-eol diff --check -- firmware tools docs README.md` | 无空白错误；沿用既有CRLF策略，不统一重写旧文件换行 |
 
 6项编译警告来自SG90头文件末尾缺换行（新模块引用使它多出现一次）、原CAN未引用函数及原底盘未引用变量；没有更换Pack、编译器或清理用户驱动参数。受限环境最初一次构建exit15且未产生日志，不计为成功；之后实际完成上述两次零错误构建。

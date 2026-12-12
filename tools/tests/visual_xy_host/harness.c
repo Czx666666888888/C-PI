@@ -83,6 +83,14 @@ static void verify_stopped(void) {
  for(unsigned i=0;i<70;i++)cycle(50,40,1);
  assert(vx==0 && !motor_signed_rpm10 && g_visual_xy.x_request==xr && g_visual_xy.y_request==yr);
 }
+static void ring_frames(int x0,int x1,int x2,unsigned n,int expected) {
+ pi_target_t t;
+ uint8_t p[]={0,0,0,n,x0,x0>>8,0,0,x1,x1>>8,0,0,x2,x2>>8,0,0};
+ for(unsigned i=0;i<7;i++) {tick+=60;hb();send_frame(7,p,4+4*n,0);}
+ pi_link_get_control_target(&t);
+ if(expected==999) assert(!t.valid);
+ else assert(t.valid && t.task==PI_TASK_RING && t.dx==expected);
+}
 int main(int argc,char **argv) {
  assert(argc==2);const char *mode=argv[1];
  if(!strcmp(mode,"limited_goal")) {
@@ -98,13 +106,42 @@ int main(int argc,char **argv) {
   id=ops_nav_move_to(.1f,0,0);assert(id && g_ops_goal.max_speed_mps==.5f && g_ops_goal.timeout_ms==20000);
   puts("limited_goal PASS");return 0;
  }
+ if(!strcmp(mode,"ring_order")) {
+  pi_filter_config_t filter={320,240,12};pi_link_configure_filter(&filter);hb();
+  assert(pi_link_request_task(PI_TASK_RING));pi_link_process();ack_task();
+  pi_selection_t s={1,0,-180,180,-80,80,24};
+  const int sorted[]={-100,5,110};
+  for(int slot=0;slot<3;slot++) {
+   pi_link_select_ring(&s,slot,7);
+   ring_frames(5,110,-100,3,sorted[slot]); /* all inside, centre is closest */
+   ring_frames(-100,5,110,3,sorted[slot]);
+  }
+  ring_frames(110,5,0,2,110); /* lost left; retain 3, not visible index 3 */
+  ring_frames(5,0,0,1,999); /* neighbour cannot inherit lock */
+  ring_frames(110,0,0,1,999);
+  pi_link_select_ring(&s,1,6);
+  ring_frames(5,110,0,2,999); /* partial row ambiguous in broad aperture */
+  s.min_dx=-40;s.max_dx=40;
+  pi_link_select_ring(&s,1,6);
+  ring_frames(110,5,0,2,5); /* occupied 1, visible 2/3 */
+  pi_link_select_ring(&s,2,6);
+  ring_frames(5,110,0,2,999); /* only window candidate is left of ring 3 */
+  pi_link_select_ring(&s,2,4);
+  ring_frames(5,0,0,1,5);
+  pi_link_select_ring(&s,0,6);
+  ring_frames(5,0,0,1,999); /* occupied */
+  pi_link_select_ring(&s,1,7);
+  ring_frames(5,5,110,3,999);
+  ring_frames(5,100,110,3,999); /* full row must never fall back to nearest */
+  puts("ring_order PASS");return 0;
+ }
  if(!strcmp(mode,"ring_station") || !strcmp(mode,"stack_station")) {
   int ring=!strcmp(mode,"ring_station");
   pi_filter_config_t filter={320,240,12};pi_link_configure_filter(&filter);hb();
   gimbal_PID_init();visual_y_align_init();visual_xy_test_init(tick);visual_xy_runtime_cancel();
   assert(pi_link_request_task(ring?PI_TASK_RING:PI_TASK_BLOCK));pi_link_process();ack_task();
   pi_selection_t choose={1,ring?0:5,-80,80,-80,80,24},hand={1,0,60,70,-10,10,0};
-  pi_link_select_station(&choose,ring?NULL:&hand);
+  if(ring) pi_link_select_ring(&choose,0,7);else pi_link_select_station(&choose,&hand);
   pi_target_t t;
   for(int i=0;i<8;i++) {
    tick+=60;hb();
@@ -115,7 +152,7 @@ int main(int argc,char **argv) {
   if(ring) {
    uint8_t p[]={0,0,0,2,30,0,20,0,40,0,20,0};send_frame(7,p,sizeof p,0);
    pi_link_get_control_target(&t);assert(!t.valid);
-   pi_link_select_station(&choose,NULL);
+   pi_link_select_ring(&choose,0,7);
    assert(visual_xy_runtime_start(tick));
    for(unsigned i=0;i<180 && g_visual_xy.state!=VISUAL_XY_RUNNING;i++) cycle(30,20,0);
    for(unsigned i=0;i<5;i++) cycle(30,20,0);

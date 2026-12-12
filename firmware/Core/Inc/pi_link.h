@@ -131,8 +131,9 @@ typedef struct {
     uint16_t continuity_px;
 } pi_selection_t;
 void pi_link_select_block(const pi_selection_t *selection);
-/* Competition only: color 0 selects a ring in a taught station aperture.
- * For stacking require a separate held block in the moving hand window. */
+/* For stacking require a separate held block in the moving hand window. */
 void pi_link_select_station(const pi_selection_t *selection,const pi_selection_t *hand);
+/* Zero-based physical slot, left to right. Empty bits are confirmed inventory. */
+void pi_link_select_ring(const pi_selection_t *selection,uint8_t slot,uint8_t empty_mask);
 uint8_t pi_link_heartbeat_online(void);
 #endif

@@ -588,47 +588,94 @@ static uint8_t utf8_next(const uint8_t *text, uint16_t length, uint16_t *at, uin
 static pi_selection_t competition_selection,competition_hand;
 static uint8_t competition_locked, competition_lost;
 static int16_t competition_dx, competition_dy;
+static uint8_t ring_slot,ring_empty;
+static uint16_t ring_radius;
 void pi_link_select_block(const pi_selection_t *selection) {
     pi_link_select_station(selection,NULL);
 }
 void pi_link_select_station(const pi_selection_t *selection,const pi_selection_t *hand) {
     taskENTER_CRITICAL();
+    ring_empty=0;
     if(hand) competition_hand=*hand;else competition_hand.enabled=0U;
     competition_selection=*selection;competition_locked=competition_lost=0U;
+    reset_filter();
+    taskEXIT_CRITICAL();
+}
+void pi_link_select_ring(const pi_selection_t *selection,uint8_t slot,uint8_t empty_mask) {
+    taskENTER_CRITICAL();
+    competition_selection=*selection;
+    competition_selection.color=0;
+    competition_hand.enabled=competition_locked=competition_lost=0;
+    ring_slot=slot;ring_empty=empty_mask;ring_radius=selection->continuity_px;
     reset_filter();
     taskEXIT_CRITICAL();
 }
 static uint8_t inside_selection(const pi_selection_t *s,int16_t x,int16_t y) {
     return (uint8_t)(x>=s->min_dx && x<=s->max_dx && y>=s->min_dy && y<=s->max_dy);
 }
-/* Called in the same critical section as the temporal filter. A lost lock
- * cannot bind another candidate until the scheduler explicitly reacquires. */
+/* The Pi orders observations by distance, not physical slot. Sort the whole
+ * row BEFORE cropping. Never renumber a partial row. The OPS station gate
+ * has already been checked by Task04 before starting this selection. */
+static uint8_t station_ring(pi_target_t *t) {
+    const pi_selection_t *s=&competition_selection;
+    pi_ring_t row[3];
+    uint8_t n=loc_scratch.ring_count,i,j,empty_count=0,before=0,match=3;
+    uint16_t radius=ring_radius;
+    if(!loc_scratch.valid || !n || n>3 || ring_slot>=3 || !(ring_empty&(1U<<ring_slot))) return 0;
+    for(i=0;i<3;i++) if(ring_empty&(1U<<i)) {
+        ++empty_count;
+        if(i<ring_slot) ++before;
+    }
+    for(i=0;i<n;i++) {
+        pi_ring_t p=loc_scratch.rings[i];
+        for(j=i;j && row[j-1].dx>p.dx;j--) row[j]=row[j-1];
+        row[j]=p;
+    }
+    for(i=1;i<n;i++) if(row[i].dx==row[i-1].dx) return 0;
+    if(n==3) {
+        /* Reject spurious triples using the legacy row geometry test. */
+        int32_t x=row[2].dx-row[0].dx,y=row[2].dy-row[0].dy;
+        int32_t u=row[1].dx-row[0].dx,v=row[1].dy-row[0].dy;
+        int32_t span=x*x+y*y,along=u*x+v*y,cross=x*v-y*u;
+        if(along<=span/8 || along>=7*span/8 || (int64_t)cross*cross>(int64_t)span*span/25) return 0;
+    }
+    for(i=0;i<n;i++) {
+        int32_t dx=row[i].dx-competition_dx,dy=row[i].dy-competition_dy;
+        if(!inside_selection(s,row[i].dx,row[i].dy)) continue;
+        if(competition_locked && dx*dx+dy*dy>(int64_t)radius*radius) continue;
+        if(n==3 && i!=ring_slot) continue;
+        if(match!=3) return 0; /* two plausible partial observations */
+        match=i;
+    }
+    if(match==3 || match>ring_slot || n-1-match>2-ring_slot) return 0;
+    /* If all remaining empty rings appear visible, their order must also
+     * agree. Inventory alone never authorizes an out-of-window candidate. */
+    if(n<3 && n==empty_count && match!=before) return 0;
+    for(i=0;i<n;i++) if(i!=match) {
+        uint16_t half=(uint16_t)((distance(row[i].dx,row[match].dx)-1U)/2U);
+        if(half<radius) radius=half;
+    }
+    if(!radius) return 0;
+    ring_radius=radius;
+    t->dx=row[match].dx;t->dy=row[match].dy;
+    return 1;
+}
+/* Selector and filter publish together. Lost locks require explicit reset. */
 static void select_station_target(pi_target_t *t) {
     const pi_selection_t *s=&competition_selection;
     uint8_t i,count=0,held=0,ring=(uint8_t)(t->task==PI_TASK_RING);
-    uint8_t n=ring?loc_scratch.ring_count:loc_scratch.block_count;
     if(competition_lost || ring!=(s->color==0U)) return;
-    for(i=0;loc_scratch.valid && i<n;i++) {
-        int16_t x,y;
-        int32_t dx,dy;
-        if(ring) {x=loc_scratch.rings[i].dx;y=loc_scratch.rings[i].dy;}
-        else {
-            const pi_block_t *b=&loc_scratch.blocks[i];
-            x=b->dx;y=b->dy;
-            if(competition_hand.enabled && inside_selection(&competition_hand,x,y)) {
-                if(b->color!=s->color) {count=2;break;}
-                ++held;continue;
-            }
-            if(b->color!=s->color) continue;
+    if(ring) count=station_ring(t);
+    else for(i=0;loc_scratch.valid && i<loc_scratch.block_count;i++) {
+        const pi_block_t *b=&loc_scratch.blocks[i];
+        int32_t dx=b->dx-competition_dx,dy=b->dy-competition_dy;
+        if(competition_hand.enabled && inside_selection(&competition_hand,b->dx,b->dy)) {
+            if(b->color!=s->color) {count=2;break;}
+            ++held;continue;
         }
-        if(!inside_selection(s,x,y)) continue;
-        dx=(int32_t)x-competition_dx;dy=(int32_t)y-competition_dy;
-        if(competition_locked && dx*dx+dy*dy>(int64_t)s->continuity_px*s->continuity_px) {
-            /* Two rings inside the station aperture invalidate slot identity. */
-            if(ring) {count=2;break;}
-            continue;
-        }
-        t->dx=x;t->dy=y;++count;
+        if(b->color!=s->color || !inside_selection(s,b->dx,b->dy)) continue;
+        if(competition_locked && dx*dx+dy*dy>(int64_t)s->continuity_px*s->continuity_px) continue;
+        t->dx=b->dx;t->dy=b->dy;++count;
     }
     if(count==1U && (!competition_hand.enabled || held==1U)) {
         competition_dx=t->dx;competition_dy=t->dy;competition_locked=1U;

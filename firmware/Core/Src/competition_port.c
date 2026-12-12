@@ -225,8 +225,15 @@ static void reset_selector(const mission_request_t *q) {
     competition_roi_t h=cfg()->poses[AP_STACK].post_hand;
     pi_selection_t hand={1,0,0,0,0,0,0};
     hand.min_dx=h.xmin;hand.max_dx=h.xmax;hand.min_dy=h.ymin;hand.max_dy=h.ymax;
-    s.color=ring_action(q->action)?0:q->color;
-    pi_link_select_station(&s,q->action==STACK_T?&hand:NULL);
+    if(ring_action(q->action)) {
+        const mission_stock_t *row=q->action==PLACE_C?g_mission.c:g_mission.bottom;
+        uint8_t i,empty_mask=0;
+        for(i=0;i<3;i++) if(row[i].known && !row[i].color) empty_mask|=(uint8_t)(1U<<i);
+        pi_link_select_ring(&s,q->slot,empty_mask);
+    } else {
+        s.color=q->color;
+        pi_link_select_station(&s,q->action==STACK_T?&hand:NULL);
+    }
     selector_set=1;source_stable=0;xy_wait_at=HAL_GetTick();
 }
 static void alignment_poll(uint32_t now) {
