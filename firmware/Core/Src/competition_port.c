@@ -24,6 +24,9 @@ typedef struct {
     float pos, rpm;
     uint32_t pos_tick,vel_tick,frames,epoch,errors;
     uint8_t pos_seen,vel_seen;
+#if CPI_ID6_POSITION_TEST
+    uint8_t pos_payload[5],vel_payload[3];
+#endif
 } axis_feedback_t;
 static volatile axis_feedback_t feedback[2]; /* motor5 lift, motor6 reach */
 static volatile mission_request_t arm_box;
@@ -64,9 +67,15 @@ void competition_can_feedback(CAN_HandleTypeDef *can,const CAN_RxHeaderTypeDef *
     if(h->DLC==7U && d[0]==0x36U && d[1]<=1U && d[6]==0x6BU) {
         mag=((uint32_t)d[2]<<24)|((uint32_t)d[3]<<16)|((uint32_t)d[4]<<8)|d[5];
         if(mag>0x7FFFFFFFU) {a->errors++;return;}
+#if CPI_ID6_POSITION_TEST
+        for(uint8_t i=0;i<5U;i++) a->pos_payload[i]=d[i+1U];
+#endif
         if(!a->pos_seen || now-a->pos_tick>=100U) a->epoch++;
         a->pos=(float)mag*(d[1]?-.1f:.1f);a->pos_tick=now;a->pos_seen=1U;a->frames++;
     } else if(h->DLC==5U && d[0]==0x35U && d[1]<=1U && d[4]==0x6BU) {
+#if CPI_ID6_POSITION_TEST
+        for(uint8_t i=0;i<3U;i++) a->vel_payload[i]=d[i+1U];
+#endif
         if(!a->vel_seen || now-a->vel_tick>=100U) a->epoch++;
         a->rpm=(float)(((uint16_t)d[2]<<8)|d[3])*(d[1]?-.1f:.1f);
         a->vel_tick=now;a->vel_seen=1U;
@@ -83,6 +92,8 @@ volatile uint32_t g_id6_stop;
 static uint32_t id6_started,id6_at,id6_query,id6_epoch,id6_drops,id6_stable_at;
 static uint8_t id6_stable;
 static void id6_fail(uint32_t error) {
+    g_id6_test.fault_stage=g_id6_test.state;
+    g_id6_test.tx_drop=(uint8_t)(g_chassis_can_tx_drop_count!=id6_drops);
     g_id6_test.error=error;
     g_id6_test.state=ID6_FAULT;
     X_V2_Stop_Now(6U,false);
@@ -107,6 +118,9 @@ void id6_test_poll(void) {
     taskENTER_CRITICAL();f=feedback[1];taskEXIT_CRITICAL();
     /* Sample time after the ISR snapshot, including any CAN mailbox wait. */
     now=HAL_GetTick();
+    g_id6_test.pos_seen=f.pos_seen;g_id6_test.vel_seen=f.vel_seen;
+    for(uint8_t i=0;i<5U;i++) g_id6_test.pos_payload[i]=f.pos_payload[i];
+    for(uint8_t i=0;i<3U;i++) g_id6_test.vel_payload[i]=f.vel_payload[i];
     g_id6_test.position_deg=f.pos;g_id6_test.rpm=f.rpm;g_id6_test.frames=f.frames;
     g_id6_test.elapsed_ms=now-id6_started;
     g_id6_test.fresh=(uint8_t)(f.pos_seen && f.vel_seen &&
@@ -143,18 +157,49 @@ void id6_test_poll(void) {
     }
     if(g_chassis_can_tx_drop_count!=id6_drops) id6_fail(2);
 }
+static const char *id6_reason(const id6_debug_t *d) {
+    switch(d->error) {
+    case 1: return "STOP REQUEST";
+    case 2: return d->tx_drop?"CAN TX DROP":"CAN REPLY ERROR";
+    case 4:
+        if(fabsf(d->position_deg)>2.0f)
+            return fabsf(d->rpm)>2.0f?"START POS+RPM HIGH":"START POS HIGH";
+        return "START RPM HIGH";
+    case 5: return "FEEDBACK GAP";
+    case 6: return "MOVE TIMEOUT";
+    case 7: return "HOLD LOST";
+    default:
+        if(!d->pos_seen && !d->vel_seen) return "NO ID6 FEEDBACK";
+        if(!d->pos_seen) return "NO POS 36";
+        if(!d->vel_seen) return "NO RPM 35";
+        if(d->error==3U) return "START RX TIMEOUT";
+        return d->fresh?"FEEDBACK OK":"STALE FEEDBACK";
+    }
+}
 void id6_format_oled(char rows[8][22]) {
     static const char *const names[]={"WAIT","ENABLE","MOVE","HOLD","FAULT"};
     id6_debug_t d;
     taskENTER_CRITICAL();d=g_id6_test;taskEXIT_CRITICAL();
-    snprintf(rows[0],22,"ID6 ONLY  %s",names[d.state]);
-    snprintf(rows[1],22,"GOAL %+6.1f deg",(double)d.target_deg);
-    snprintf(rows[2],22,"POS  %+6.1f deg",(double)d.position_deg);
-    snprintf(rows[3],22,"RPM  %+6.1f",(double)d.rpm);
-    snprintf(rows[4],22,"ERR %lu CMD %lu",(unsigned long)d.error,(unsigned long)d.commands);
-    snprintf(rows[5],22,"RX %lu",(unsigned long)d.frames);
-    snprintf(rows[6],22,"TIME %lu ms",(unsigned long)d.elapsed_ms);
-    snprintf(rows[7],22,"%s",d.state==ID6_FAULT?"FAULT LATCHED":d.fresh?"FEEDBACK OK":"WAIT FEEDBACK");
+    if(d.state==ID6_FAULT)
+        snprintf(rows[0],22,"ID6 %s>FAULT ERR%u",names[d.fault_stage],(unsigned)d.error);
+    else snprintf(rows[0],22,"ID6 %s",names[d.state]);
+    snprintf(rows[1],22,"%s",id6_reason(&d));
+    if(d.pos_seen) snprintf(rows[2],22,"POS %+.1f deg",(double)d.position_deg);
+    else snprintf(rows[2],22,"POS --");
+    if(d.vel_seen) snprintf(rows[3],22,"RPM %+.1f",(double)d.rpm);
+    else snprintf(rows[3],22,"RPM --");
+    snprintf(rows[4],22,"CMD%u RX%lu",(unsigned)d.commands,(unsigned long)d.frames);
+    if(d.error==4U) {
+        /* Freeze the exact accepted sign and magnitude bytes before STOP. */
+        snprintf(rows[5],22,"MAX ABS 2deg 2rpm");
+        snprintf(rows[6],22,"36 %02X %02X%02X%02X%02X 6B",d.pos_payload[0],
+                 d.pos_payload[1],d.pos_payload[2],d.pos_payload[3],d.pos_payload[4]);
+        snprintf(rows[7],22,"35 %02X %02X%02X 6B",d.vel_payload[0],d.vel_payload[1],d.vel_payload[2]);
+    } else {
+        snprintf(rows[5],22,"GOAL %+.1f deg",(double)d.target_deg);
+        snprintf(rows[6],22,"TIME %lu ms",(unsigned long)d.elapsed_ms);
+        snprintf(rows[7],22,"%s",d.state==ID6_FAULT?"FAULT LATCHED":"ID6 ONLY");
+    }
 }
 #endif
 static uint8_t task_active(uint8_t task) {

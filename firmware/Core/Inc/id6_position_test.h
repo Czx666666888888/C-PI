@@ -6,7 +6,9 @@ typedef struct {
     id6_state_t state;
     float target_deg,position_deg,rpm;
     uint32_t error,frames,commands,elapsed_ms;
-    uint8_t fresh;
+    id6_state_t fault_stage;
+    uint8_t fresh,pos_seen,vel_seen,tx_drop;
+    uint8_t pos_payload[5],vel_payload[3];
 } id6_debug_t;
 extern volatile id6_debug_t g_id6_test;
 extern volatile uint32_t g_id6_stop;

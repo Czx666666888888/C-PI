@@ -36,6 +36,6 @@ actual += port[port.index('void competition_can_feedback'):port.index('static ui
 exe = out/'id6.exe'
 subprocess.run(cmd+['-I',str(xv/'Inc'),'-std=c99',str(root/'tools/tests/id6_host.c'),
                     str(xv/'Src/X_V2.c'),'-lm','-o',str(exe)],check=True)
-for mode in ('hold','no_rx','loss','wrong_start','tx_drop','timeout','stop','drift','wrap'):
+for mode in ('hold','no_rx','loss','wrong_start','rpm','both','after_enable','tx_drop','timeout','stop','drift','wrap'):
     subprocess.run([str(exe),mode],check=True)
-print('PASS: ID6 isolated boot, +360 X_V2 frame, hold and fault latches; hardware UNVERIFIED')
+print('PASS: ID6 isolated boot, configured X_V2 frame, OLED fault snapshots, hold and fault latches; hardware UNVERIFIED')
