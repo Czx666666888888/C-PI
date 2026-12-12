@@ -393,7 +393,12 @@ void StartDefaultTask(void const * argument)
       if (g_visual_y.state != VISUAL_Y_IDLE) {
 #if CPI_VISUAL_XY_TEST
         snprintf(pi_rows[4],22,"dx:%+d dy:%+d",(int)g_visual_xy.dx,(int)g_visual_xy.dy);
-        snprintf(pi_rows[5],22,"ID6:%+.1f RPM",(double)g_visual_y.motor_rpm);
+        if(g_visual_y.feedback_seen &&
+           (uint32_t)(HAL_GetTick()-g_visual_y.feedback_tick)<CPI_VISUAL_Y_MOTOR_TIMEOUT_MS)
+          snprintf(pi_rows[5],22,"CMD:%+.1f FB:%+.1f",(double)g_visual_y.motor_rpm,
+                   (double)g_visual_y.feedback_rpm);
+        else
+          snprintf(pi_rows[5],22,"CMD:%+.1f FB:--",(double)g_visual_y.motor_rpm);
         if(g_visual_y.zero_valid) {
           snprintf(pi_rows[6],22,"ZERO %+.1f deg",(double)g_visual_y.zero_deg);
           snprintf(pi_rows[7],22,"REL %+.1f deg",(double)g_visual_y.relative_deg);

@@ -206,7 +206,11 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
     } else if(!target.valid || target.source_type!=7U || target.color!=binding.color) {
         finish(VISUAL_XY_FAULT,8U);return;
     }
-    if(g_visual_xy.elapsed_ms>=CPI_VISUAL_Y_TIMEOUT_MS) { finish(VISUAL_XY_TIMEOUT,9U);return; }
+    /* The KEY test ends on stable alignment or a stop/fault. Runtime jobs
+     * retain their original deadline. Preparation is separately bounded. */
+    if(g_visual_xy.runtime_request && g_visual_xy.elapsed_ms>=CPI_VISUAL_Y_TIMEOUT_MS) {
+        finish(VISUAL_XY_TIMEOUT,9U);return;
+    }
     if(g_visual_y_command.request_id!=g_visual_xy.y_request) { finish(VISUAL_XY_STOPPED,10U);return; }
     if(g_visual_y.ack_id!=g_visual_xy.y_request) return;
     if(g_visual_y.state!=VISUAL_Y_WAIT_HOLD && g_visual_y.state!=VISUAL_Y_ALIGNING &&

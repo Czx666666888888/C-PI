@@ -15,6 +15,9 @@ typedef struct {
     uint32_t state, ack_id, elapsed_ms, position_errors;
     int16_t dy;
     float motor_rpm, motor_offset_deg, motor_total_deg;
+    float feedback_rpm;
+    uint32_t feedback_tick;
+    uint8_t feedback_seen;
     uint8_t hold_owned, motor_feedback_valid, hold_ready, y_busy, zero_valid;
     float zero_deg, relative_deg;
     uint32_t service_tick;

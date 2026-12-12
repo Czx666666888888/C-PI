@@ -213,6 +213,9 @@ uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage)
     }
     gm_valid=gm6020_get_feedback(&gm,&current_gm_epoch);
     motor_valid=motor_snapshot(&pos,&epoch,&frames,&speed);
+    g_visual_y.feedback_rpm=speed.rpm;
+    g_visual_y.feedback_tick=speed.vel_at;
+    g_visual_y.feedback_seen=speed.seen;
     if(continuous && owned && active()) {
         motor_valid=(uint8_t)(motor_valid && speed.seen &&
            HAL_GetTick()-speed.vel_at<CPI_VISUAL_Y_MOTOR_TIMEOUT_MS &&
@@ -281,7 +284,9 @@ uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage)
        !pi_link_heartbeat_online() || g_pi_rx_errors!=pi_errors) {
         finish(VISUAL_Y_TARGET_LOST);return 1U;
     }
-    if(g_visual_y.elapsed_ms>=CPI_VISUAL_Y_TIMEOUT_MS) { finish(VISUAL_Y_TIMEOUT);return 1U; }
+    if(!(continuous && g_visual_y_supervised) && g_visual_y.elapsed_ms>=CPI_VISUAL_Y_TIMEOUT_MS) {
+        finish(VISUAL_Y_TIMEOUT);return 1U;
+    }
     /* Alternate XY queries across Task06 cycles. Never burst to catch up.
      * Standalone Y only reads position. Competition owns its own polling. */
     if(!(continuous && CPI_COMPETITION_ENABLE) &&

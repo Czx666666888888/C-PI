@@ -434,9 +434,36 @@ int main(int argc,char **argv) {
   assert(pi_link_request_task(PI_TASK_RING));cycle(50,40,1);assert(terminal());wire_pi=0;verify_stopped();
  } else if(!strcmp(mode,"stop")) {
   g_visual_xy_stop=1;cycle(50,40,1);assert(g_visual_xy.state==VISUAL_XY_STOPPED);verify_stopped();
- } else if(!strcmp(mode,"timeout")) {
-  for(unsigned i=0;i<1002 && !terminal();i++)cycle(50,40,1);
-  assert(terminal());verify_stopped();
+ } else if(!strcmp(mode,"long_xy") || !strcmp(mode,"long_loss")) {
+  for(unsigned i=0;i<1200;i++)cycle(50,40,1);
+  assert(!terminal() && vx>0 && !motor_signed_rpm10);
+  for(unsigned i=0;i<90;i++)cycle(0,-13,1);
+  assert(!terminal() && !vx && motor_signed_rpm10<0);
+  rpm10=26;
+  for(unsigned i=0;i<1100;i++) {
+   motor_pos-=1;
+   cycle(0,-13,1);
+  }
+  assert(!terminal() && motor_signed_rpm10<0 && fabsf(g_visual_y.feedback_rpm-2.6f)<.01f);
+  if(!strcmp(mode,"long_loss")) {
+   wire_speed=0;
+   for(unsigned i=0;i<15;i++)cycle(0,-13,1);
+   assert(g_visual_xy.reason==108);wire_speed=1;
+  } else {
+   for(unsigned i=0;i<30;i++)cycle(0,-9,1);
+   assert(!motor_signed_rpm10 && !terminal()); /* wait for actual stop */
+   rpm10=0;
+   for(unsigned i=0;i<100 && !terminal();i++)cycle(0,-9,1);
+   assert(g_visual_xy.state==VISUAL_XY_REACHED);
+  }
+  verify_stopped();
+ } else if(!strcmp(mode,"runtime_timeout")) {
+  for(unsigned i=0;i<130 && !terminal();i++)cycle(0,0,1);
+  assert(g_visual_xy.state==VISUAL_XY_REACHED);visual_y_align_release();
+  assert(visual_xy_runtime_start(tick));
+  for(unsigned i=0;i<1150 && !terminal();i++)cycle(50,40,1);
+  assert(g_visual_xy.state==VISUAL_XY_TIMEOUT && g_visual_xy.reason==9U);
+  verify_stopped();
  } else if(!strcmp(mode,"crc") || !strcmp(mode,"sequence") || !strcmp(mode,"age")) {
   wire_pi=0;
   for(unsigned i=0;i<45;i++) {
