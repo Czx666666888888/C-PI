@@ -6,7 +6,7 @@
 #ifndef CPI_ID6_POSITION_TEST
 #define CPI_ID6_POSITION_TEST 1
 #endif
-#define CPI_ID6_TARGET_DEG 360.0f /* signed motor degrees from the power-on mark */
+#define CPI_ID6_TARGET_DEG 720.0f /* signed motor degrees relative to stationary KEY start */
 #ifndef CPI_COMPETITION_ENABLE
 #define CPI_COMPETITION_ENABLE 0
 #endif

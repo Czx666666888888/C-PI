@@ -91,6 +91,7 @@ volatile id6_debug_t g_id6_test;
 volatile uint32_t g_id6_stop;
 static uint32_t id6_started,id6_at,id6_query,id6_epoch,id6_drops,id6_stable_at;
 static uint8_t id6_stable;
+static float id6_enable_pos;
 static void id6_fail(uint32_t error) {
     g_id6_test.fault_stage=g_id6_test.state;
     g_id6_test.tx_drop=(uint8_t)(g_chassis_can_tx_drop_count!=id6_drops);
@@ -130,22 +131,27 @@ void id6_test_poll(void) {
         if(now-id6_started>=CPI_VISUAL_Y_TIMEOUT_MS) {id6_fail(3);return;}
         if(!g_id6_test.fresh || (int32_t)(f.pos_tick-id6_started)<=0 ||
            (int32_t)(f.vel_tick-id6_started)<=0) return;
-        if(fabsf(f.pos)>2.0f || fabsf(f.rpm)>2.0f) {id6_fail(4);return;}
+        if(fabsf(f.rpm)>2.0f) {id6_fail(4);return;}
+        id6_enable_pos=f.pos;
         id6_epoch=f.epoch;
         X_V2_En_Control(6U,true,false);
         id6_at=HAL_GetTick();g_id6_test.state=ID6_ENABLE;
     } else if(!g_id6_test.fresh || f.epoch!=id6_epoch) {
         id6_fail(5);return;
     } else if(g_id6_test.state==ID6_ENABLE) {
-        float delta=CPI_ID6_TARGET_DEG-f.pos;
-        if(fabsf(f.pos)>2.0f || fabsf(f.rpm)>2.0f) {id6_fail(4);return;}
-        if(now-id6_at<200U || (int32_t)(f.pos_tick-id6_at)<=0 || (int32_t)(f.vel_tick-id6_at)<=0) return;
+        float delta=g_id6_test.target_deg;
+        if(fabsf(f.pos-id6_enable_pos)>2.0f || fabsf(f.rpm)>2.0f) {id6_fail(4);return;}
+        /* Require both samples to span the settling interval. Latch once,
+         * without changing the drive's own position counter. */
+        if((int32_t)(f.pos_tick-id6_at)<200 || (int32_t)(f.vel_tick-id6_at)<200) return;
+        g_id6_test.zero_deg=f.pos;
+        g_id6_test.zero_valid=1U;
         /* raf=2: relative to actual feedback. Do not resend on HOLD or drift. */
         X_V2_Traj_Pos_Control(6U,delta<0?1U:0U,CPI_VISUAL_Y_ACC_RPMPS,CPI_VISUAL_Y_ACC_RPMPS,
                               CPI_VISUAL_Y_MAX_RPM,fabsf(delta),2U,false);
         g_id6_test.commands++;id6_at=HAL_GetTick();g_id6_test.state=ID6_MOVE;
     } else {
-        if(fabsf(f.pos-CPI_ID6_TARGET_DEG)<=2.0f && fabsf(f.rpm)<=2.0f &&
+        if(fabsf((f.pos-g_id6_test.zero_deg)-g_id6_test.target_deg)<=2.0f && fabsf(f.rpm)<=2.0f &&
            (int32_t)(f.pos_tick-id6_at)>0 && (int32_t)(f.vel_tick-id6_at)>0) {
             if(!id6_stable) {id6_stable=1;id6_stable_at=now;}
             if(now-id6_stable_at>=200U) g_id6_test.state=ID6_HOLD;
@@ -162,9 +168,8 @@ static const char *id6_reason(const id6_debug_t *d) {
     case 1: return "STOP REQUEST";
     case 2: return d->tx_drop?"CAN TX DROP":"CAN REPLY ERROR";
     case 4:
-        if(fabsf(d->position_deg)>2.0f)
-            return fabsf(d->rpm)>2.0f?"START POS+RPM HIGH":"START POS HIGH";
-        return "START RPM HIGH";
+        if(fabsf(d->rpm)>2.0f) return "START RPM HIGH";
+        return "ENABLE POS DRIFT";
     case 5: return "FEEDBACK GAP";
     case 6: return "MOVE TIMEOUT";
     case 7: return "HOLD LOST";
@@ -191,14 +196,19 @@ void id6_format_oled(char rows[8][22]) {
     snprintf(rows[4],22,"CMD%u RX%lu",(unsigned)d.commands,(unsigned long)d.frames);
     if(d.error==4U) {
         /* Freeze the exact accepted sign and magnitude bytes before STOP. */
-        snprintf(rows[5],22,"MAX ABS 2deg 2rpm");
+        snprintf(rows[5],22,"DRIFT 2deg RPM 2");
         snprintf(rows[6],22,"36 %02X %02X%02X%02X%02X 6B",d.pos_payload[0],
                  d.pos_payload[1],d.pos_payload[2],d.pos_payload[3],d.pos_payload[4]);
         snprintf(rows[7],22,"35 %02X %02X%02X 6B",d.vel_payload[0],d.vel_payload[1],d.vel_payload[2]);
     } else {
         snprintf(rows[5],22,"GOAL %+.1f deg",(double)d.target_deg);
-        snprintf(rows[6],22,"TIME %lu ms",(unsigned long)d.elapsed_ms);
-        snprintf(rows[7],22,"%s",d.state==ID6_FAULT?"FAULT LATCHED":"ID6 ONLY");
+        if(d.zero_valid) {
+            snprintf(rows[6],22,"ZERO %+.1f deg",(double)d.zero_deg);
+            snprintf(rows[7],22,"REL %+.1f deg",(double)(d.position_deg-d.zero_deg));
+        } else {
+            snprintf(rows[6],22,"TIME %lu ms",(unsigned long)d.elapsed_ms);
+            snprintf(rows[7],22,"ZERO --");
+        }
     }
 }
 #endif

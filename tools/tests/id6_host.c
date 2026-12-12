@@ -12,7 +12,8 @@
 #define taskEXIT_CRITICAL()
 typedef struct {int Instance;} CAN_HandleTypeDef;
 typedef struct {unsigned IDE,RTR,ExtId,DLC;} CAN_RxHeaderTypeDef;
-static unsigned tick, g_chassis_can_tx_drop_count,enable,moves,stops,pos;
+static unsigned tick, g_chassis_can_tx_drop_count,enable,moves,stops;
+static int pos;
 #define GOAL ((unsigned)(fabsf(CPI_ID6_TARGET_DEG)*10.0f))
 static unsigned speed;
 static int rx=1;
@@ -21,7 +22,8 @@ static unsigned HAL_GetTick(void) {return tick;}
 void can_SendCmd(volatile uint8_t *p,uint8_t len) {
     CAN_HandleTypeDef bus={CAN1};
     CAN_RxHeaderTypeDef h={CAN_ID_EXT,CAN_RTR_DATA,0x600,7};
-    uint8_t data[8]={0x36,(pos==GOAL && CPI_ID6_TARGET_DEG<0),pos>>24,pos>>16,pos>>8,pos,0x6B};
+    unsigned mag=pos<0?-pos:pos;
+    uint8_t data[8]={0x36,pos<0,mag>>24,mag>>16,mag>>8,mag,0x6B};
     assert(p[0]==6 && p[len-1]==0x6B);
     switch(p[1]) {
     case 0x36:case 0x35:
@@ -44,9 +46,11 @@ int main(int argc,char **argv) {
     assert(argc==2);
     if(mode("wrap")) tick=0xffffff80U;
     if(mode("no_rx")) rx=0;
-    int bad_start=mode("wrong_start") || mode("rpm") || mode("both") || mode("after_enable");
+    int bad_start=mode("rpm") || mode("both") || mode("after_enable");
     char rows[8][22];
-    if(mode("wrong_start") || mode("both")) pos=3600;
+    if(mode("positive") || mode("both")) pos=3600;
+    if(mode("negative") || mode("absolute")) pos=-2423;
+    int origin=pos, target=origin+(int)(CPI_ID6_TARGET_DEG*10.0f);
     if(mode("rpm") || mode("both")) speed=21;
     id6_test_init();
     for(int i=0;i<1400;i++) {
@@ -55,9 +59,10 @@ int main(int argc,char **argv) {
             if(mode("loss")) rx=0;
             else if(mode("tx_drop")) g_chassis_can_tx_drop_count++;
             else if(mode("stop")) g_id6_stop=1;
-            else if(!mode("timeout")) pos=GOAL;
+            else if(mode("absolute")) pos=target-origin;
+            else if(!mode("timeout")) pos=target;
         }
-        if(mode("drift") && g_id6_test.state==ID6_HOLD) pos=GOAL+600;
+        if(mode("drift") && g_id6_test.state==ID6_HOLD) pos=target+600;
         id6_test_poll();tick+=10;
     }
     id6_format_oled(rows);
@@ -65,17 +70,25 @@ int main(int argc,char **argv) {
     if(mode("no_rx")) assert(!strcmp(rows[2],"POS --") && !strcmp(rows[3],"RPM --"));
     if(bad_start) {
         assert(!strcmp(rows[0],mode("after_enable")?"ID6 ENABLE>FAULT ERR4":"ID6 WAIT>FAULT ERR4"));
-        assert(!strcmp(rows[1],mode("both")?"START POS+RPM HIGH":mode("rpm")?"START RPM HIGH":"START POS HIGH"));
+        assert(!strcmp(rows[1],mode("after_enable")?"ENABLE POS DRIFT":"START RPM HIGH"));
         assert(strstr(rows[4],"CMD0 RX"));
         if(pos) assert(!strcmp(rows[6],"36 00 00000E10 6B"));
         if(speed) assert(!strcmp(rows[7],"35 01 0015 6B") && !strcmp(rows[3],"RPM -2.1"));
     }
     assert(moves==(!mode("no_rx") && !bad_start));
-    if(mode("hold") || mode("wrap")) assert(g_id6_test.state==ID6_HOLD && !stops && pos==GOAL);
+    if(mode("hold") || mode("wrap") || mode("negative") || mode("positive")) {
+        assert(g_id6_test.state==ID6_HOLD && !stops && pos==target);
+        assert(g_id6_test.zero_valid && fabsf(g_id6_test.zero_deg-origin/10.f)<0.01f);
+        if(mode("negative") && CPI_ID6_TARGET_DEG==720.f) {
+            assert(!strcmp(rows[2],"POS +477.7 deg") && !strcmp(rows[6],"ZERO -242.3 deg"));
+            assert(!strcmp(rows[7],"REL +720.0 deg"));
+            puts("PASS: -242.3 + 720.0 -> +477.7, CMD1 HOLD");
+        }
+    }
     else {
         assert(stops==1 && g_id6_test.state==ID6_FAULT);
         assert(g_id6_test.error==(mode("no_rx")?3:bad_start?4:mode("loss")?5:
-                mode("tx_drop")?2:mode("timeout")?6:mode("drift")?7:1));
+                mode("tx_drop")?2:(mode("timeout") || mode("absolute"))?6:mode("drift")?7:1));
         rx=1;pos=0;id6_test_poll();assert(g_id6_test.state==ID6_FAULT);
     }
     return 0;
