@@ -27,6 +27,7 @@ uint32_t visual_y_align_start(void);
 uint32_t visual_y_align_start_continuous(void); /* Joint coordinator only. */
 uint8_t visual_y_align_is_ready(void);
 extern volatile uint8_t g_visual_y_motion_gate; /* Joint coordinator: 0 waits with 6020 hold. */
+extern volatile uint8_t g_visual_y_supervised, g_visual_y_expected_color;
 uint32_t visual_y_align_stop(void); /* Stop ID6; retain healthy 6020 hold at 210deg. */
 extern volatile uint32_t g_visual_y_trigger, g_visual_y_request_id; /* 1=start, 2=stop, auto-cleared */
 /* StartTask06 ONLY. No other task may call step/release or write motor6.

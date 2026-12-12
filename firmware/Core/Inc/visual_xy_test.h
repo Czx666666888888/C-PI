@@ -8,7 +8,12 @@ typedef enum {
 typedef enum {
     VISUAL_XY_PI_OK=0, VISUAL_XY_PI_REJECTED, VISUAL_XY_PI_ACK_TIMEOUT, VISUAL_XY_PI_COMM_LOST
 } visual_xy_pi_fault_t;
+typedef enum {
+    XY_TRACK_OK=0, XY_VISION_TIMEOUT, XY_TARGET_LOST, XY_COLOR_CHANGED, XY_TASK_CHANGED
+} visual_xy_loss_t;
 typedef struct {
+    uint32_t loss_ms;
+    uint8_t loss, recovery_frames;
     uint32_t state, reason, service_tick, elapsed_ms, x_request, y_request;
     int16_t dx, dy;
     uint32_t wait_flags; /* PI HB=1, task ACK=2, target=4, chassis=8, OPS=16, GM=32, Y task=64. */

@@ -279,11 +279,17 @@ int main(int argc,char **argv) {
   assert(g_visual_xy.state==VISUAL_XY_WAIT_LINK && !vx && !speed_calls && gm_voltage>0);
   assert(!(g_visual_xy.wait_flags&16U) && (g_visual_xy.wait_flags&1U));return 0;
  }
- if(!strcmp(mode,"hold_first")) {
+ if(!strcmp(mode,"hold_first") || !strcmp(mode,"wait_hold")) {
   pi_filter_config_t cfg={320,240,12};pi_link_configure_filter(&cfg);gimbal_PID_init();
   visual_y_align_init();visual_xy_test_init(tick);gm_raw=4000;
   for(unsigned i=0;i<80;i++)cycle(50,40,1);
   assert(g_visual_xy.state==VISUAL_XY_WAIT_HOLD && !g_visual_xy.x_request && !vx && !speed_calls);
+  if(!strcmp(mode,"wait_hold")) {
+   const uint8_t p[4]={0};wire_pi=0;
+   for(unsigned i=0;i<30;i++){hb();send_frame(7,p,4,0);cycle(50,40,1);}
+   assert(g_visual_xy.loss==XY_TARGET_LOST && !vx && !speed_calls && gm_voltage>0);
+   wire_pi=1;
+  }
   gm_raw=4779;
   for(unsigned i=0;i<19;i++)cycle(50,40,1);
   assert(!vx && !g_visual_xy.x_request);
@@ -293,7 +299,9 @@ int main(int argc,char **argv) {
  }
  if(!strcmp(mode,"x_first"))motor_pos=-2423;
  if(!strcmp(mode,"tick_wrap"))tick=UINT32_MAX-300;
+ if(!strcmp(mode,"wait_wrap"))tick=UINT32_MAX-1800;
  setup_xy();
+ if(!strcmp(mode,"wait_wrap"))while(tick<UINT32_MAX-50)cycle(50,40,1);
  if(!strcmp(mode,"complete") || !strcmp(mode,"tick_wrap")) {
   for(unsigned i=0;i<180 && !terminal();i++)cycle(0,0,1);
   assert(g_visual_xy.state==VISUAL_XY_REACHED);verify_stopped();
@@ -354,12 +362,50 @@ int main(int argc,char **argv) {
  } else if(!strcmp(mode,"usb_loss")) {
   usb=0;pi_link_disconnect_isr();pi_link_process();cycle(50,40,1);assert(terminal());
   assert(g_visual_xy.pi_fault==VISUAL_XY_PI_COMM_LOST);usb=1;verify_stopped();
- } else if(!strcmp(mode,"target_loss")) {
-  const uint8_t p[4]={0};send_frame(7,p,4,0);wire_pi=0;cycle(50,40,1);assert(terminal());
-  assert(g_visual_xy.pi_fault==VISUAL_XY_PI_OK);wire_pi=1;verify_stopped();
+ } else if(!strcmp(mode,"target_loss") || !strcmp(mode,"recover_x") || !strcmp(mode,"recover_y") ||
+           !strcmp(mode,"wait_disconnect") || !strcmp(mode,"wait_ops_loss") || !strcmp(mode,"wait_wrap")) {
+  const uint8_t p[4]={0};char rows[4][22];
+  int y=!strcmp(mode,"recover_y");
+  if(y) {for(unsigned i=0;i<75;i++)cycle(0,40,1);assert(motor_signed_rpm10>0);}
+  float zero=g_visual_y.zero_deg;
+  unsigned x_id=g_visual_xy.x_request,y_id=g_visual_xy.y_request;
+  wire_pi=0;
+  for(unsigned i=0;i<200;i++) {
+   hb();send_frame(7,p,4,0);cycle(50,40,1);
+   assert(!terminal() && !vx && !vy && !wz && !motor_signed_rpm10 && !g_visual_y_motion_gate);
+   assert(g_visual_xy.loss==XY_TARGET_LOST && g_visual_xy.loss_ms==i*10);
+   if(strcmp(mode,"target_loss") && i==10)break;
+  }
+  assert(visual_xy_test_format_pi_fault(rows) && !strcmp(rows[0],"TARGET LOST"));
+  if(!strcmp(mode,"target_loss")) {
+   wire_pi=1;cycle(50,40,1);assert(g_visual_xy.reason==8 && g_visual_xy.loss_ms==2000);verify_stopped();
+  } else if(!strcmp(mode,"wait_disconnect")) {
+   pi_link_disconnect_isr();pi_link_process();cycle(50,40,1);
+   assert(terminal() && g_visual_xy.pi_fault==VISUAL_XY_PI_COMM_LOST);wire_pi=1;verify_stopped();
+  } else if(!strcmp(mode,"wait_ops_loss")) {
+   wire_ops=0;for(unsigned i=0;i<17;i++){hb();cycle(50,40,1);}
+   assert(terminal() && g_visual_xy.reason==7);wire_ops=wire_pi=1;verify_stopped();
+  } else {
+   wire_pi=1;
+   for(unsigned i=0;i<60 && !g_visual_xy.recovery_frames;i++)cycle(y?0:50,40,1);
+   assert(g_visual_xy.recovery_frames==1 && !vx && !motor_signed_rpm10);
+   wire_pi=0;
+   for(unsigned i=0;i<5;i++){hb();cycle(50,40,1);assert(g_visual_xy.recovery_frames==1 && !vx && !motor_signed_rpm10);}
+   wire_pi=1;cycle(y?0:50,40,1);assert(g_visual_xy.recovery_frames==2 && !vx && !motor_signed_rpm10);
+   /* A second gap cancels the streak without granting a new 2 s window. */
+   unsigned before=g_visual_xy.loss_ms;
+   wire_pi=0;hb();send_frame(7,p,4,0);cycle(50,40,1);
+   assert(!g_visual_xy.recovery_frames && g_visual_xy.loss_ms==before+10 && !vx && !motor_signed_rpm10);
+   wire_pi=1;
+   for(unsigned i=0;i<75;i++)cycle(y?0:50,40,1);
+   assert(!terminal() && !g_visual_xy.loss && (y?motor_signed_rpm10>0:vx>0));
+   assert(task_count==1 && x_id==g_visual_xy.x_request && y_id==g_visual_xy.y_request && zero==g_visual_y.zero_deg);
+  }
  } else if(!strcmp(mode,"color")) {
-  for(unsigned i=0;i<4;i++)cycle(50,40,3);
-  assert(terminal());verify_stopped();
+  char rows[4][22];
+  for(unsigned i=0;i<200;i++){cycle(50,40,3);assert(!terminal() && !vx && !motor_signed_rpm10);}
+  assert(visual_xy_test_format_pi_fault(rows) && !strcmp(rows[0],"COLOR CHANGED"));
+  cycle(50,40,3);assert(terminal());verify_stopped();
  } else if(!strcmp(mode,"task")) {
   assert(pi_link_request_task(PI_TASK_RING));cycle(50,40,1);assert(terminal());wire_pi=0;verify_stopped();
  } else if(!strcmp(mode,"stop")) {
@@ -377,7 +423,9 @@ int main(int argc,char **argv) {
    else {old[0]=0xf4;old[1]=1;send_frame(7,old,9,0);} /* stale age 500ms */
    cycle(50,40,1);
   }
-  assert(terminal());wire_pi=1;verify_stopped();
+  assert(!terminal() && !vx && !motor_signed_rpm10 && g_visual_xy.loss==XY_VISION_TIMEOUT);
+  for(unsigned i=0;i<201;i++){hb();cycle(50,40,1);}
+  assert(terminal() && g_visual_xy.reason==8);wire_pi=1;verify_stopped();
  } else if(!strcmp(mode,"y_watchdog")) {
   tick+=50;gm_frame();pos_frame();hb();visual(50,40,1,0);pose_frame();ops_nav_receive_pose(tick);
   visual_xy_test_poll(tick,1);assert(terminal());verify_stopped();

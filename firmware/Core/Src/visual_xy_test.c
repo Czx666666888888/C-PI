@@ -4,6 +4,7 @@
 #include "ops_navigation.h"
 #include "pi_link.h"
 #include "bsp_can.h"
+#include "stm32f4xx_hal.h"
 #include <stdio.h>
 
 volatile visual_xy_debug_t g_visual_xy;
@@ -11,6 +12,7 @@ volatile uint32_t g_visual_xy_stop;
 static uint32_t armed_at, started, pose_at, pose_frames, settled_at;
 static uint8_t task_requested, pose_settling, settling;
 static pi_target_t binding;
+static uint32_t loss_at, last_publication, bound_rx_errors;
 static uint8_t enabled,xy_task;
 static uint32_t runtime_id;
 static uint8_t running(void) {
@@ -24,6 +26,16 @@ static void latch_pi_fault(visual_xy_pi_fault_t fault, const pi_task_info_t *tas
 }
 uint8_t visual_xy_test_format_pi_fault(char rows[4][22]) {
     uint8_t fault=g_visual_xy.pi_fault;
+    if(fault==VISUAL_XY_PI_OK && g_visual_xy.loss) {
+        uint8_t loss=g_visual_xy.loss;
+        snprintf(rows[0],22,"%s",loss==XY_VISION_TIMEOUT?"VISION TIMEOUT":
+                 loss==XY_COLOR_CHANGED?"COLOR CHANGED":loss==XY_TASK_CHANGED?"TASK CHANGED":"TARGET LOST");
+        snprintf(rows[1],22,"%s %lu ms",running()?"WAIT":"STOP",(unsigned long)g_visual_xy.loss_ms);
+        snprintf(rows[2],22,"GOOD %u/%u",(unsigned)g_visual_xy.recovery_frames,
+                 (unsigned)CPI_VISUAL_XY_RECOVERY_FRAMES);
+        snprintf(rows[3],22,"LAST dx:%+d dy:%+d",(int)g_visual_xy.dx,(int)g_visual_xy.dy);
+        return 1U;
+    }
     if(fault==VISUAL_XY_PI_OK) return 0U;
     snprintf(rows[0],22,"%s",fault==VISUAL_XY_PI_REJECTED?"PI REJECTED":
              fault==VISUAL_XY_PI_ACK_TIMEOUT?"ACK TIMEOUT":"COMM LOST");
@@ -34,6 +46,8 @@ uint8_t visual_xy_test_format_pi_fault(char rows[4][22]) {
 }
 static void finish(visual_xy_state_t state, uint32_t reason) {
     g_visual_y_motion_gate=0U;
+    g_visual_y_supervised=0U;
+    ops_nav_visual_supervise(0U,0U);
     (void)ops_nav_stop();
     (void)visual_y_align_stop();
     g_visual_xy.reason=reason;g_visual_xy.state=(uint32_t)state;
@@ -42,6 +56,9 @@ void visual_xy_test_init(uint32_t now) {
     enabled=CPI_VISUAL_XY_TEST;xy_task=CPI_VISUAL_XY_TASK;
     g_visual_xy.runtime_request=0;
     armed_at=now;task_requested=pose_settling=settling=0U;
+    g_visual_xy.loss=g_visual_xy.recovery_frames=0U;g_visual_xy.loss_ms=0U;
+    g_visual_y_supervised=0U;
+    ops_nav_visual_supervise(0U,0U);
     g_visual_y_motion_gate=0U;
     g_visual_xy.x_request=g_visual_xy.y_request=0U;g_visual_xy.reason=0U;
     g_visual_xy.wait_flags=0U;g_visual_xy.hold_fault=0U;
@@ -71,9 +88,42 @@ uint8_t visual_xy_test_y_permitted(uint32_t now) {
 }
 uint8_t visual_xy_test_drive_permitted(uint32_t now) {
     return (uint8_t)(enabled && g_visual_xy.state==VISUAL_XY_RUNNING &&
-      g_visual_y.hold_ready && !g_visual_y_motion_gate && !g_visual_y.y_busy &&
+      !g_visual_xy.loss && g_visual_y.hold_ready && !g_visual_y_motion_gate && !g_visual_y.y_busy &&
       (uint32_t)(now-g_visual_y.service_tick)<CPI_VISUAL_XY_SERVICE_TIMEOUT_MS &&
       (uint32_t)(now-g_visual_xy.service_tick)<CPI_VISUAL_XY_SERVICE_TIMEOUT_MS);
+}
+/* Only the boot XY test may wait. Never use the displayed last coordinates
+ * for motion. Count new filter publications, not repeated Task04 polls. */
+static void update_tracking(uint32_t now, const pi_target_t *target) {
+    pi_localization_t loc;
+    uint8_t loss=XY_TRACK_OK;
+    uint32_t published=g_pi_filter_info.published;
+    pi_link_get_localization(&loc);
+    if(!loc.received || loc.age_ms>CPI_PI_LOC_CONTROL_TIMEOUT_MS ||
+       HAL_GetTick()-loc.last_rx_tick>CPI_PI_LOC_CONTROL_TIMEOUT_MS-loc.age_ms)
+        loss=XY_VISION_TIMEOUT;
+    else if(binding.task==PI_TASK_BLOCK && loc.block_count && loc.blocks[0].color!=binding.color)
+        loss=XY_COLOR_CHANGED;
+    else if(!target->valid || target->source_type!=7U)
+        loss=XY_TARGET_LOST;
+    else if(target->color!=binding.color) loss=XY_COLOR_CHANGED;
+    if(loss) {
+        if(!g_visual_xy.loss) loss_at=now;
+        g_visual_xy.loss=loss;
+        g_visual_xy.recovery_frames=0U;
+        last_publication=published;
+    }
+    if(!g_visual_xy.loss) return;
+    g_visual_y_motion_gate=0U;settling=0U;
+    g_visual_xy.loss_ms=now-loss_at;
+    if(g_visual_xy.loss_ms>=CPI_VISUAL_XY_REACQUIRE_MS) { finish(VISUAL_XY_FAULT,8U);return; }
+    if(!loss && published!=last_publication) {
+        last_publication=published;
+        if(++g_visual_xy.recovery_frames>=CPI_VISUAL_XY_RECOVERY_FRAMES) {
+            g_visual_xy.loss=XY_TRACK_OK;g_visual_xy.loss_ms=0U;
+        }
+    }
+    ops_nav_visual_supervise(g_visual_xy.x_request,g_visual_xy.loss!=0U);
 }
 void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
     pi_target_t target;
@@ -84,7 +134,7 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
     if(g_visual_xy_stop) { g_visual_xy_stop=0U;finish(VISUAL_XY_STOPPED,0U);return; }
     if(g_visual_xy.state!=VISUAL_XY_WAIT_LINK && !active) return;
     pi_link_get_control_target(&target);pi_link_get_task_info(&task);
-    g_visual_xy.dx=target.dx;g_visual_xy.dy=target.dy;
+    if(target.valid) { g_visual_xy.dx=target.dx;g_visual_xy.dy=target.dy; }
     g_visual_xy.wait_flags=(pi_link_heartbeat_online()?1U:0U) |
       ((task.state==PI_TASK_ACTIVE && task.active_task==xy_task)?2U:0U) |
       (target.valid?4U:0U) | (chassis_ready?8U:0U) | (g_ops_pose.valid?16U:0U) |
@@ -120,15 +170,27 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
         if(g_ops_goal.request_id!=g_ops_nav.ack_id || g_ops_nav.state==OPS_NAV_RUNNING ||
            g_ops_nav.state==OPS_NAV_ARMING || g_ops_nav.state==OPS_NAV_HOLDING) { finish(VISUAL_XY_FAULT,5U);return; }
         binding=target;started=now;
+        bound_rx_errors=g_pi_rx_errors;
+        g_visual_y_expected_color=binding.color;
+        g_visual_y_supervised=(uint8_t)(CPI_VISUAL_XY_TEST && !g_visual_xy.runtime_request);
         g_visual_xy.y_request=visual_y_align_start_continuous();
         if(!g_visual_xy.y_request) { finish(VISUAL_XY_FAULT,6U);return; }
         g_visual_xy.state=VISUAL_XY_WAIT_HOLD;return;
     }
     if(!chassis_ready || !g_ops_pose.valid) { finish(VISUAL_XY_FAULT,7U);return; }
-    if(!pi_link_heartbeat_online() || !target.valid || target.source_type!=7U ||
-       target.task_generation!=binding.task_generation || target.task!=binding.task || target.color!=binding.color) {
-        if(!pi_link_heartbeat_online() || task.state==PI_TASK_DISCONNECTED)
-            latch_pi_fault(VISUAL_XY_PI_COMM_LOST,&task);
+    if(!pi_link_heartbeat_online() || task.state==PI_TASK_DISCONNECTED || g_pi_rx_errors!=bound_rx_errors) {
+        latch_pi_fault(VISUAL_XY_PI_COMM_LOST,&task);
+        finish(VISUAL_XY_FAULT,8U);return;
+    }
+    if(task.state!=PI_TASK_ACTIVE || task.generation!=binding.task_generation || task.active_task!=binding.task ||
+       (target.valid && (target.task_generation!=binding.task_generation || target.task!=binding.task))) {
+        g_visual_xy.loss=XY_TASK_CHANGED;
+        finish(VISUAL_XY_FAULT,8U);return;
+    }
+    if(g_visual_y_supervised) {
+        update_tracking(now,&target);
+        if(!running()) return;
+    } else if(!target.valid || target.source_type!=7U || target.color!=binding.color) {
         finish(VISUAL_XY_FAULT,8U);return;
     }
     if(g_visual_xy.elapsed_ms>=CPI_VISUAL_Y_TIMEOUT_MS) { finish(VISUAL_XY_TIMEOUT,9U);return; }
@@ -140,9 +202,10 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
         finish(VISUAL_XY_FAULT,11U);return;
     }
     if(g_visual_xy.state==VISUAL_XY_WAIT_HOLD) {
-        if(!g_visual_y.hold_ready) return;
+        if(g_visual_xy.loss || !g_visual_y.hold_ready) return;
         g_visual_xy.x_request=ops_nav_align_visual_continuous();
         if(!g_visual_xy.x_request) { finish(VISUAL_XY_FAULT,12U);return; }
+        if(g_visual_y_supervised) ops_nav_visual_supervise(g_visual_xy.x_request,0U);
         g_visual_xy.state=VISUAL_XY_RUNNING;return;
     }
     if(g_ops_goal.request_id!=g_visual_xy.x_request) { finish(VISUAL_XY_STOPPED,13U);return; }
@@ -152,6 +215,7 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
     }
     /* Task04 polls again after ops_nav_step, before publishing chassis output.
      * On loss of X hold, Task06 must first stop Y and report standstill. */
+    if(g_visual_xy.loss) return;
     g_visual_y_motion_gate=(uint8_t)(g_ops_nav.state==OPS_NAV_HOLDING && g_visual_y.hold_ready);
     if(g_visual_y_motion_gate && g_visual_y.state==VISUAL_Y_REACHED) {
         if(!settling) { settling=1U;settled_at=now; }

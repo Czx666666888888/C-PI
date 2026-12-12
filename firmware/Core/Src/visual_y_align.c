@@ -15,6 +15,7 @@ volatile visual_y_command_t g_visual_y_command;
 volatile visual_y_debug_t g_visual_y;
 volatile uint32_t g_visual_y_trigger, g_visual_y_request_id;
 volatile uint8_t g_visual_y_motion_gate;
+volatile uint8_t g_visual_y_supervised, g_visual_y_expected_color;
 static uint8_t continuous;
 static uint8_t prepare_started, prepare_fault, prepare_holding, prepare_settling;
 static uint32_t prepare_at, prepare_settle_at;
@@ -181,7 +182,7 @@ uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage)
     float pos;
     speed_sample_t speed;
     uint32_t id, command, epoch, frames, current_gm_epoch;
-    uint8_t gm_valid, motor_valid, reached;
+    uint8_t gm_valid, motor_valid, reached, vision_pause;
     *voltage=0;g_visual_y.service_tick=now;
     if(!CPI_VISUAL_Y_ALIGN_ENABLE || !CPI_OPS_NAV_ENABLE || !ready) return 0U;
     if(g_visual_y_trigger==1U || g_visual_y_trigger==2U) {
@@ -201,6 +202,10 @@ uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage)
     if(id!=g_visual_y.ack_id) {
         __DMB();command=g_visual_y_command.command;__DMB();
         if(id==g_visual_y_command.request_id) {
+            /* A gap between Task04 submission and the first Task06 tick must
+             * not bind the wrong block. Keep the startup hold owner until ACK. */
+            if(command==3U && allow_start && g_visual_y_supervised &&
+               (!target_ok(&target) || target.color!=g_visual_y_expected_color)) return 0U;
             g_visual_y.ack_id=id;
             if(command==2U) finish(VISUAL_Y_STOPPED);
             else if((command!=1U && command!=3U) || !allow_start) finish(VISUAL_Y_BUSY);
@@ -237,8 +242,10 @@ uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage)
        motor_error_count!=drive_errors) {
         finish(VISUAL_Y_CAN_ERROR);return 1U;
     }
-    if(!target_ok(&target) || target.task_generation!=binding.task_generation ||
-       target.task!=binding.task || target.color!=binding.color || g_pi_rx_errors!=pi_errors) {
+    vision_pause=(uint8_t)(!target_ok(&target) || target.color!=binding.color);
+    if((vision_pause && !(continuous && g_visual_y_supervised)) ||
+       (target.valid && (target.task_generation!=binding.task_generation || target.task!=binding.task)) ||
+       !pi_link_heartbeat_online() || g_pi_rx_errors!=pi_errors) {
         finish(VISUAL_Y_TARGET_LOST);return 1U;
     }
     if(g_visual_y.elapsed_ms>=CPI_VISUAL_Y_TIMEOUT_MS) { finish(VISUAL_Y_TIMEOUT);return 1U; }
@@ -271,7 +278,7 @@ uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage)
         return 1U;
     }
     reached=gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed);
-    if(continuous && (!reached || !g_visual_y_motion_gate || stopping)) {
+    if(continuous && (vision_pause || !reached || !g_visual_y_motion_gate || stopping)) {
         aligned_settling=0U;
         if(g_visual_y.y_busy && !stopping) {
             motor_stop();stop_at=HAL_GetTick();stopping=1U;
@@ -289,6 +296,7 @@ uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage)
     if((uint32_t)(now-hold_at)<200U) { motor_stop();return 1U; }
     g_visual_y.hold_ready=1U;
     g_visual_y.state=VISUAL_Y_ALIGNING;
+    if(vision_pause) return 1U;
     if(continuous && !id6_visual_ready(pos,&speed)) return 1U;
     if(target.dy>-CPI_VISUAL_Y_DEADBAND_PX && target.dy<CPI_VISUAL_Y_DEADBAND_PX) {
         motor_stop();

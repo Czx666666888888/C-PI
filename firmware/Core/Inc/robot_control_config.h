@@ -22,6 +22,8 @@
 #define CPI_VISUAL_XY_TASK 2U /* Pi BLOCK; 3=RING */
 #define CPI_VISUAL_XY_ARM_TIMEOUT_MS 10000U
 #define CPI_VISUAL_XY_SERVICE_TIMEOUT_MS 50U
+#define CPI_VISUAL_XY_REACQUIRE_MS 2000U
+#define CPI_VISUAL_XY_RECOVERY_FRAMES 3U
 /* 0: original chassis/OPS selection. 1: KEY-gated GM6020 pose sequence,
  * takes priority over chassis tests; no chassis initialization/update or OPS goals. */
 #ifndef CPI_GM6020_POSITION_TEST

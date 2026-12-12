@@ -84,6 +84,12 @@ static uint32_t goal_at, settle_at, settle_frame;
 static ops_nav_command_t goal;
 static pi_target_t visual_binding;
 static uint32_t visual_request_id;
+static uint32_t supervised_request;
+static uint8_t visual_paused;
+void ops_nav_visual_supervise(uint32_t request, uint8_t paused) {
+    supervised_request=request;
+    visual_paused=paused;
+}
 volatile uint32_t g_ops_visual_align_trigger, g_ops_visual_align_request_id;
 #define NAV_VISUAL_LIMIT_PX 10
 #define NAV_VISUAL_KP 0.0014f
@@ -481,12 +487,17 @@ void ops_nav_step(uint32_t now, uint8_t ready, float *vx, float *vy, float *wz) 
         pi_target_t target;
         float lateral, side_speed, forward, start_s, start_c;
         pi_link_get_control_target(&target);
+        if((uint32_t)(now-goal_at)>=goal.timeout_ms) { stop(OPS_NAV_GOAL_TIMEOUT); goto done; }
+        if(goal.hold_position && supervised_request==goal.request_id && pi_link_heartbeat_online() &&
+           (visual_paused || !target.valid || target.color!=visual_binding.color)) {
+            /* Zero output. Require a new stable X interval before reopening Y. */
+            settling=0U;g_ops_nav.state=OPS_NAV_RUNNING;goto done;
+        }
         if(!pi_link_heartbeat_online() || !target.valid || target.source_type!=7U ||
            target.task_generation!=visual_binding.task_generation ||
            target.task!=visual_binding.task || target.color!=visual_binding.color) {
             stop(OPS_NAV_LINK_LOST); goto done;
         }
-        if((uint32_t)(now-goal_at)>=goal.timeout_ms) { stop(OPS_NAV_GOAL_TIMEOUT); goto done; }
         start_s=sinf(goal.yaw_deg*(PI_F/180.0f)); start_c=cosf(goal.yaw_deg*(PI_F/180.0f));
         ex=goal.x_m-g_ops_pose.x_m; ey=goal.y_m-g_ops_pose.y_m;
         lateral=-start_s*ex-start_c*ey;

@@ -378,6 +378,7 @@ void StartDefaultTask(void const * argument)
       snprintf(pi_rows[0], 22, "FE:%lu GM:%s", (unsigned long)g_ops_nav.frame_errors, valid ? "OK" : "LOST");
       snprintf(pi_rows[2], 22, "RX:%lu", (unsigned long)g_ops_nav.rx_errors);
       snprintf(pi_rows[3], 22, "XY:%lu %s E:%lu", (unsigned long)g_visual_xy.state,
+               g_visual_xy.loss && (g_visual_xy.state==VISUAL_XY_WAIT_HOLD || g_visual_xy.state==VISUAL_XY_RUNNING) ? "WAIT" :
                g_visual_xy.state==VISUAL_XY_RUNNING ?
                  (!g_visual_y.hold_ready ? "210" : g_visual_y_motion_gate ? "Y" :
                   g_visual_y.y_busy ? "STOP Y" : "X") :
