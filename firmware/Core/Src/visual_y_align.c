@@ -25,6 +25,8 @@ static volatile uint32_t position_tick, position_epoch, position_frames, motor_e
 static volatile uint8_t position_seen,velocity_seen;
 static volatile int32_t velocity_deci;
 static volatile uint32_t velocity_tick,velocity_epoch;
+static volatile uint32_t rx6, vel6;
+static uint32_t rx_base, pos_base, vel_base, bad_base;
 static id6_relative_t y_ref;
 static uint32_t speed_epoch,stop_at;
 static uint8_t stopping;
@@ -41,6 +43,7 @@ void visual_y_align_can_feedback(CAN_HandleTypeDef *can, const CAN_RxHeaderTypeD
                                  const uint8_t d[8]) {
 #if CPI_VISUAL_Y_ALIGN_ENABLE
     uint32_t mag, now;
+    if(can->Instance==CAN1 && h->IDE==CAN_ID_EXT && ((h->ExtId>>8)&255U)==6U) rx6++;
     if(can->Instance!=CAN1 || h->IDE!=CAN_ID_EXT || h->RTR!=CAN_RTR_DATA || h->ExtId!=0x600U) return;
     if(h->DLC==3U && (d[0]==0xF3U || d[0]==0xF6U || d[0]==0xFEU) && d[2]==0x6BU) {
         if(d[1]!=2U) motor_error_count++;
@@ -51,7 +54,7 @@ void visual_y_align_can_feedback(CAN_HandleTypeDef *can, const CAN_RxHeaderTypeD
         now=HAL_GetTick();
         if(!velocity_seen || now-velocity_tick>=CPI_VISUAL_Y_MOTOR_TIMEOUT_MS) velocity_epoch++;
         velocity_deci=(d[1]?-1:1)*((int32_t)d[2]*256+d[3]);
-        velocity_tick=now;velocity_seen=1U;
+        velocity_tick=now;velocity_seen=1U;vel6++;
         return;
     }
     if(h->DLC!=7U || d[0]!=0x36U || d[1]>1U || d[6]!=0x6BU) {
@@ -68,6 +71,7 @@ void visual_y_align_can_feedback(CAN_HandleTypeDef *can, const CAN_RxHeaderTypeD
     (void)can;(void)h;(void)d;
 #endif
 }
+static uint8_t active(void);
 static uint8_t motor_snapshot(float *pos, uint32_t *epoch, uint32_t *frames, speed_sample_t *s) {
     uint32_t primask=__get_PRIMASK(), stamp;
     uint8_t seen;
@@ -76,7 +80,18 @@ static uint8_t motor_snapshot(float *pos, uint32_t *epoch, uint32_t *frames, spe
     stamp=position_tick; seen=position_seen;
     s->pos_at=stamp;s->vel_at=velocity_tick;s->rpm=(float)velocity_deci*0.1f;
     s->epoch=velocity_epoch;s->seen=velocity_seen;
+    if(owned && active()) {
+        g_visual_y.rx6=rx6-rx_base;
+        g_visual_y.pos6=position_frames-pos_base;
+        g_visual_y.vel6=vel6-vel_base;
+        g_visual_y.bad6=g_visual_y.position_errors+motor_error_count-bad_base;
+    }
     __set_PRIMASK(primask);
+    if(owned && active()) {
+        uint32_t sample_time=HAL_GetTick();
+        g_visual_y.pos_age_ms=sample_time-stamp;
+        g_visual_y.vel_age_ms=sample_time-s->vel_at;
+    }
     return (uint8_t)(seen && (uint32_t)(HAL_GetTick()-stamp)<CPI_VISUAL_Y_MOTOR_TIMEOUT_MS);
 }
 static uint8_t active(void) {
@@ -221,6 +236,14 @@ uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage)
                 gimbal_can_errors=g_6020_tx_drop_count;
                 can_errors=g_chassis_can_tx_drop_count;pi_errors=g_pi_rx_errors;drive_errors=motor_error_count;
                 g_visual_y.elapsed_ms=0U;g_visual_y.motor_total_deg=0.0f;
+                {
+                    uint32_t mask=__get_PRIMASK();
+                    __disable_irq();
+                    rx_base=rx6;pos_base=position_frames;vel_base=vel6;
+                    bad_base=g_visual_y.position_errors+motor_error_count;
+                    __set_PRIMASK(mask);
+                }
+                g_visual_y.polls=g_visual_y.rx6=g_visual_y.pos6=g_visual_y.vel6=g_visual_y.bad6=0U;
                 g_visual_y.state=VISUAL_Y_WAIT_HOLD;
                 motor_stop(); /* Do not move while the old gimbal owner retires. */
                 return 1U;
@@ -252,6 +275,7 @@ uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage)
     /* Competition arm owner already polls both streams. */
     if(!(continuous && CPI_COMPETITION_ENABLE) && (uint32_t)(now-poll_at)>=CPI_VISUAL_Y_POLL_MS) {
         poll_at=now;
+        g_visual_y.polls++;
         vTaskSuspendAll();
         X_V2_Read_Sys_Params(6U,S_CPOS);
         if(continuous) X_V2_Read_Sys_Params(6U,S_VEL);

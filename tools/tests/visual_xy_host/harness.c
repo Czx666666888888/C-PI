@@ -10,7 +10,7 @@ static uint16_t seq=1;
 static float px,py,yaw,vx,vy,wz;
 static uint8_t usb=1;
 static unsigned task_count, rpm10;
-static uint8_t wire_speed=1;
+static uint8_t wire_speed=1, wire_position=1;
 static uint8_t ack_enabled=1, ack_status;
 static uint8_t wire_pi=1,wire_ops=1,wire_gm=1,wire_motor=1;
 static uint16_t crc16(const uint8_t *p,unsigned n) {
@@ -56,8 +56,9 @@ static void cycle(int dx,int dy,unsigned color) {
  if(wire_ops)pose_frame();
  if(wire_gm)gm_frame();
  if(wire_motor) {
-  pos_frame();
+  if(wire_position) pos_frame();
   if(wire_speed) {
+   rx=(CAN_RxHeaderTypeDef){.ExtId=0x600,.IDE=CAN_ID_EXT,.RTR=CAN_RTR_DATA};
    rx.DLC=5;data[0]=0x35;data[1]=0;data[2]=rpm10>>8;data[3]=rpm10;data[4]=0x6b;
    pending=1;chassis_can_rx_fifo1_callback(&hcan1);
   }
@@ -264,6 +265,25 @@ int main(int argc,char **argv) {
   for(unsigned i=0;i<4;i++)assert(!strcmp(rows[i],saved[i]));
   assert(g_visual_xy.pi_fault==expected && !g_visual_xy.x_request && !g_visual_xy.y_request);
   visual_xy_test_init(tick);assert(!visual_xy_test_format_pi_fault(rows));
+  printf("%s PASS\n",mode);return 0;
+ }
+ if(!strncmp(mode,"id6_no_",7)) {
+  char rows[4][22], saved[4][22];
+  pi_filter_config_t cfg={320,240,12};pi_link_configure_filter(&cfg);gimbal_PID_init();
+  visual_y_align_init();visual_xy_test_init(tick);
+  wire_position=!strcmp(mode,"id6_no_vel");
+  wire_speed=!strcmp(mode,"id6_no_pos");
+  for(unsigned i=0;i<160 && !terminal();i++)cycle(50,40,1);
+  assert(g_visual_xy.state==VISUAL_XY_FAULT && g_visual_xy.reason==108);
+  assert(g_visual_y.elapsed_ms==1000 && g_visual_y.polls==50 && !speed_calls && !vx);
+  assert(visual_xy_test_format_pi_fault(rows));
+  assert((g_visual_y.pos6>0)==wire_position && (g_visual_y.vel6>0)==wire_speed);
+  assert(g_visual_y.rx6==g_visual_y.pos6+g_visual_y.vel6 && !g_visual_y.bad6);
+  assert((strcmp(rows[2],"POS:0 AGE:--")!=0)==wire_position);
+  assert((strcmp(rows[3],"VEL:0 AGE:--")!=0)==wire_speed);
+  memcpy(saved,rows,sizeof(rows));wire_speed=wire_position=1;verify_stopped();
+  assert(visual_xy_test_format_pi_fault(rows));
+  for(unsigned i=0;i<4;i++)assert(!strcmp(saved[i],rows[i]));
   printf("%s PASS\n",mode);return 0;
  }
  if(!strcmp(mode,"arm_timeout")) {
