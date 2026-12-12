@@ -32,10 +32,16 @@ def ellipse_like(contour, *, complete=False):
 
 def locate_mask(mask, color, origin, frame_center, gray=None):
     """Yield shape records and their outer areas for selection across masks."""
+    for job in contour_jobs(mask, color, origin, frame_center):
+        result = fit_contour(job, gray)
+        if result is not None:
+            yield result
+
+
+def contour_jobs(mask, color, origin, frame_center):
     contours, hierarchy = cv2.findContours(mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
     if hierarchy is None:
         return
-    ox, oy = origin
     h, w = mask.shape
     for index, (_, _, child, parent) in enumerate(hierarchy[0]):
         if parent != -1:
@@ -44,71 +50,78 @@ def locate_mask(mask, color, origin, frame_center, gray=None):
         area = cv2.contourArea(outer)
         if not 500 <= area <= .45 * w * h:
             continue
-        x, y, bw, bh = box = cv2.boundingRect(outer)
-        clipped = x == 0 or y == 0 or x+bw == w or y+bh == h
-        closed_ellipse = not clipped and ellipse_like(outer)
-
-        # Coordinates refer to the first and last pixels of the bounding box.
-        cx, cy = x + (bw - 1) / 2, y + (bh - 1) / 2
         holes = []
         while child != -1:
             holes.append(contours[child])
             child = hierarchy[0][child][0]
-        inner = max(holes, key=cv2.contourArea, default=None)
-        hole_ratio = cv2.contourArea(inner) / area if inner is not None else 0
-        kind = 'block'
-        inner_box = None
-        arc_degrees = None
-        face_ellipse = None
-        if hole_ratio >= .08:
-            if not closed_ellipse or hole_ratio > .87 or not ellipse_like(inner):
-                continue
-            ix, iy, iw, ih = cv2.boundingRect(inner)
-            inner_center = (ix + (iw - 1) / 2, iy + (ih - 1) / 2)
-            if hypot(inner_center[0] - cx, inner_center[1] - cy) > .12 * min(bw, bh):
-                continue
-            kind = 'ring'
-            inner_box = [ix + ox, iy + oy, iw, ih]
-        elif sum(cv2.contourArea(hole) for hole in holes) > .08 * area:
-            continue
-        elif not closed_ellipse or not ellipse_like(outer, complete=True):
-            # Reject sparse or very narrow blobs before running the costly fits.
-            if min(bw, bh) < 19 or min(bw, bh) < .23 * max(bw, bh) or area < .38 * bw * bh:
-                continue
-            face = None
-            if not clipped:
-                fit = fit_face(outer)
-                if fit is not None:
-                    face = fit[0]
-                elif gray is not None:
-                    face = find_top_face(gray, outer, box)
-            arc = fit_major_arc(outer, box, mask.shape) if face is None else None
-            if arc is not None and not .43 <= area / (pi * arc[2]**2) <= 1.13:
-                arc = None
-            if face is None and arc is None:
-                fitted = fit_elliptic_arc(outer, box, mask.shape, area)
-                if fitted is not None:
-                    face, arc_degrees = fitted
-            if face is not None:
-                (cx, cy), (a, b), angle = face
-                x, y, bw, bh = face_bounds(face)
-                face_ellipse = ((cx + ox, cy + oy), (a, b), angle)
-                area = pi*a*b/4
-                if area < 500:
-                    continue
-            else:
-                if arc is None:
-                    continue
-                cx, cy, radius, arc_degrees = arc
-                x, y = round(cx-radius), round(cy-radius)
-                bw, bh = round(cx+radius)-x+1, round(cy+radius)-y+1
+        yield outer, holes, area, mask.shape, color, origin, frame_center
 
-        cx, cy = round(cx + ox, 1), round(cy + oy, 1)
-        yield kind, area, dict(color=color, center=[cx, cy], box=[x+ox, y+oy, bw, bh],
-                               inner_box=inner_box, dx=round(cx-frame_center[0], 1),
-                               dy=round(frame_center[1]-cy, 1),
-                               arc_degrees=round(arc_degrees, 1) if arc_degrees is not None else None,
-                               face_ellipse=face_ellipse)
+
+def fit_contour(job, gray):
+    outer, holes, area, shape, color, origin, frame_center = job
+    h, w = shape
+    ox, oy = origin
+    x, y, bw, bh = box = cv2.boundingRect(outer)
+    clipped = x == 0 or y == 0 or x+bw == w or y+bh == h
+    closed_ellipse = not clipped and ellipse_like(outer)
+
+    # Coordinates refer to the first and last pixels of the bounding box.
+    cx, cy = x + (bw - 1) / 2, y + (bh - 1) / 2
+    inner = max(holes, key=cv2.contourArea, default=None)
+    hole_ratio = cv2.contourArea(inner) / area if inner is not None else 0
+    kind = 'block'
+    inner_box = None
+    arc_degrees = None
+    face_ellipse = None
+    if hole_ratio >= .08:
+        if not closed_ellipse or hole_ratio > .87 or not ellipse_like(inner):
+            return None
+        ix, iy, iw, ih = cv2.boundingRect(inner)
+        inner_center = (ix + (iw - 1) / 2, iy + (ih - 1) / 2)
+        if hypot(inner_center[0] - cx, inner_center[1] - cy) > .12 * min(bw, bh):
+            return None
+        kind = 'ring'
+        inner_box = [ix + ox, iy + oy, iw, ih]
+    elif sum(cv2.contourArea(hole) for hole in holes) > .08 * area:
+        return None
+    elif not closed_ellipse or not ellipse_like(outer, complete=True):
+        # Reject sparse or very narrow blobs before running the costly fits.
+        if min(bw, bh) < 19 or min(bw, bh) < .23 * max(bw, bh) or area < .38 * bw * bh:
+            return None
+        face = None
+        if not clipped:
+            fit = fit_face(outer)
+            if fit is not None:
+                face = fit[0]
+            elif gray is not None:
+                face = find_top_face(gray, outer, box)
+        arc = fit_major_arc(outer, box, shape) if face is None else None
+        if arc is not None and not .43 <= area / (pi * arc[2]**2) <= 1.13:
+            arc = None
+        if face is None and arc is None:
+            fitted = fit_elliptic_arc(outer, box, shape, area)
+            if fitted is not None:
+                face, arc_degrees = fitted
+        if face is not None:
+            (cx, cy), (a, b), angle = face
+            x, y, bw, bh = face_bounds(face)
+            face_ellipse = ((cx + ox, cy + oy), (a, b), angle)
+            area = pi*a*b/4
+            if area < 500:
+                return None
+        else:
+            if arc is None:
+                return None
+            cx, cy, radius, arc_degrees = arc
+            x, y = round(cx-radius), round(cy-radius)
+            bw, bh = round(cx+radius)-x+1, round(cy+radius)-y+1
+
+    cx, cy = round(cx + ox, 1), round(cy + oy, 1)
+    return kind, area, dict(color=color, center=[cx, cy], box=[x+ox, y+oy, bw, bh],
+                           inner_box=inner_box, dx=round(cx-frame_center[0], 1),
+                           dy=round(frame_center[1]-cy, 1),
+                           arc_degrees=round(arc_degrees, 1) if arc_degrees is not None else None,
+                           face_ellipse=face_ellipse)
 
 
 class Localization:

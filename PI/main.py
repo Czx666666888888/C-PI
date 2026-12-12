@@ -129,6 +129,10 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
     cv2.setNumThreads(2)
     cap = None
     capture = None
+    primary_camera = config['camera']
+    qr_camera = config.get('qr_camera') or primary_camera
+    switch_camera = tasks is not None and qr_camera != primary_camera
+    active_camera = None
     camera_frame = 0
     dropped_frames = 0
     report = 0
@@ -146,19 +150,48 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
     temporary = destination.with_name(destination.stem + '.tmp' + destination.suffix) if destination else None
     result_path = destination.with_suffix('.json') if destination and destination.suffix.lower() != '.json' else None
     result_temporary = result_path.with_suffix('.json.tmp') if result_path else None
+    workers = None
+    worker_count = config.get('block_workers', 0)
     first_stamp = time.monotonic()
+
+    def camera_for(task):
+        return qr_camera if task == TaskCode.QR else primary_camera
+
+    def release_camera():
+        nonlocal cap, capture
+        if capture is not None:
+            if not capture.close():
+                LOG.error('camera read is still blocked; waiting before reopening')
+                while capture.thread.is_alive() and not stop.wait(.2):
+                    pass
+        elif cap is not None:
+            cap.release()
+        cap = capture = None
+
     try:
         while not stop.is_set():
+            task = tasks.snapshot()[0] if tasks is not None else standalone_task
+            device = camera_for(task)
             try:
+                if worker_count and workers is None and tasks is not None:
+                    from vision.block_workers import BlockWorkers
+                    workers = BlockWorkers(worker_count)
+                if capture is not None and active_camera != device:
+                    release_camera()
+                    if stop.is_set():
+                        break
+                    snapshot_due = 0
+                    if result_path:
+                        result_path.unlink(missing_ok=True)
                 if cap is None:
                     if config.get('lock_video_fps', False):
                         try:
-                            subprocess.run(['v4l2-ctl', '-d', config['camera'], '-c',
+                            subprocess.run(['v4l2-ctl', '-d', device, '-c',
                                             'exposure_dynamic_framerate=0'],
                                            capture_output=True, check=True, timeout=2)
                         except (OSError, subprocess.SubprocessError) as error:
                             LOG.warning('could not fix camera frame rate: %s', error)
-                    cap = cv2.VideoCapture(config['camera'], cv2.CAP_V4L2)
+                    cap = cv2.VideoCapture(device, cv2.CAP_V4L2)
                     if not cap.isOpened():
                         raise RuntimeError('open failed')
                     mjpg = cv2.VideoWriter_fourcc(*'MJPG')
@@ -170,16 +203,23 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
                     if video_path and int(cap.get(cv2.CAP_PROP_FOURCC)) == mjpg:
                         cap.set(cv2.CAP_PROP_CONVERT_RGB, 0)
                     capture = LatestCapture(cap, video_path)
+                    active_camera = device
                     camera_frame = 0
-                    LOG.info('camera opened %s', config['camera'])
-                sample = capture.next(camera_frame, stop)
+                    LOG.info('camera opened %s (task %s)', device, task)
+                if switch_camera:
+                    sample = capture.next(camera_frame, stop,
+                                          interrupt=lambda: camera_for(tasks.snapshot()[0]) != device)
+                else:
+                    sample = capture.next(camera_frame, stop)
                 if sample is None:
+                    if switch_camera and not stop.is_set():
+                        continue
                     break
                 number, frame, stamp, captured_at = sample
                 dropped_frames += number - camera_frame - 1
                 camera_frame = number
                 task, revision, started_at = tasks.snapshot() if tasks is not None else (standalone_task, 0, 0)
-                if stamp < started_at:
+                if active_camera != camera_for(task) or stamp < started_at:
                     continue
                 if frame.ndim != 3:
                     frame = cv2.imdecode(frame.reshape(-1), cv2.IMREAD_COLOR)
@@ -193,7 +233,14 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
                     previous_block = None
                     scan_count = 0
                     last_revision = revision
-                localization = Localization(frame.shape, printed_only=config.get('printed_rings_only', True))
+                printed_only = config.get('printed_rings_only', True)
+                if worker_count and task == TaskCode.BLOCK:
+                    from vision.block_workers import BlockWorkers, ParallelLocalization
+                    if workers is None:
+                        workers = BlockWorkers(worker_count)
+                    localization = ParallelLocalization(frame.shape, workers, printed_only=printed_only)
+                else:
+                    localization = Localization(frame.shape, printed_only=printed_only)
                 settings = config.get('color_detection')
                 value, positions = (0, 0, 0, 0), {}
                 if task in (None, TaskCode.BLOCK):
@@ -250,6 +297,7 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
                         if result_path:
                             published = time.time()
                             result.update(qr=last_qr, selected_color=value[0] if value[1] else None, task_code=task,
+                                          camera_device=device,
                                           block_debug=block_debug,
                                           frame=count, camera_frame=camera_frame, captured_at=captured_at,
                                           preview_id=str(destination.stat().st_mtime_ns),
@@ -265,9 +313,16 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
                     if cv2.waitKey(1) & 0xFF in (27, ord('q')):
                         stop.set()
             except Exception as exc:
-                observation.set((0, 0, 0, 0), time.monotonic())
-                if position_observation is not None:
-                    position_observation.clear()
+                with (tasks.lock if tasks is not None else nullcontext()):
+                    observation.set((0, 0, 0, 0), time.monotonic())
+                    if position_observation is not None:
+                        position_observation.clear()
+                if worker_count and (workers is None or (capture is not None and task == TaskCode.BLOCK)):
+                    if workers is not None:
+                        workers.close()
+                        workers = None
+                    worker_count = 0
+                    LOG.warning('falling back to serial contour fitting')
                 reset_confirmation()
                 previous_block = None
                 last_qr = None
@@ -278,18 +333,12 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
                         LOG.warning('could not clear preview results: %s', error)
                 if qr_observation is not None:
                     qr_observation.set(None, time.monotonic())
-                LOG.warning('camera unavailable: %s; retrying', exc)
-                if capture is not None:
-                    if not capture.close():
-                        LOG.error('camera read is still blocked; waiting before reopening')
-                        while capture.thread.is_alive() and not stop.wait(.2):
-                            pass
-                    capture = None
-                elif cap is not None:
-                    cap.release()
-                cap = None
+                LOG.warning('camera unavailable %s: %s; retrying', device, exc)
+                release_camera()
                 stop.wait(config['retry_seconds'])
     finally:
+        if workers is not None:
+            workers.close()
         if capture is not None:
             if not capture.close():
                 LOG.error('camera read did not return before exit')
@@ -298,6 +347,33 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
         if preview:
             cv2.destroyAllWindows()
         LOG.info('camera released')
+
+
+class CoordinateSender:
+    """Read both packets under the publication lock. Never repeat a valid sample."""
+    def __init__(self, hz):
+        self.interval = 1.0 / hz
+        self.reset()
+
+    def reset(self):
+        self.due = 0
+        self.last = None
+
+    def packets(self, now, task, observation, positions, max_age):
+        if now < self.due or task not in (TaskCode.BLOCK, TaskCode.RING):
+            return []
+        stamp = observation.stamp if task == TaskCode.BLOCK else positions.stamp
+        stale = stamp is None or int((now - stamp) * 1000) > max_age
+        if stamp == self.last and not stale:
+            return []
+        self.last = stamp
+        self.due = now + (.1 if stale else self.interval)
+        packets = []
+        if task == TaskCode.BLOCK:
+            packets.append((Type.TARGET, observation.payload(now, max_age)))
+        if positions is not None:
+            packets.append((Type.LOCALIZATION, positions.payload(now, max_age)))
+        return packets
 
 
 def run(config, mode, stop, duration=0, preview=False):
@@ -338,7 +414,8 @@ def run(config, mode, stop, duration=0, preview=False):
     port = None
     parser = Parser()
     seq = 0
-    retry = target_due = heartbeat_due = qr_due = position_due = report = start
+    coordinates = CoordinateSender(config.get('coordinate_hz', 30))
+    retry = heartbeat_due = qr_due = report = start
     tx_target = tx_heartbeat = tx_position = rx = 0
     last_sent_qr = b''
     try:
@@ -373,7 +450,8 @@ def run(config, mode, stop, duration=0, preview=False):
                             status = tasks.command(payload[0], allowed, clear_results)
                             active_task, _, _ = tasks.snapshot()
                             if active_task != old_task:
-                                target_due = qr_due = position_due = now
+                                coordinates.reset()
+                                qr_due = now
                                 last_sent_qr = b''
                             write_frame(Type.TASK_ACK, struct.pack('<HBBB', received_seq, payload[0], active_task, status))
                             LOG.info('task command=%d active=%d status=%d', payload[0], active_task, status)
@@ -387,37 +465,33 @@ def run(config, mode, stop, duration=0, preview=False):
                         elif active_task == TaskCode.RING:
                             position_observation.set((), ((17, -82),), now)
                     outgoing = [(Type.HEARTBEAT, heartbeat_due, .5)]
-                    if active_task == TaskCode.BLOCK:
-                        outgoing.append((Type.TARGET, target_due, .1))
+                    with tasks.lock:
+                        packets = coordinates.packets(time.monotonic(), active_task, observation,
+                                                      position_observation if send_positions else None,
+                                                      config['max_age_ms'])
+                    for kind, payload in packets:
+                        write_frame(kind, payload)
+                        if kind == Type.TARGET:
+                            tx_target += 1
+                        else:
+                            tx_position += 1
                     if active_task == TaskCode.QR:
                         qr_payload = qr_observation.payload(now, config.get('qr_max_age_ms', 1500))
                         due = now if qr_payload[3:] != last_sent_qr else qr_due
                         outgoing.append((Type.QR_RESULT, due, config.get('qr_interval_seconds', 1.0)))
-                    if send_positions and active_task in (TaskCode.BLOCK, TaskCode.RING):
-                        outgoing.append((Type.LOCALIZATION, position_due, .1))
                     for kind, due, interval in outgoing:
                         if now < due:
                             continue
-                        if kind == Type.TARGET:
-                            payload = observation.payload(time.monotonic(), config['max_age_ms'])
-                            target_due = now + interval
-                        elif kind == Type.QR_RESULT:
+                        if kind == Type.QR_RESULT:
                             payload = qr_payload
                             qr_due = now + interval
-                        elif kind == Type.LOCALIZATION:
-                            payload = position_observation.payload(time.monotonic(), config['max_age_ms'])
-                            position_due = now + interval
                         else:
                             payload = struct.pack('<I', int((now - start) * 1000) & 0xFFFFFFFF)
                             heartbeat_due = now + interval
                         write_frame(kind, payload)
-                        if kind == Type.TARGET:
-                            tx_target += 1
-                        elif kind == Type.HEARTBEAT:
+                        if kind == Type.HEARTBEAT:
                             tx_heartbeat += 1
-                        elif kind == Type.LOCALIZATION:
-                            tx_position += 1
-                        elif kind == Type.QR_RESULT:
+                        else:
                             last_sent_qr = payload[3:]
                 except OSError as exc:
                     LOG.warning('serial lost: %s', exc)
@@ -430,7 +504,7 @@ def run(config, mode, stop, duration=0, preview=False):
                          'connected' if port else 'offline', tx_target, tx_heartbeat, tx_position, rx, parser.errors,
                          struct.unpack('<BBhhH', observation.payload(now, config['max_age_ms'])))
                 report = now + config['log_seconds']
-            stop.wait(.005)
+            stop.wait(.002 if port is not None else .005)
     finally:
         stop.set()
         if port is not None:
@@ -450,7 +524,8 @@ def main(vision_only=False):
                         help='block-debug starts block recognition without a controller')
     if not vision_only:
         parser.add_argument('--serial-device')
-    parser.add_argument('--camera')
+    parser.add_argument('--camera', help='Camera for blocks and rings')
+    parser.add_argument('--qr-camera', help='Camera used while controller task 1 is active')
     parser.add_argument('--target-color', choices=['Red', 'Yellow', 'Blue', 'Green', 'Black', 'Light Blue'])
     parser.add_argument('--preview', action='store_true', help='Optional local desktop window')
     parser.add_argument('--snapshot', help='Save latest annotated image once per second')
@@ -459,9 +534,11 @@ def main(vision_only=False):
     config = json.loads(Path(args.config).read_text())
     if args.snapshot:
         config['snapshot_path'] = str(Path(args.snapshot).resolve())
-    for key in ('serial_device', 'camera', 'target_color'):
+    for key in ('serial_device', 'camera', 'qr_camera', 'target_color'):
         if getattr(args, key, None) is not None:
             config[key] = getattr(args, key)
+    if config.get('block_workers', 0) not in range(5) or not 1 <= config.get('coordinate_hz', 30) <= 30:
+        parser.error('Expected 0-4 block workers and 1-30 Hz coordinates')
     if config['baud'] != 115200 or config['retry_seconds'] < .1 or config['max_age_ms'] <= 0 or config['log_seconds'] <= 0:
         parser.error('Invalid UART/timing configuration')
     if (config.get('stable_frames', 3) < 1 or config.get('stable_tolerance_px', 35) < 0 or config.get('qr_stable_frames', 3) < 1

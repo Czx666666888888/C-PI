@@ -65,9 +65,11 @@ class LatestCapture:
         self.video_tmp.write_bytes(jpeg[:end+2])
         self.video_tmp.replace(self.video_path)
 
-    def next(self, after, stop):
+    def next(self, after, stop, *, interrupt=None):
         with self.changed:
             while not stop.is_set():
+                if interrupt is not None and interrupt():
+                    return None
                 if self.error is not None:
                     raise self.error
                 if self.latest is not None and self.latest[0] > after:

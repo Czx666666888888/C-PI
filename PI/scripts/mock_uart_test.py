@@ -69,11 +69,19 @@ class Controller:
     def observe(self, required=(), seconds=.65):
         deadline = time.monotonic() + seconds
         frames = {}
+        counts = {}
         while (frame := self.read(deadline)) is not None:
             kind, seq, payload = frame
             if kind != Type.HEARTBEAT:
                 assert kind in required, (kind, required)
             frames[kind] = seq, payload
+            counts[kind] = counts.get(kind, 0) + 1
+        if Type.TARGET in required:
+            for kind in required:
+                rate = counts.get(kind, 0) / seconds
+                print(f'{kind.name}: {rate:.1f} Hz')
+                assert 25 <= rate <= 32, counts
+            assert self.parser.errors == 0
         assert set(required) <= frames.keys(), frames
         return frames
 
@@ -98,7 +106,7 @@ def main():
                 qr = controller.observe((Type.QR_RESULT,), seconds=1.15)[Type.QR_RESULT][1]
                 assert qr[0] == 1 and qr[3:] == b'123+321', qr
                 controller.command(TaskCode.BLOCK)
-                block = controller.observe((Type.TARGET, Type.LOCALIZATION))
+                block = controller.observe((Type.TARGET, Type.LOCALIZATION), seconds=2)
                 seq, payload = block[Type.TARGET]
                 assert struct.unpack('<BBhhH', payload)[:4] == (1, 1, 30, -15)
                 assert struct.unpack('<HBBBhhBhh', block[Type.LOCALIZATION][1])[1:] == (2, 0, 3, -44, 26, 6, 65, -31)
