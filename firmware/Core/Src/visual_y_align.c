@@ -26,6 +26,9 @@ static volatile uint8_t position_seen,velocity_seen;
 static volatile int32_t velocity_deci;
 static volatile uint32_t velocity_tick,velocity_epoch;
 static volatile uint32_t rx6, vel6;
+static volatile uint32_t raw35;
+static uint32_t raw35_base;
+static uint8_t poll_velocity;
 static uint32_t rx_base, pos_base, vel_base, bad_base;
 static id6_relative_t y_ref;
 static uint32_t speed_epoch,stop_at;
@@ -43,7 +46,10 @@ void visual_y_align_can_feedback(CAN_HandleTypeDef *can, const CAN_RxHeaderTypeD
                                  const uint8_t d[8]) {
 #if CPI_VISUAL_Y_ALIGN_ENABLE
     uint32_t mag, now;
-    if(can->Instance==CAN1 && h->IDE==CAN_ID_EXT && ((h->ExtId>>8)&255U)==6U) rx6++;
+    if(can->Instance==CAN1 && h->IDE==CAN_ID_EXT && ((h->ExtId>>8)&255U)==6U) {
+        rx6++;
+        if(h->RTR==CAN_RTR_DATA && h->DLC && d[0]==0x35U) raw35++;
+    }
     if(can->Instance!=CAN1 || h->IDE!=CAN_ID_EXT || h->RTR!=CAN_RTR_DATA || h->ExtId!=0x600U) return;
     if(h->DLC==3U && (d[0]==0xF3U || d[0]==0xF6U || d[0]==0xFEU) && d[2]==0x6BU) {
         if(d[1]!=2U) motor_error_count++;
@@ -82,6 +88,7 @@ static uint8_t motor_snapshot(float *pos, uint32_t *epoch, uint32_t *frames, spe
     s->epoch=velocity_epoch;s->seen=velocity_seen;
     if(owned && active()) {
         g_visual_y.rx6=rx6-rx_base;
+        g_visual_y.raw35=raw35-raw35_base;
         g_visual_y.pos6=position_frames-pos_base;
         g_visual_y.vel6=vel6-vel_base;
         g_visual_y.bad6=g_visual_y.position_errors+motor_error_count-bad_base;
@@ -240,10 +247,13 @@ uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage)
                     uint32_t mask=__get_PRIMASK();
                     __disable_irq();
                     rx_base=rx6;pos_base=position_frames;vel_base=vel6;
+                    raw35_base=raw35;
                     bad_base=g_visual_y.position_errors+motor_error_count;
                     __set_PRIMASK(mask);
                 }
                 g_visual_y.polls=g_visual_y.rx6=g_visual_y.pos6=g_visual_y.vel6=g_visual_y.bad6=0U;
+                poll_velocity=0U;
+                g_visual_y.vel_polls=g_visual_y.raw35=0U;
                 g_visual_y.state=VISUAL_Y_WAIT_HOLD;
                 motor_stop(); /* Do not move while the old gimbal owner retires. */
                 return 1U;
@@ -272,13 +282,20 @@ uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage)
         finish(VISUAL_Y_TARGET_LOST);return 1U;
     }
     if(g_visual_y.elapsed_ms>=CPI_VISUAL_Y_TIMEOUT_MS) { finish(VISUAL_Y_TIMEOUT);return 1U; }
-    /* Competition arm owner already polls both streams. */
-    if(!(continuous && CPI_COMPETITION_ENABLE) && (uint32_t)(now-poll_at)>=CPI_VISUAL_Y_POLL_MS) {
+    /* Alternate XY queries across Task06 cycles. Never burst to catch up.
+     * Standalone Y only reads position. Competition owns its own polling. */
+    if(!(continuous && CPI_COMPETITION_ENABLE) &&
+       (uint32_t)(now-poll_at)>=(continuous ? CPI_VISUAL_Y_POLL_MS/2U : CPI_VISUAL_Y_POLL_MS)) {
         poll_at=now;
-        g_visual_y.polls++;
         vTaskSuspendAll();
-        X_V2_Read_Sys_Params(6U,S_CPOS);
-        if(continuous) X_V2_Read_Sys_Params(6U,S_VEL);
+        if(poll_velocity) {
+            g_visual_y.vel_polls++;
+            X_V2_Read_Sys_Params(6U,S_VEL);
+        } else {
+            g_visual_y.polls++;
+            X_V2_Read_Sys_Params(6U,S_CPOS);
+        }
+        if(continuous) poll_velocity^=1U;
         (void)xTaskResumeAll();
     }
     if(motor_valid) {

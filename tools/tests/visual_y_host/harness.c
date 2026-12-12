@@ -54,7 +54,16 @@ int HAL_CAN_AddTxMessage(CAN_HandleTypeDef *c,CAN_TxHeaderTypeDef *h,uint8_t *d,
    motor_signed_rpm10=((d[4]<<8)|d[5])*(d[1]?-1:1);speed_calls++;
    assert(abs(motor_signed_rpm10)<=200);
  } else if(d[0]==0xFE) { assert(h->DLC==4 && d[1]==0x98);motor_signed_rpm10=0;stop_calls++; }
- else if(d[0]==0x36 || d[0]==0x35) { assert(h->DLC==2 && d[1]==0x6b);read_calls++; }
+ else if(d[0]==0x36 || d[0]==0x35) {
+   assert(h->DLC==2 && d[1]==0x6b);
+#ifdef REAL_XY
+   static uint32_t last_query;
+   if(read_calls) assert((uint32_t)(tick-last_query)>=10U);
+   last_query=tick;
+   assert(d[0]==(g_visual_y.polls>g_visual_y.vel_polls ? 0x36 : 0x35));
+#endif
+   read_calls++;
+ }
  else assert(d[0]==0xF3);
  return HAL_OK;
 }

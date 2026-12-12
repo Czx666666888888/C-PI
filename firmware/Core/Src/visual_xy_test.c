@@ -28,15 +28,15 @@ uint8_t visual_xy_test_format_pi_fault(char rows[4][22]) {
     uint8_t fault=g_visual_xy.pi_fault;
     if(g_visual_xy.state==VISUAL_XY_FAULT &&
        (g_visual_xy.reason==100U+VISUAL_Y_MOTOR_LOST || g_visual_xy.reason==100U+VISUAL_Y_CAN_ERROR)) {
-        snprintf(rows[0],22,"ID6 Q:%lu %lums",(unsigned long)g_visual_y.polls,
-                 (unsigned long)g_visual_y.elapsed_ms);
+        snprintf(rows[0],22,"Q:%lu/%lu %lums",(unsigned long)g_visual_y.polls,
+                 (unsigned long)g_visual_y.vel_polls,(unsigned long)g_visual_y.elapsed_ms);
         snprintf(rows[1],22,"RX:%lu BAD:%lu",(unsigned long)g_visual_y.rx6,(unsigned long)g_visual_y.bad6);
         if(g_visual_y.pos6) snprintf(rows[2],22,"POS:%lu AGE:%lu",(unsigned long)g_visual_y.pos6,
                                    (unsigned long)g_visual_y.pos_age_ms);
         else snprintf(rows[2],22,"POS:0 AGE:--");
         if(g_visual_y.vel6) snprintf(rows[3],22,"VEL:%lu AGE:%lu",(unsigned long)g_visual_y.vel6,
                                    (unsigned long)g_visual_y.vel_age_ms);
-        else snprintf(rows[3],22,"VEL:0 AGE:--");
+        else snprintf(rows[3],22,"VEL:0 R35:%lu",(unsigned long)g_visual_y.raw35);
         return 1U;
     }
     if(fault==VISUAL_XY_PI_OK && g_visual_xy.loss) {
