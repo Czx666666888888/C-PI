@@ -48,3 +48,14 @@ subprocess.run([gcc, '-std=c99', '-I', str(out), '-I', str(root/'firmware/Core/I
                 str(root/'tools/tests/competition_host/arm.c'), str(config),
                 '-lm', '-o', str(arm_exe)], check=True)
 subprocess.run([str(arm_exe)], check=True)
+
+# Use the same row geometry and observation checks as the firmware.
+link = (root/'firmware/Core/Src/pi_link.c').read_text(encoding='utf-8')
+check = link[link.index('uint8_t pi_link_order_row'):link.index('/* The Pi orders observations')]
+check += port[port.index('/* Task04 only. Compare observations'):port.index('static void alignment_poll')]
+(out/'observe_actual.inc').write_text(check, encoding='utf-8')
+observe_exe = out/'observe.exe'
+subprocess.run([gcc, '-std=c99', '-Wall', '-Wextra', '-Werror', '-I', str(out),
+                '-I', str(root/'firmware/Core/Inc'), str(root/'tools/tests/competition_host/observe.c'),
+                str(root/'firmware/Core/Src/competition.c'), str(config), '-lm', '-o', str(observe_exe)], check=True)
+subprocess.run([str(observe_exe)], check=True)

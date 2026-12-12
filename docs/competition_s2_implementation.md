@@ -23,6 +23,12 @@ Task04调用既有`ops_nav_step`后是唯一`chassis_set_target`调用入口。T
 
 外部五种动作都从 ID6 零点启动。Task04 依据当前任务的 generation 选择 BLOCK 或 RING，Task06 在视觉释放后保持实际伸距。码垛按已确认的底件颜色表选槽，排除夹爪窗口内的同色件。确认失败锁停，`0x81032` 表示下降前未确认持物和伸缩静止，`0x81015` 表示开始对齐前 ID6 已偏离零位或未静止。
 
+## 空爪观察
+
+Task04 调度 `MC_OBSERVE`。每批首次到 W、N 执行 `OBS_ROW`，每次到目标槽后、TAKE 前执行 `OBS_SLOT`。共 4 次中心观察和 12 次空爪复核，均用独立请求 ID 和 observed 结果，不改变库存或场地计数。中心记录只在同批同区、同一收拢姿态比较。两点以上按 C 的 +Y 或 T 的 −X 位移估算投影变化。第二次 N 改查已确认底件颜色。取货后的 XY 使用新观测。
+
+错误码 0x75001 表示观察姿态或工位异常，0x75002 表示中心观察超时，0x75003 表示目标槽复核超时，0x75004 和 0x75005 分别表示 Pi 任务异常和申请失败。`tools/tests/competition_host/observe.c` 用模拟帧测试实际观察代码，覆盖旧帧、重复帧、部分视野、邻环冲突、底件错序和零环超时。
+
 ## 示例156+123+516+231
 
 扫码锁定后，第一批按红/黑/浅蓝执行：每件PICK_RAW→STOW A/B/C，三件装齐收臂转场；TAKE→PLACE_C依次为C1/C2/C3，**全部确认放齐后**PICK_C→STOW按原顺序回收；到暂存后TAKE→PLACE_T依次T1/T2/T3。每次确认成功才登记 `store_slot_by_color[1]=1,[5]=2,[6]=3`。
@@ -33,7 +39,7 @@ N→J→RLINE→实际R后，第二批按黑/红/浅蓝等待各自有效、稳�
 
 ## 验证边界
 
-软件顺序核对用真实C调度器、注入明确的动作确认，不模拟物理抓取、升降、相机或码垛。`tools/test_competition.py`覆盖两个任务码（含指定示例）、130请求/57单轴腿（共同航向）及143请求/63腿/7次J点转向（不同教点航向）、两批先放齐再回收、同色表、回S2、12/12计数，以及错误ID/重复结果/物料未知/第二批等待/失败锁定/夹爪持货禁转场/缺底件表。运行轨迹本地保留`.local/competition-sequence.csv`，不提交生成日志。
+软件顺序核对用真实C调度器、注入明确的动作确认，不模拟物理抓取、升降、相机或码垛。`tools/test_competition.py`覆盖两个任务码（含指定示例）、146请求/57单轴腿（共同航向）及159请求/63腿/7次J点转向（不同教点航向）、两批先放齐再回收、同色表、回S2、12/12计数，以及错误ID/重复结果/物料未知/第二批等待/失败锁定/夹爪持货禁转场/缺底件表。运行轨迹本地保留`.local/competition-sequence.csv`，不提交生成日志。
 
 本轮确切构建、测试结果和日志位置在交付记录中填写。**代码构建、软件顺序核对、实车整轮是三种不同结论**；所有实车动作、UART6双向通信、Pi现运行目录/服务、OPS动态误差、机构可达性、相机手爪/上下层视野和真实码垛平稳性仍UNVERIFIED。未烧录、未部署、未连接串口运行电机。
 
@@ -43,13 +49,13 @@ N→J→RLINE→实际R后，第二批按黑/红/浅蓝等待各自有效、稳�
 
 | 实际执行命令 | 结果 |
 |---|---|
-| `python tools/test_competition.py` | 两个不同任务码、相同/不同工位航向均走到S2；130请求/57腿或143请求/63腿/7次J转向；抓12/放12。错误ID、重复结果、缺物料确认、第二批等待、失联锁定、夹爪持货、底件表不可信均停止推进。注入确认，不是物理仿真 |
+| `python tools/test_competition.py` | 两个不同任务码、相同/不同工位航向均走到S2；146请求/57腿或159请求/63腿/7次J转向；抓12/放12。错误ID、重复结果、缺物料确认、第二批等待、失联锁定、夹爪持货、底件表不可信均停止推进。注入确认，不是物理仿真 |
 | `python tools/test_visual_xy.py` | 33场景＋4启动组合通过，包括非中环目标、同色手持件与底件分离，重复运行新ID、释放210°、候选选色/连续性、限速API，以及原CRC/旧序号/过期/失联停车 |
 | `python tools/test_visual_y.py` | 44场景通过，原接口/反馈间断/释放/行程/超时等 |
 | `python tools/test_pi_uart6.py` | 11后端/协议场景＋4 USB隔离组合通过；UART6/OPS1分派、CRC/序号/年龄/断线不续跑 |
 | `python tools/check_firmware.py` | 80个源文件入口，无缺失；ARMCC5.06u7、DFP3.0.0未变 |
-| `./tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe` | 默认XY配置0 Errors / 6 Warnings，Code61932/RO1540/RW1384/ZI38896；`.local/keil-20261212-211708-865.log` |
-| `./.local/competition-enabled-build/tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe` | 隔离副本仅把比赛开关置1，0 Errors / 6 Warnings，Code74996/RO3872/RW1572/ZI46540；`.local/competition-enabled-build/.local/keil-20261212-211639-781.log` |
+| `./tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe` | 默认XY配置0 Errors / 6 Warnings，Code61968/RO1540/RW1384/ZI38896；`.local/keil-20261212-212336-437.log` |
+| `./.local/competition-enabled-build/tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe` | 隔离副本仅把比赛开关置1，0 Errors / 6 Warnings，Code77396/RO3872/RW1584/ZI46680；`.local/competition-enabled-build/.local/keil-20261212-212256-977.log` |
 | `git -c core.whitespace=cr-at-eol diff --check -- firmware tools docs README.md` | 无空白错误；沿用既有CRLF策略，不统一重写旧文件换行 |
 
 6项编译警告来自SG90头文件末尾缺换行（新模块引用使它多出现一次）、原CAN未引用函数及原底盘未引用变量；没有更换Pack、编译器或清理用户驱动参数。受限环境最初一次构建exit15且未产生日志，不计为成功；之后实际完成上述两次零错误构建。

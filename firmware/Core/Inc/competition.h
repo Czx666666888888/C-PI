@@ -7,8 +7,8 @@
  * mechanical and material evidence. No resume after an error. */
 typedef enum { M_OFF, M_WAIT_READY, M_RUNNING, M_COMPLETE, M_FAILED } mission_state_t;
 typedef enum { P_START, P_SCAN, P_RAW, P_C_PLACE, P_C_PICK, P_T_PLACE, P_HOME } mission_phase_t;
-typedef enum { MC_NAV, MC_QR, MC_ARM, MC_TURN } mission_kind_t;
-typedef enum { ARM_HOME, PICK_RAW, STOW, TAKE, PLACE_C, PICK_C, PLACE_T, STACK_T, ARM_STOW, ARM_SCAN } mission_action_t;
+typedef enum { MC_NAV, MC_QR, MC_ARM, MC_TURN, MC_OBSERVE } mission_kind_t;
+typedef enum { ARM_HOME, PICK_RAW, STOW, TAKE, PLACE_C, PICK_C, PLACE_T, STACK_T, ARM_STOW, ARM_SCAN, OBS_ROW, OBS_SLOT } mission_action_t;
 typedef enum { ME_NONE, ME_CONFIG, ME_LINK, ME_TIMEOUT, ME_REQUEST, ME_INVENTORY,
                ME_UNCONFIRMED, ME_NAV, ME_ARM, ME_TARGET, ME_ABORT } mission_error_t;
 typedef struct { uint8_t color, known; } mission_stock_t;
@@ -20,11 +20,12 @@ typedef struct {
 typedef struct {
     uint32_t id, raw_error;
     uint8_t received, done, mechanical, material; /* received is child request receipt, NOT grasp */
+    uint8_t observed; /* distinct from ACK, motion and cargo proof */
     char qr[16];
 } mission_result_t;
 typedef struct {
     uint32_t tick, id, raw_error;
-    uint8_t batch, item, phase, action, received, mechanical, material;
+    uint8_t batch, item, phase, action, received, mechanical, material, observed;
 } mission_event_t;
 #define MISSION_LOG_SIZE 96U /* all 50 arm operations, QR, final result + faults */
 #define MISSION_PROGRAM_SIZE 224U

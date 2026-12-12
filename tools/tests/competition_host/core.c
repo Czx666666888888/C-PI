@@ -12,12 +12,14 @@ static mission_request_t next(void) {
 }
 static void complete(mission_request_t q,const char *code) {
     mission_result_t r;memset(&r,0,sizeof(r));r.id=q.id;r.received=r.done=r.mechanical=r.material=1;
+    if(q.kind==MC_OBSERVE) r.observed=1;
     if(q.kind==MC_QR) memcpy(r.qr,code,16);
     mission_accept(&m,&r,++tick);
 }
 static void init(void) {mission_init(&m,tick);mission_ready(&m,tick);}
 static void whole(const char *code) {
     mission_request_t q,unused;float x=0,y=0,yaw=g_competition_config.chassis_yaw_deg;
+    unsigned surveys=0,checks=0;
     unsigned raw=0,cp[2]={0},ck[2]={0},flat=0,stack=0,qr=0,navs=0,turns=0;
     FILE *f=fopen(".local/competition-sequence.csv","w");assert(f);
     fprintf(f,"request,batch,item,phase,kind,action,slot,color,x_m,y_m,picks,places\n");
@@ -35,6 +37,18 @@ static void whole(const char *code) {
             assert(m.arm_stowed && !m.hand.color);
             assert(fabsf(x+1.05f)<.0001f && fabsf(y-1.05f)<.0001f);
             yaw=q.yaw_deg;turns++;
+        }
+        if(q.kind==MC_OBSERVE) {
+            assert(m.arm_stowed && m.hand.known && !m.hand.color && x==q.x && y==q.y);
+            assert(m.pc && m.program[m.pc-1].kind==MC_NAV);
+            if(q.action==OBS_ROW) {
+                assert(m.program[m.pc-1].slot==(q.phase==P_C_PLACE?CP_W:CP_N));
+                assert(surveys==2*q.batch+(q.phase==P_T_PLACE?1U:0U));surveys++;
+            } else {
+                assert(q.action==OBS_SLOT && m.program[m.pc+1].action==TAKE);
+                assert(m.program[m.pc+2].slot==q.slot && m.program[m.pc+2].color==q.color);
+                assert(checks/3+1==surveys);checks++;
+            }
         }
         if(q.kind==MC_ARM) {
             if(q.action==PICK_RAW) {assert(q.color==(unsigned)(code[q.batch*8+q.item]-'0'));assert(!m.car[q.item].color);raw++;}
@@ -56,6 +70,7 @@ static void whole(const char *code) {
         fprintf(f,"%lu,%u,%u,%u,%u,%u,%u,%u,%.3f,%.3f,%u,%u\n",(unsigned long)q.id,q.batch+1,q.item+1,q.phase,q.kind,q.action,q.slot+1,q.color,q.x,q.y,m.picks,m.places);
     }
     fclose(f);
+    assert(surveys==4 && checks==12);
     assert(m.state==M_COMPLETE && qr==1 && raw==6 && flat==3 && stack==3 && cp[0]==3 && cp[1]==3 && ck[0]==3 && ck[1]==3);
     assert(m.picks==12 && m.places==12 && x==0 && y==0 && m.arm_stowed);
     for(unsigned i=0;i<3;i++) assert(m.bottom[i].known && m.top[i].known && m.bottom[i].color==m.top[i].color && !m.car[i].color && !m.c[i].color);
@@ -86,5 +101,11 @@ int main(void) {
     /* Roll back only the harness dispatch to test the invariant before sending. */
     m.awaiting=0;m.store_slot_by_color[q.color]=0;
     assert(!mission_next(&m,++tick,&q) && m.error==ME_INVENTORY);puts("stack requires confirmed colour map PASS");
+    init();
+    do {q=next();if(q.kind!=MC_OBSERVE) complete(q,"156+123+516+231");} while(q.kind!=MC_OBSERVE);
+    r=(mission_result_t){.id=q.id,.received=1,.done=1,.mechanical=1};
+    mission_accept(&m,&r,++tick);
+    assert(m.state==M_FAILED && m.error==ME_TARGET && m.car[0].color==1 && m.hand.known && !m.hand.color);
+    puts("unconfirmed survey cannot start TAKE PASS");
     puts("hardware UNVERIFIED; injected confirmations only");return 0;
 }

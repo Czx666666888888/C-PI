@@ -613,31 +613,41 @@ void pi_link_select_ring(const pi_selection_t *selection,uint8_t slot,uint8_t em
 static uint8_t inside_selection(const pi_selection_t *s,int16_t x,int16_t y) {
     return (uint8_t)(x>=s->min_dx && x<=s->max_dx && y>=s->min_dy && y<=s->max_dy);
 }
+uint8_t pi_link_order_row(pi_ring_t row[3]) {
+    uint8_t i,j;
+    for(i=1;i<3;i++) {
+        pi_ring_t p=row[i];
+        for(j=i;j && row[j-1].dx>p.dx;j--) row[j]=row[j-1];
+        row[j]=p;
+    }
+    if(row[0].dx==row[1].dx || row[1].dx==row[2].dx) return 0;
+    {
+        /* Reject spurious triples using the legacy row geometry test. */
+        int32_t x=row[2].dx-row[0].dx,y=row[2].dy-row[0].dy;
+        int32_t u=row[1].dx-row[0].dx,v=row[1].dy-row[0].dy;
+        int32_t span=x*x+y*y,along=u*x+v*y,cross=x*v-y*u;
+        if(along<=span/8 || along>=7*span/8 || (int64_t)cross*cross>(int64_t)span*span/25) return 0;
+    }
+    return 1;
+}
 /* The Pi orders observations by distance, not physical slot. Sort the whole
  * row BEFORE cropping. Never renumber a partial row. The OPS station gate
  * has already been checked by Task04 before starting this selection. */
 static uint8_t station_ring(pi_target_t *t) {
     const pi_selection_t *s=&competition_selection;
     pi_ring_t row[3];
-    uint8_t n=loc_scratch.ring_count,i,j,empty_count=0,before=0,match=3;
+    uint8_t n=loc_scratch.ring_count,i,empty_count=0,before=0,match=3;
     uint16_t radius=ring_radius;
     if(!loc_scratch.valid || !n || n>3 || ring_slot>=3 || !(ring_empty&(1U<<ring_slot))) return 0;
     for(i=0;i<3;i++) if(ring_empty&(1U<<i)) {
         ++empty_count;
         if(i<ring_slot) ++before;
     }
-    for(i=0;i<n;i++) {
-        pi_ring_t p=loc_scratch.rings[i];
-        for(j=i;j && row[j-1].dx>p.dx;j--) row[j]=row[j-1];
-        row[j]=p;
-    }
-    for(i=1;i<n;i++) if(row[i].dx==row[i-1].dx) return 0;
-    if(n==3) {
-        /* Reject spurious triples using the legacy row geometry test. */
-        int32_t x=row[2].dx-row[0].dx,y=row[2].dy-row[0].dy;
-        int32_t u=row[1].dx-row[0].dx,v=row[1].dy-row[0].dy;
-        int32_t span=x*x+y*y,along=u*x+v*y,cross=x*v-y*u;
-        if(along<=span/8 || along>=7*span/8 || (int64_t)cross*cross>(int64_t)span*span/25) return 0;
+    for(i=0;i<n;i++) row[i]=loc_scratch.rings[i];
+    if(n==3 && !pi_link_order_row(row)) return 0;
+    if(n==2) {
+        if(row[0].dx==row[1].dx) return 0;
+        if(row[0].dx>row[1].dx) {pi_ring_t p=row[0];row[0]=row[1];row[1]=p;}
     }
     for(i=0;i<n;i++) {
         int32_t dx=row[i].dx-competition_dx,dy=row[i].dy-competition_dy;

@@ -225,8 +225,8 @@ static void reset_selector(const mission_request_t *q) {
     competition_roi_t h=cfg()->poses[AP_STACK].post_hand;
     pi_selection_t hand={1,0,0,0,0,0,0};
     hand.min_dx=h.xmin;hand.max_dx=h.xmax;hand.min_dy=h.ymin;hand.max_dy=h.ymax;
-    if(ring_action(q->action)) {
-        const mission_stock_t *row=q->action==PLACE_C?g_mission.c:g_mission.bottom;
+    if(ring_action(q->action) || (q->action==OBS_SLOT && !(q->phase==P_T_PLACE && q->batch))) {
+        const mission_stock_t *row=q->phase==P_C_PLACE?g_mission.c:g_mission.bottom;
         uint8_t i,empty_mask=0;
         for(i=0;i<3;i++) if(row[i].known && !row[i].color) empty_mask|=(uint8_t)(1U<<i);
         pi_link_select_ring(&s,q->slot,empty_mask);
@@ -235,6 +235,146 @@ static void reset_selector(const mission_request_t *q) {
         pi_link_select_station(&s,q->action==STACK_T?&hand:NULL);
     }
     selector_set=1;source_stable=0;xy_wait_at=HAL_GetTick();
+}
+/* Task04 only. Compare observations only with the same folded camera pose.
+ * Never inject a remembered centre into either motion controller. */
+typedef struct {
+    pi_ring_t point[3];
+    uint8_t mask,batch,phase;
+    float axis,yaw;
+} row_view_t;
+static row_view_t survey,sample;
+static uint32_t view_at,view_last;
+static uint16_t view_seq;
+static uint8_t base_view(const mission_request_t *q) {
+    return (uint8_t)(q->phase==P_T_PLACE && q->batch==1U);
+}
+static uint8_t in_aperture(pi_ring_t p) {
+    const pi_selection_t *s=&cfg()->regrasp_window;
+    return (uint8_t)(p.dx>=s->min_dx && p.dx<=s->max_dx && p.dy>=s->min_dy && p.dy<=s->max_dy);
+}
+static uint8_t collect_row(const mission_request_t *q,const pi_localization_t *l,row_view_t *v) {
+    uint8_t i,j;
+    if(base_view(q)) {
+        /* The second N visit has occupied bases, possibly no visible ink. */
+        for(i=0;i<l->block_count;i++) {
+            const pi_block_t *b=&l->blocks[i];
+            uint8_t s;
+            if(!b->color || b->color>6) continue;
+            s=g_mission.store_slot_by_color[b->color];
+            if(!s || s>3) continue;
+            --s;
+            if(v->mask&(1U<<s)) return 0;
+            v->point[s].dx=b->dx;v->point[s].dy=b->dy;v->mask|=(uint8_t)(1U<<s);
+        }
+        for(i=0;i<3;i++) for(j=0;j<i;j++)
+            if((v->mask&(1U<<i)) && (v->mask&(1U<<j)) && v->point[i].dx<=v->point[j].dx) return 0;
+        if(v->mask==7 && !pi_link_order_row(v->point)) return 0;
+        return v->mask!=0;
+    }
+    if(l->ring_count==3) {
+        memcpy(v->point,l->rings,sizeof(v->point));
+        if(!pi_link_order_row(v->point)) return 0;
+        v->mask=7;return 1;
+    }
+    /* At W/N partial visibility can anchor slot 2 only if its taught
+     * aperture is unique. Do not manufacture unseen side positions. */
+    if(!l->ring_count || l->ring_count>2) return 0;
+    for(i=0;i<l->ring_count;i++) if(in_aperture(l->rings[i])) {
+        if(v->mask) return 0;
+        v->mask=2;v->point[1]=l->rings[i];
+    }
+    if(v->mask && l->ring_count==2) {
+        for(i=0;i<2;i++) if(!in_aperture(l->rings[i])) {
+            if(l->rings[i].dx==v->point[1].dx) return 0;
+            j=l->rings[i].dx<v->point[1].dx?0U:2U;
+            v->point[j]=l->rings[i];v->mask|=(uint8_t)(1U<<j);
+        }
+    }
+    return v->mask!=0;
+}
+static uint8_t survey_consistent(const mission_request_t *q,const row_view_t *v) {
+    uint8_t a=0,b=2,t=(uint8_t)(q->phase==P_T_PLACE);
+    const competition_point_t *p=&cfg()->points[t?CP_T1:CP_C1];
+    float span,pitch,dx,dy,k;
+    if(!survey.mask || survey.mask>7U || survey.batch!=q->batch || survey.phase!=q->phase ||
+       fabsf(remainderf(v->yaw-survey.yaw,360.0f))>cfg()->start_yaw_tolerance_deg) return 0;
+    while(!(survey.mask&(1U<<a))) ++a;
+    while(!(survey.mask&(1U<<b))) --b;
+    /* One anchor cannot calibrate pixel scale. Use only a fresh station
+     * lock from the taught aperture and inventory in that case. */
+    if(a==b) return (uint8_t)(q->slot!=a ||
+        (abs(v->point[a].dx-survey.point[a].dx)<=cfg()->regrasp_window.continuity_px &&
+         abs(v->point[a].dy-survey.point[a].dy)<=cfg()->regrasp_window.continuity_px));
+    span=t?p[a].x-p[b].x:p[b].y-p[a].y;
+    if(span<=0) return 0;
+    pitch=(float)(survey.point[b].dx-survey.point[a].dx)/(b-a);
+    k=((t?p[a].x-p[q->slot].x:p[q->slot].y-p[a].y)-(v->axis-survey.axis))/span;
+    dx=survey.point[a].dx+k*(survey.point[b].dx-survey.point[a].dx);
+    dy=survey.point[a].dy+k*(survey.point[b].dy-survey.point[a].dy);
+    /* A conservative identity check, not a pixel-to-motor correction. */
+    return (uint8_t)(fabsf(v->point[q->slot].dx-dx)<pitch*.5f &&
+                     fabsf(v->point[q->slot].dy-dy)<pitch*.5f);
+}
+static uint8_t stable_view(const row_view_t *v,uint16_t seq,uint32_t now) {
+    uint8_t i,changed=(uint8_t)(sample.mask!=v->mask || now-view_last>400U);
+    for(i=0;i<3;i++) if(v->mask&(1U<<i)) {
+        if(abs(v->point[i].dx-sample.point[i].dx)>3 || abs(v->point[i].dy-sample.point[i].dy)>3) changed=1;
+    }
+    if(changed) {sample=*v;view_at=view_last=now;view_seq=seq;return 0;}
+    if(seq==view_seq) return 0;
+    view_seq=seq;view_last=now;
+    return (uint8_t)(now-view_at>=200U);
+}
+static void observe_poll(const mission_request_t *q,uint32_t now) {
+    float x,y;
+    row_view_t v;
+    uint16_t seq;
+    mission_result_t result;
+    uint8_t task=base_view(q)?PI_TASK_BLOCK:PI_TASK_RING;
+    field_pose(&x,&y);
+    if(!g_mission.arm_stowed || !g_mission.hand.known || g_mission.hand.color ||
+       fabsf(x-q->x)>.02f || fabsf(y-q->y)>.02f ||
+       fabsf(remainderf(g_ops_pose.yaw_deg-q->yaw_deg,360.0f))>cfg()->start_yaw_tolerance_deg) {
+        fault(ME_NAV,0x75001,now);return;
+    }
+    if(now-g_mission.submitted>=cfg()->action_timeout_ms) {
+        fault(ME_TARGET,q->action==OBS_ROW?0x75002:0x75003,now);return;
+    }
+    if(task_fault()) {fault(ME_LINK,0x75004,now);return;}
+    if(!pi_bound || !task_active(task)) return;
+    g_mission.child_received=1;
+    memset(&v,0,sizeof(v));v.batch=q->batch;v.phase=q->phase;
+    v.axis=q->phase==P_T_PLACE?-x:y;v.yaw=g_ops_pose.yaw_deg;
+    if(q->action==OBS_ROW) {
+        static pi_localization_t l; /* Task04 only; keep full frame off the RTOS stack. */
+        pi_link_get_localization(&l);
+        if(!l.valid || l.age_ms>400U || now-l.last_rx_tick>400U-l.age_ms ||
+           (int32_t)(l.last_rx_tick-l.age_ms-g_mission.submitted)<=0 ||
+           !collect_row(q,&l,&v)) {sample.mask=0;return;}
+        seq=l.seq;
+    } else {
+        pi_target_t target;pi_link_get_control_target(&target);
+        if(!target.valid || target.task!=task || target.task_generation!=expected_generation ||
+           target.color!=(base_view(q)?q->color:0) ||
+           (int32_t)(target.last_rx_tick-target.age_ms-xy_wait_at)<=0) {
+            sample.mask=0;
+            if(now-xy_wait_at>1000U) selector_set=0;
+            return;
+        }
+        v.mask=(uint8_t)(1U<<q->slot);v.point[q->slot].dx=target.dx;v.point[q->slot].dy=target.dy;
+        if(!survey_consistent(q,&v)) {sample.mask=0;return;}
+        seq=target.seq;
+    }
+    if(!stable_view(&v,seq,now)) return;
+    if(q->action==OBS_ROW) {
+        /* Give a complete triple priority over a fleeting partial view. */
+        if(v.mask!=7 && now-g_mission.submitted<1000U) return;
+        survey=v;
+    }
+    memset(&result,0,sizeof(result));result.id=q->id;
+    result.received=result.done=result.mechanical=result.observed=1;
+    mission_accept(&g_mission,&result,now);dispatched=0;
 }
 static void alignment_poll(uint32_t now) {
     pi_target_t target;const mission_request_t *q=&g_mission.request;
@@ -330,6 +470,11 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
             else if(q.slot==CP_R || q.slot==CP_RLINE) nav_id=move_field_slow(q.x,q.y,q.yaw_deg);
             else nav_id=move_field(q.x,q.y,q.yaw_deg);
             if(!nav_id) fault(ME_REQUEST,0x74006,now);
+        } else if(q.kind==MC_OBSERVE) {
+            uint8_t task=base_view(&q)?PI_TASK_BLOCK:PI_TASK_RING;
+            sample.mask=0;
+            if(q.action==OBS_ROW) survey.mask=0;
+            if(expected_pi_task!=task && !request_pi(task)) {fault(ME_REQUEST,0x75005,now);return;}
         } else if(q.kind==MC_ARM) {
             need_align=align_finished=align_released=0;
             if(!action_window(&q)) {fault(ME_NAV,0x74007,now);return;}
@@ -352,6 +497,10 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
         }
     }
     else if(q.kind==MC_QR) scan_poll(now);
+    else if(q.kind==MC_OBSERVE) {
+        if(q.action==OBS_SLOT && !selector_set && pi_bound) reset_selector(&q);
+        observe_poll(&q,now);
+    }
     else {
         if(!action_window(&q)) {fault(ME_NAV,0x74008,now);return;}
         if(q.action!=ARM_HOME && q.action!=ARM_STOW && q.action!=ARM_SCAN) {

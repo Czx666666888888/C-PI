@@ -13,7 +13,7 @@ static void record(mission_t *m, uint32_t now, uint8_t mech, uint8_t mat, uint32
     e=&m->log[m->log_count++]; e->tick=now;e->id=m->request.id;e->raw_error=raw;
     e->batch=m->batch;e->item=m->item;e->phase=m->phase;e->action=m->request.action;
     e->mechanical=mech;e->material=mat;
-    e->received=m->child_received;
+    e->received=m->child_received;e->observed=0;
 }
 void mission_fail(mission_t *m, mission_error_t error, uint32_t raw, uint32_t now) {
     if(m->state==M_FAILED || m->state==M_COMPLETE) return;
@@ -67,6 +67,12 @@ static void turn(mission_t *m,uint8_t b,uint8_t p,float yaw) {
     if(!different_yaw(m->build_yaw,yaw)) return;
     m->build_yaw=yaw;add(m,MC_TURN,0,CP_J,0,b,0,p,j.x,j.y,1);
 }
+/* No motion: these requests follow a confirmed NAV with the arm folded. */
+static void observe(mission_t *m,uint8_t batch,uint8_t item,uint8_t phase,
+                    uint8_t action,uint8_t slot,uint8_t color) {
+    const mission_request_t *last=&m->program[m->length-1U];
+    add(m,MC_OBSERVE,action,slot,color,batch,item,phase,last->x,last->y,0);
+}
 static void build_batches(mission_t *m) {
     uint8_t b,i,c,s;
     arm(m,0,0,P_SCAN,ARM_STOW,0,0);
@@ -82,9 +88,11 @@ static void build_batches(mission_t *m) {
         arm(m,b,2,P_RAW,ARM_STOW,0,0);
         nav(m,b,0,P_C_PLACE,CP_RLINE,0);nav(m,b,0,P_C_PLACE,CP_J,1);
         turn(m,b,P_C_PLACE,g_competition_config.c_yaw_deg);nav(m,b,0,P_C_PLACE,CP_W,1);
+        observe(m,b,0,P_C_PLACE,OBS_ROW,1,0);
         for(i=0;i<3U;i++) {
             c=m->colors[b][i];s=m->cslots[b][i];
             nav(m,b,i,P_C_PLACE,(uint8_t)(CP_C1+s),0);
+            observe(m,b,i,P_C_PLACE,OBS_SLOT,s,c);
             arm(m,b,i,P_C_PLACE,TAKE,i,c);arm(m,b,i,P_C_PLACE,PLACE_C,s,c);
             arm(m,b,i,P_C_PLACE,ARM_STOW,0,0);nav(m,b,i,P_C_PLACE,CP_W,0);
         }
@@ -99,12 +107,14 @@ static void build_batches(mission_t *m) {
             nav(m,b,0,P_T_PLACE,CP_J,1);turn(m,b,P_T_PLACE,g_competition_config.t_yaw_deg);nav(m,b,0,P_T_PLACE,CP_W,1);
         }
         nav(m,b,0,P_T_PLACE,CP_WN,1);nav(m,b,0,P_T_PLACE,CP_N,1);
+        observe(m,b,0,P_T_PLACE,OBS_ROW,1,0);
         for(i=0;i<3U;i++) {
             c=m->colors[b][i];s=m->cslots[0][i];
             /* Second batch looks up colour in batch 1; runtime verifies the
              * confirmed map before emitting this instruction. Never group 4. */
             if(b) { uint8_t j;for(j=0;j<3U;j++) if(m->colors[0][j]==c) s=m->cslots[0][j]; }
             nav(m,b,i,P_T_PLACE,(uint8_t)(CP_T1+s),0);
+            observe(m,b,i,P_T_PLACE,OBS_SLOT,s,c);
             arm(m,b,i,P_T_PLACE,TAKE,i,c);arm(m,b,i,P_T_PLACE,b?STACK_T:PLACE_T,s,c);
             arm(m,b,i,P_T_PLACE,ARM_STOW,0,0);nav(m,b,i,P_T_PLACE,CP_N,0);
         }
@@ -147,7 +157,22 @@ uint8_t mission_next(mission_t *m,uint32_t now,mission_request_t *q) {
     p=&m->program[m->pc];m->batch=p->batch;m->item=p->item;m->phase=p->phase;
     m->request=*p;m->request.id=0U;
     m->child_received=m->child_mechanical=m->child_material=0U;
-    if((p->kind==MC_NAV || p->kind==MC_TURN) && (!m->arm_stowed || !empty(m->hand))) {mission_fail(m,ME_INVENTORY,2,now);return 0;}
+    if((p->kind==MC_NAV || p->kind==MC_TURN || p->kind==MC_OBSERVE) && (!m->arm_stowed || !empty(m->hand))) {mission_fail(m,ME_INVENTORY,2,now);return 0;}
+    if(p->kind==MC_OBSERVE) {
+        uint8_t i,base=(uint8_t)(p->phase==P_T_PLACE && p->batch);
+        mission_stock_t *row=p->phase==P_C_PLACE?m->c:m->bottom;
+        for(i=0;i<3;i++) {
+            if(!row[i].known || (base && (!row[i].color || row[i].color>6 ||
+               m->store_slot_by_color[row[i].color]!=i+1U)) ||
+               (!base && (p->action==OBS_ROW || i==p->slot) && row[i].color)) {
+                mission_fail(m,ME_INVENTORY,7,now);return 0;
+            }
+        }
+        if(p->action==OBS_SLOT && (!contains(m->car[p->item],p->color) ||
+           (base && (!contains(row[p->slot],p->color) || !empty(m->top[p->slot]))))) {
+            mission_fail(m,ME_INVENTORY,8,now);return 0;
+        }
+    }
     if(p->kind==MC_ARM) {
         uint8_t ok=1U;uint8_t s=p->slot,c=p->color;
         switch(p->action) {
@@ -172,6 +197,7 @@ void mission_accept(mission_t *m,const mission_result_t *r,uint32_t now) {
     m->child_received=r->received;m->child_mechanical=r->mechanical;m->child_material=r->material;
     if(!r->received) {mission_fail(m,ME_REQUEST,r->raw_error,now);return;}
     if(r->raw_error) {mission_fail(m,(q->kind==MC_NAV || q->kind==MC_TURN)?ME_NAV:ME_ARM,r->raw_error,now);return;}
+    if(q->kind==MC_OBSERVE && !r->observed) {mission_fail(m,ME_TARGET,9,now);return;}
     if(!r->mechanical || (q->kind==MC_ARM && q->action!=ARM_HOME && q->action!=ARM_STOW && q->action!=ARM_SCAN && !r->material)) {
         mission_fail(m,ME_UNCONFIRMED,r->raw_error,now);return;
     }
@@ -192,6 +218,8 @@ void mission_accept(mission_t *m,const mission_result_t *r,uint32_t now) {
         case STACK_T:stock(&m->hand,0);stock(&m->top[s],c);m->places++;break;
         }
         record(m,now,r->mechanical,r->material,0);
+    } else if(q->kind==MC_OBSERVE && m->log_count<MISSION_LOG_SIZE) {
+        record(m,now,1,0,0);m->log[m->log_count-1U].observed=1;
     } else if(q->kind==MC_QR) record(m,now,1,1,0);
     m->completed_id=r->id;m->awaiting=0U;m->pc++;
 }
