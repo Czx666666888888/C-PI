@@ -1,0 +1,158 @@
+import unittest
+
+import cv2
+import numpy as np
+
+from vision.detector import detect
+from vision.localization import Localization
+
+
+def locate(frame, **settings):
+    localization = Localization(frame.shape)
+    detect(frame, settings=settings, localization=localization)
+    return localization.result()
+
+
+class LocalizationTests(unittest.TestCase):
+    def test_primary_block_keeps_identity_but_uses_current_coordinates(self):
+        previous = None
+        for blue, red in [((385, 240), (270, 150)), ((398, 240), (288, 225))]:
+            frame = np.full((480, 640, 3), 215, np.uint8)
+            cv2.circle(frame, blue, 34, (230, 0, 0), -1)
+            cv2.circle(frame, red, 40, (0, 0, 240), -1)
+            localization = Localization(frame.shape)
+            legacy, _, _ = detect(frame, localization=localization, scan_printed=False,
+                                  use_localized_blocks=True, previous_block=previous)
+            result = localization.result()
+            self.assertEqual(len(result['blocks']), 2)
+            self.assertEqual(legacy, (3, 1, blue[0] - 290, 260 - blue[1]))
+            self.assertEqual(result['blocks'][0]['center'], list(blue))
+            previous = result['block']
+
+    def test_two_round_blocks_are_reported_separately(self):
+        frame = np.full((480, 640, 3), 215, np.uint8)
+        cv2.circle(frame, (170, 220), 31, (230, 0, 0), -1)
+        cv2.circle(frame, (318, 239), 36, (0, 0, 240), -1)
+        result = locate(frame)
+        self.assertEqual([block['color'] for block in result['blocks']], ['Red', 'Blue'])
+        self.assertEqual(result['block'], result['blocks'][0])
+        self.assertEqual(result['blocks'][1]['center'], [170, 220])
+
+    def test_printed_targets_are_distinct_and_sorted_by_distance(self):
+        frame = np.full((480, 640, 3), 215, np.uint8)
+        for center, number in [((135, 175), '1'), ((335, 210), '2'), ((510, 250), '3')]:
+            for radius in (62, 54, 46, 37):
+                cv2.ellipse(frame, center, (radius, round(.8 * radius)), 17,
+                            0, 360, (25, 25, 25), 2, cv2.LINE_AA)
+            cv2.putText(frame, number, (center[0]-9, center[1]+13),
+                        cv2.FONT_HERSHEY_SIMPLEX, 1, (25, 25, 25), 3)
+        cv2.circle(frame, (310, 400), 54, (20, 20, 20), 28, cv2.LINE_AA)
+        localization = Localization(frame.shape, printed_only=True)
+        detect(frame, localization=localization)
+        result = localization.result()
+        self.assertEqual(len(result['rings']), 3)
+        self.assertEqual(result['ring'], result['rings'][0])
+        self.assertAlmostEqual(result['ring']['dx'], 15, delta=1)
+        self.assertAlmostEqual(result['ring']['dy'], 30, delta=1)
+        self.assertIsNone(result['block'])
+
+    def test_circle_and_ring_offsets_from_camera_center_with_roi(self):
+        frame = np.full((480, 640, 3), 225, np.uint8)
+        cv2.circle(frame, (190, 180), 28, (0, 0, 240), -1)
+        cv2.circle(frame, (430, 310), 45, (240, 0, 0), -1)
+        cv2.circle(frame, (430, 310), 29, (225, 225, 225), -1)
+        result = locate(frame, roi=[40, 30, 550, 410])
+        self.assertEqual(result['frame_center'], (320, 240))
+        self.assertEqual(result['block']['color'], 'Red')
+        self.assertEqual(result['block']['center'], [190, 180])
+        self.assertEqual((result['block']['dx'], result['block']['dy']), (-130, 60))
+        self.assertEqual(result['ring']['color'], 'Blue')
+        self.assertEqual((result['ring']['dx'], result['ring']['dy']), (110, -70))
+
+    def test_ring_hole_does_not_become_a_block(self):
+        frame = np.full((480, 640, 3), 225, np.uint8)
+        cv2.circle(frame, (320, 240), 55, (0, 180, 0), -1)
+        cv2.circle(frame, (320, 240), 39, (225, 225, 225), -1)
+        result = locate(frame)
+        self.assertIsNone(result['block'])
+        self.assertEqual((result['ring']['dx'], result['ring']['dy']), (0, 0))
+
+    def test_tilted_white_ring_and_rectangular_distractor(self):
+        frame = np.full((480, 640, 3), 95, np.uint8)
+        cv2.ellipse(frame, (410, 130), (55, 36), 26, 0, 360, (240, 240, 240), -1)
+        cv2.ellipse(frame, (410, 130), (39, 25), 26, 0, 360, (95, 95, 95), -1)
+        cv2.rectangle(frame, (90, 90), (155, 155), (0, 0, 240), -1)
+        result = locate(frame)
+        self.assertIsNone(result['block'])
+        self.assertEqual(result['ring']['color'], 'White')
+        self.assertAlmostEqual(result['ring']['dx'], 90, delta=1)
+        self.assertAlmostEqual(result['ring']['dy'], 110, delta=1)
+
+    def test_reject_eccentric_ring_and_less_than_half_circle_at_edge(self):
+        frame = np.full((480, 640, 3), 95, np.uint8)
+        cv2.circle(frame, (180, 210), 60, (0, 0, 240), -1)
+        cv2.circle(frame, (199, 210), 33, (95, 95, 95), -1)
+        cv2.circle(frame, (-9, 60), 45, (0, 230, 0), -1)
+        result = locate(frame)
+        self.assertIsNone(result['block'])
+        self.assertIsNone(result['ring'])
+
+    def test_major_arc_reconstructs_center_and_bounds(self):
+        for angle in (25, 103, 210):
+            with self.subTest(angle=angle):
+                frame = np.full((480, 640, 3), 215, np.uint8)
+                arc = cv2.ellipse2Poly((288, 204), (54, 54), 0, angle, angle+205, 1)
+                cv2.fillPoly(frame, [arc], (0, 0, 240))
+                block = locate(frame)['block']
+                self.assertGreater(block['arc_degrees'], 180)
+                self.assertAlmostEqual(block['dx'], -32, delta=1)
+                self.assertAlmostEqual(block['dy'], 36, delta=1)
+                self.assertAlmostEqual(block['box'][2], 109, delta=2)
+
+    def test_major_arc_can_touch_camera_edge(self):
+        frame = np.full((480, 640, 3), 215, np.uint8)
+        cv2.circle(frame, (12, 170), 48, (0, 230, 0), -1)
+        block = locate(frame)['block']
+        self.assertGreater(block['arc_degrees'], 180)
+        self.assertAlmostEqual(block['center'][0], 12, delta=1)
+        self.assertAlmostEqual(block['center'][1], 170, delta=1)
+
+    def test_reject_half_circle_and_rounded_rectangle(self):
+        for angle in (35, 90, 155):
+            with self.subTest(angle=angle):
+                frame = np.full((480, 640, 3), 215, np.uint8)
+                arc = cv2.ellipse2Poly((288, 204), (54, 54), 0, angle, angle+180, 1)
+                cv2.fillPoly(frame, [arc], (0, 0, 240))
+                self.assertIsNone(locate(frame)['block'])
+        frame = np.full((480, 640, 3), 215, np.uint8)
+        cv2.rectangle(frame, (190, 125), (369, 260), (0, 0, 240), -1)
+        frame = cv2.GaussianBlur(frame, (21, 21), 5)
+        self.assertIsNone(locate(frame)['block'])
+
+    def test_oblique_top_face_excludes_same_color_sidewall(self):
+        for top, wall in [((0, 0, 245), (0, 0, 115)), ((0, 0, 115), (0, 0, 245))]:
+            with self.subTest(top=top):
+                frame = np.full((480, 640, 3), 215, np.uint8)
+                cv2.fillConvexPoly(frame, np.int32([[237, 183], [377, 183],
+                                                   [339, 283], [275, 283]]), wall)
+                cv2.ellipse(frame, (307, 283), (32, 14), 0, 0, 360, wall, -1)
+                cv2.ellipse(frame, (307, 183), (70, 28), 0, 0, 360, top, -1)
+                block = locate(frame)['block']
+                self.assertIsNotNone(block['face_ellipse'])
+                self.assertAlmostEqual(block['dx'], -13, delta=2)
+                self.assertAlmostEqual(block['dy'], 57, delta=2)
+                self.assertLess(block['box'][3], 65)
+
+    def test_major_arc_of_tilted_top_face(self):
+        for span in (180, 207):
+            frame = np.full((480, 640, 3), 215, np.uint8)
+            arc = cv2.ellipse2Poly((300, 185), (70, 36), 26, 25, 25+span, 1)
+            cv2.fillPoly(frame, [arc], (0, 0, 240))
+            block = locate(frame)['block']
+            if span == 180:
+                self.assertIsNone(block)
+            else:
+                self.assertIsNotNone(block['face_ellipse'])
+                self.assertGreater(block['arc_degrees'], 180)
+                self.assertAlmostEqual(block['dx'], -20, delta=2)
+                self.assertAlmostEqual(block['dy'], 55, delta=2)

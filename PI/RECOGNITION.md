@@ -1,0 +1,148 @@
+# 树莓派颜色与二维码识别
+
+后台入口是 `main.py --mode combined`，负责采集、识别、更新预览和输出串口结果。
+开机后等待主控发送任务码，实时预览和串口心跳保持运行。
+也可用 `recognize.py` 手动运行纯视觉模式。
+运行环境复用 `/home/pi/opencv_test/.venv/bin/python`；旧工程及 legacy 文件未修改。
+
+## 启动和查看
+
+识别与串口服务 `cpi-vision` 及调试网页 `cpi-preview` 设为开机启动。
+树莓派本机浏览器打开 `http://127.0.0.1:8765/`。电脑调试时用 SSH 本地转发。
+```bash
+systemctl status cpi-vision cpi-preview --no-pager
+journalctl -u cpi-vision -f
+sudo systemctl stop cpi-vision
+```
+
+### 独立物块调试
+
+在树莓派终端运行下面的命令，摄像头就会直接处理物块。打开原来的调试网页，页面显示「物块调试中」，并实时标出物块颜色、顶面中心和相对画面中心的像素偏移。
+
+```bash
+sudo systemctl start cpi-block-debug
+```
+
+调试服务使用比赛任务 2 的识别流程，运行期间串口关闭。两个服务自动交接摄像头。调试完毕后，用下面的命令恢复比赛模式，等待主控任务码。树莓派下次开机也默认进入比赛模式。
+
+```bash
+sudo systemctl start cpi-vision
+```
+
+需要在树莓派桌面直接显示识别窗口时，先停止两个识别服务，再手动运行。按 Q 或 Esc 退出，之后可重新启动比赛服务。
+
+```bash
+sudo systemctl stop cpi-vision cpi-block-debug
+/home/pi/opencv_test/.venv/bin/python /home/pi/cpi-vision/recognize.py --mode block-debug --preview
+```
+
+### 其他纯视觉调试
+
+手动运行前先停止服务，避免两个进程争抢摄像头：
+```bash
+sudo systemctl stop cpi-vision cpi-block-debug
+cd /home/pi/cpi-vision
+/home/pi/opencv_test/.venv/bin/python recognize.py
+```
+Ctrl+C 退出。手动调试完成后可用 `sudo systemctl start cpi-vision` 恢复后台运行。
+
+在树莓派图形桌面终端显示预览（普通 SSH 终端不一定具备图形显示环境）：
+```bash
+/home/pi/opencv_test/.venv/bin/python recognize.py --preview
+```
+Q 或 Esc 退出。框表示当帧候选物体，Color ID 表示当前主物块的颜色编号。
+保存最新识别画面（每秒更新一次，需要 jpg/png 扩展名）：
+```bash
+/home/pi/opencv_test/.venv/bin/python recognize.py --duration 30 --snapshot artifacts/latest-camera.jpg
+```
+
+## 结果
+
+颜色编号：红 Red=1、黄 Yellow=2、蓝 Blue=3、绿 Green=4、黑 Black=5、浅蓝 Light Blue=6。
+`selected=(color_id, valid, dx, dy)` 给出当前主物块的顶面中心偏移。`valid=0` 表示没有符合条件的物块，此时四个字段均为 0。
+初次优先选画面中心附近的已分类色块；同一块仍在附近可见时继续选它。`--target-color Green` 可限定 `TARGET` 的颜色。
+物块使用当前帧的测量值，默认参考点为 `(290,260)`，右和上为正，单位为像素。
+圆环默认连续匹配 3 个处理帧，任一轴的坐标范围在 35 像素内时，发送最近 3 次的平均坐标并取整。网页显示当帧检测结果。
+
+二维码默认每 3 个处理帧检测一次，连续 3 次内容相同才确认。漏检或内容变化时重新计数。
+日志 `QR confirmed: '123+321'` 和周期日志 qr 字段给出原始文本。
+不假设二维码一定是数字或某种比赛业务格式；当前一次输出一个解码结果。
+UTF-8 文本上限 240 字节，超长结果不发布。识别丢失时清除结果；
+相机异常时清空颜色及二维码状态，并自动重新打开相机。
+普通终端日志可正确显示中文；OpenCV 预览文字使用内置英文字体，中文可能显示问号。
+
+## 校准
+
+参数位于 `config/default.json`：
+- color_detection.hsv：每种颜色的 HSV 上下限列表，H 范围 0..179，S/V 范围 0..255。
+  红色使用首尾两段色相。当前浅蓝默认覆盖偏青色范围，真实材料需要现场校准。
+- color_detection.roi：[x,y,width,height]，默认整个 640×480 画面。
+- color_detection.reference：[x,y]，默认 [290,260]。
+- stable_frames、stable_tolerance_px：圆环确认帧数、各轴坐标容差。
+- qr_every_frames、qr_stable_frames：二维码检测间隔和确认次数。
+
+修改配置后重启服务生效。相机固定为 640×480 MJPG，避免参考点与分辨率不匹配。
+HSV 是初始阈值，不能将合成色块测试当作比赛材料准确率验收。
+阴影、黑色背景和二维码印刷图案仍需要实际样本检查；固定灯光和识别区域会更容易校准。
+
+## 串口规则
+
+USB 主控串口由 `config/default.json` 的 `serial_device` 指定，使用 115200、8N1。
+未插主控或主控重连时，程序会自动重试，识别和预览可继续运行。
+
+沿用 V1 帧格式 `A5 5A | 版本 u8=1 | 类型 u8 | 序号 u16 | 载荷长度 u8 | 载荷 | CRC16 u16`。
+多字节字段为小端，CRC16/CCITT-FALSE 覆盖帧头到载荷末尾（含 `A5 5A`，不含 CRC 自身）。
+
+| 类型 | 方向 | 载荷 | 周期 |
+| --- | --- | --- | --- |
+| `0x01 HEARTBEAT` | 树莓派发出 | `uptime_ms:u32` | 500 ms |
+| `0x02 TARGET` | 树莓派发出 | `color:u8, valid:u8, dx:i16, dy:i16, age_ms:u16` | 100 ms |
+| `0x03 TARGET_ACK` | 主控回传 | `target_seq:u16, result:u8` | 按需 |
+| `0x04 STATUS` | 主控回传 | `state:u8, flags:u16, error:u16` | 按需 |
+| `0x05 TASK_CONTROL` | 主控发出 | `task_code:u8` | 按需 |
+| `0x06 QR_RESULT` | 树莓派发出 | `valid:u8, age_ms:u16`，有效时跟 1 至 240 字节 UTF-8 文本 | 确认立即发送，默认每 1000 ms 刷新 |
+| `0x07 LOCALIZATION` | 树莓派发出 | 见下方 | 100 ms |
+| `0x08 TASK_ACK` | 树莓派回传 | `request_seq:u16, task_code:u8, active_task:u8, status:u8` | 每条有效控制帧立即回包 |
+
+### 主控任务切换
+
+| 任务码 | 作用 | 任务结果帧 |
+| --- | --- | --- |
+| `0x00` | 结束当前任务，进入空闲 | 停止发送任务结果，心跳继续 |
+| `0x01` | 启动二维码识别 | `0x06 QR_RESULT` |
+| `0x02` | 启动色块识别 | `0x02 TARGET` 和 `0x07 LOCALIZATION`，`ring_count=0` |
+| `0x03` | 启动圆环靶标识别 | `0x07 LOCALIZATION`，`block_count=0` |
+
+`TASK_ACK.status` 的 `0` 表示执行成功，`1` 表示任务码未知，`2` 表示任务被配置禁用。
+ACK 中 `request_seq` 对应控制帧的序号，`active_task` 表示实际生效的任务码。新任务替换旧任务，清空旧结果和确认计数。重复发送同一活动任务会再次确认，不会重新计数。
+串口断开后回到空闲，重连后主控需重新下发任务。ACK 表示指令已生效。圆环和二维码仍需连续确认，色块的当帧结果从下一次发送周期开始可用。
+
+控制帧示例，序号分别为 1、2、3、4：
+
+```text
+启动二维码  A5 5A 01 05 01 00 01 01 E3 D5
+启动色块    A5 5A 01 05 02 00 01 02 5C 7E
+启动圆环    A5 5A 01 05 03 00 01 03 C9 18
+结束任务    A5 5A 01 05 04 00 01 00 87 79
+```
+
+### 定位结果
+
+`TARGET` 沿用旧色块参考点 `(290,260)`。
+新 `LOCALIZATION` 帧开头是 `age_ms:u16, block_count:u8, ring_count:u8`。
+先放 `block_count` 条 `color:u8, dx:i16, dy:i16`，再放 `ring_count` 条 `dx:i16, dy:i16`。
+每类最多 8 个。色块列表首位是当前主物块，`TARGET` 有效时对应这一块；圆环默认把离画面中心最近的目标放在首位。
+偏移相对画面中心 `(320,240)`，右和上为正，按整数像素发送。
+圆块颜色沿用红 1、黄 2、蓝 3、绿 4、黑 5、浅蓝 6，白色为 7，未知为 0。
+相机断开或还没读到结果时，两个数量清零，年龄为 `65535`。超过 `max_age_ms` 的结果也清零，默认 500 ms。
+主控固件需要解析 `0x07` 才能使用圆块、圆环偏移。只调试原有 `0x01` 至 `0x06` 时，可在配置里加上 `"localization_serial_enabled": false`。
+
+复查命令：
+```bash
+cd /home/pi/cpi-vision
+/home/pi/opencv_test/.venv/bin/python -m unittest discover -s tests -v
+/home/pi/opencv_test/.venv/bin/python scripts/mock_uart_test.py
+```
+
+修改前备份：`backup-before-vision-qr-20261128-201822.tar.gz`。
+原系统服务文件另存于 systemd/cpi-vision.service.before-recognition。

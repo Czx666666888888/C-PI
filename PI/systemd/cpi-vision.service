@@ -1,5 +1,5 @@
 [Unit]
-Description=C-PI vision and UART V1
+Description=C-PI camera recognition and serial output
 After=local-fs.target
 StartLimitIntervalSec=0
 

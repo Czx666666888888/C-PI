@@ -1,3 +1,5 @@
+2026-12-12：本分支的`PI/`已从树莓派实际运行目录回收，当前为GPIO UART（`/dev/serial0`，115200），已观察到C板STATUS和Pi心跳链路。来源、测试及未验证项见[回收记录](docs/pi_live_recovery_20261212.md)。本分支固件目录保留原历史，未同步当前C板固件。
+
 # C-PI 智能搬运机器人
 
 独立的 STM32F103C8T6 OPS9 定位固件见 [OPS9 开发入口](OPS9/README.md)，与下述 DJI C 板固件分别维护。
