@@ -9,7 +9,7 @@
   "baud": 115200,
   "coordinate_hz": 30,
   "block_workers": 3,
-  "target_color": null,
+  "target_color": "Red",
   "retry_seconds": 2.0,
   "max_age_ms": 500,
   "log_seconds": 5.0,

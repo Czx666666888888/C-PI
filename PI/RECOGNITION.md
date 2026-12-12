@@ -60,7 +60,8 @@ Q 或 Esc 退出。框表示当帧候选物体，Color ID 表示当前主物块�
 
 颜色编号：红 Red=1、黄 Yellow=2、蓝 Blue=3、绿 Green=4、黑 Black=5、浅蓝 Light Blue=6。
 `selected=(color_id, valid, dx, dy)` 给出当前主物块的顶面中心偏移。`valid=0` 表示没有符合条件的物块，此时四个字段均为 0。
-初次优先选画面中心附近的已分类色块；同一块仍在附近可见时继续选它。`--target-color Green` 可限定 `TARGET` 的颜色。
+当前红色对准测试将 `config/default.json` 的 `target_color` 设为 `"Red"`。色块任务和 block-debug 只拟合指定颜色，`TARGET` 和 `LOCALIZATION` 同时生效。红色消失时发送无效目标与空物块列表。二维码和圆环任务不受影响。
+用 `--target-color Green` 可切换为绿色。多色任务运行前将 `target_color` 恢复为 `null`，重启视觉程序后恢复多色并行定位。初次优先选画面中心附近的已分类色块，同一块仍在附近可见时继续选它。
 物块使用当前帧的测量值，默认参考点为 `(290,260)`，右和上为正，单位为像素。
 圆环默认连续匹配 3 个处理帧，任一轴的坐标范围在 35 像素内时，发送最近 3 次的平均坐标并取整。网页显示当帧检测结果。
 

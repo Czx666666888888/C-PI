@@ -51,9 +51,14 @@ def detect(frame, requested=None, settings=None, *, localization=None, scan_prin
     annotated = frame.copy()
     positions = {}
     kernel = np.ones((3, 3), np.uint8)
+    # In BLOCK mode the controller uses LOCALIZATION.blocks[0], not TARGET.
+    # Filter before fitting so both packets lose the target together.
+    single_color = requested if use_localized_blocks and not scan_printed else None
     for name, ranges in settings.get('hsv', DEFAULT_HSV).items():
         if name not in COLORS:
             raise ValueError('unknown color: ' + name)
+        if single_color and name != single_color:
+            continue
         mask = np.zeros((rh, rw), dtype=np.uint8)
         for low, high in ranges:
             mask |= cv2.inRange(hsv, np.array(low, np.uint8), np.array(high, np.uint8))
@@ -86,9 +91,10 @@ def detect(frame, requested=None, settings=None, *, localization=None, scan_prin
     else:
         if scan_printed:
             localization.update_printed(gray, (x0, y0))
-        neutral = cv2.inRange(hsv, (0, 0, 155), (179, 45, 255))
-        neutral = cv2.morphologyEx(neutral, cv2.MORPH_OPEN, kernel)
-        localization.update(neutral, 'White', (x0, y0), gray)
+        if not single_color:
+            neutral = cv2.inRange(hsv, (0, 0, 155), (179, 45, 255))
+            neutral = cv2.morphologyEx(neutral, cv2.MORPH_OPEN, kernel)
+            localization.update(neutral, 'White', (x0, y0), gray)
         localization.draw(annotated, select_primary=use_localized_blocks, previous=previous_block, requested=requested)
         if use_localized_blocks:
             target = localization.targets['block']

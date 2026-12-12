@@ -151,7 +151,8 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
     result_path = destination.with_suffix('.json') if destination and destination.suffix.lower() != '.json' else None
     result_temporary = result_path.with_suffix('.json.tmp') if result_path else None
     workers = None
-    worker_count = config.get('block_workers', 0)
+    # A single mask usually has too few candidates to justify worker IPC.
+    worker_count = 0 if config.get('target_color') else config.get('block_workers', 0)
     first_stamp = time.monotonic()
 
     def camera_for(task):

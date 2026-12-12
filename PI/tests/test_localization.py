@@ -14,6 +14,27 @@ def locate(frame, **settings):
 
 
 class LocalizationTests(unittest.TestCase):
+    def test_block_color_restricts_both_packets_and_drops_old_lock(self):
+        frame = np.full((480, 640, 3), 120, np.uint8)
+        cv2.circle(frame, (320, 240), 35, (0, 0, 0), -1)
+        cv2.circle(frame, (450, 300), 35, (255, 255, 255), -1)
+        previous = {'color': 'Black', 'center': [320, 240], 'box': [285, 205, 71, 71]}
+        for present in (True, False):
+            cv2.circle(frame, (210, 290), 35, (0, 0, 255) if present else (120, 120, 120), -1)
+            loc = Localization(frame.shape, printed_only=True)
+            target, _, _ = detect(frame, 'Red', localization=loc, scan_printed=False,
+                                  use_localized_blocks=True, previous_block=previous)
+            result = loc.result()
+            if present:
+                self.assertEqual(target, (1, 1, -80, -30))
+                self.assertEqual([(b['color'], b['dx'], b['dy']) for b in result['blocks']],
+                                 [('Red', -110, -50)])
+            else:
+                self.assertEqual(target, (0, 0, 0, 0))
+                self.assertEqual(result['blocks'], [])
+                self.assertIsNone(result['block'])
+            previous = result['block']
+
     def test_primary_block_keeps_identity_but_uses_current_coordinates(self):
         previous = None
         for blue, red in [((385, 240), (270, 150)), ((398, 240), (288, 225))]:
