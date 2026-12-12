@@ -1,0 +1,90 @@
+/* Task06 state machine with synthetic encoder and moving-camera feedback only. */
+#include "competition.h"
+#include "competition_config.h"
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#define HAL_GetTick() 0
+#define taskENTER_CRITICAL()
+#define taskEXIT_CRITICAL()
+#define vTaskSuspendAll()
+#define xTaskResumeAll() 0
+#define X_V2_Stop_Now(...) ((void)0)
+#define X_V2_En_Control(...) ((void)0)
+#define X_V2_Read_Sys_Params(...) ((void)0)
+#define X_V2_Traj_Pos_Control(...) ((void)0)
+#define visual_y_align_init()
+#define visual_y_align_release()
+#define visual_y_align_prepare_hold(v) 0
+#define visual_y_align_step(...) 0
+#define task_active(x) 1
+#define competition_config_error() 0
+typedef struct {uint16_t rotor_angle;int16_t rotor_speed;} moto_info_t;
+static struct {int hold_owned;} g_visual_y;
+static competition_config_t settings;
+static const competition_config_t *cfg(void) {return &settings;}
+static float angle=210, commands[8];
+static int n, grip, reached=1;
+static void gimbal_stop(void) {angle=-1;}
+static void gimbal_goto_angle(float a) {assert(n<8);commands[n++]=angle=a;}
+static void gimbal_goto_zero(void) {gimbal_goto_angle(0);}
+static int gm6020_get_feedback(moto_info_t *m,uint32_t *e) {
+    m->rotor_angle=(uint16_t)(angle*8192/360);m->rotor_speed=0;*e=1;return 1;
+}
+#define gimbal_is_target_reached(a,b) reached
+static int gimbal_update(int a,int b) {assert(angle>=0);return 42;}
+static void SG90_SetAngle(int a) {grip=a;}
+#include "arm_actual.inc"
+void pi_link_get_localization(pi_localization_t *l) {
+    memset(l,0,sizeof *l);l->valid=l->block_count=1;l->seq=l->last_rx_tick=task04_tick;
+    l->blocks[0].color=aq.color;
+    l->blocks[0].dx=(picking()==(ast==A_AFTER))?10:20;
+}
+void pi_link_get_control_target(pi_target_t *t) {assert(0);}
+static void step(void) {
+    task04_tick+=20;
+    for(int i=0;i<2;i++) {
+        axis_feedback_t a={0};a.pos_seen=a.vel_seen=1;a.frames=a.vel_tick=a.pos_tick=task04_tick;
+        feedback[i]=a;
+    }
+    int v=competition_arm_poll(task04_tick);
+    assert(!arm_fault && v==42);
+}
+int main(void) {
+    settings=g_competition_config;
+    settings.retract_deg=settings.clearance_lift_deg=0;
+    settings.id6_min_deg=settings.lift_min_deg=-1;
+    settings.id6_max_deg=settings.lift_max_deg=1;
+    settings.grip_settle_ms=200;
+    settings.poses[AP_HOME]=(competition_pose_t){0};
+    settings.poses[AP_CAR]=(competition_pose_t){
+        .hand={9,11,-1,1,1},.surface={19,21,-1,1,1},
+        .post_hand={9,11,-1,1,1},.post_surface={19,21,-1,1,1}};
+    competition_arm_init();
+    arm_box.id=1;arm_box.action=ARM_HOME;
+    for(int i=0;i<100 && !arm_result.done;i++) step();
+    assert(arm_result.mechanical && angle==210);
+    for(int slot=0;slot<3;slot++) for(int take=0;take<2;take++) {
+        n=0;arm_box.id++;arm_box.slot=slot;arm_box.color=1;arm_box.action=take?TAKE:STOW;
+        for(int i=0;i<250 && ast!=A_BACK_WORK;i++) step();
+        assert(ast==A_BACK_WORK);
+        reached=0;
+        for(int i=0;i<15;i++) {step();assert(arm_result.id!=arm_box.id);}
+        reached=1;
+        for(int i=0;i<15 && arm_result.id!=arm_box.id;i++) step();
+        assert(arm_result.id==arm_box.id && arm_result.material && arm_result.mechanical);
+        assert(grip==(take?-80:0) && angle==210 && ast==A_IDLE);
+        assert(n==(slot?4:2) && commands[0]==0 && commands[n-1]==210);
+        if(slot) assert(commands[1]==slot*30 && commands[2]==0);
+        float travel=0;
+        for(int i=n/2;i<n;i++) {
+            float delta=remainderf(commands[i]-commands[i-1],360);
+            assert(delta<0);travel+=delta;
+        }
+        assert(travel==-150-slot*30);
+        step();assert(angle==210 && n==(slot?4:2));
+    }
+    puts("PASS Task06 STOW/TAKE A/B/C; decreasing returns -150/-180/-210 and idle hold (synthetic)");
+}

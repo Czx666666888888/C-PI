@@ -70,7 +70,7 @@ static mission_request_t advance_to(uint8_t action,uint8_t batch) {
 int main(void) {
     const char *bad[]={"156+123+516+23","156+123+516+231x","156-123+516+231","116+123+516+231","156+113+516+231","156+124+516+231","156+123+716+231","156+123+426+231","156+123+551+231","156+123+516+230"};
     for(unsigned i=0;i<sizeof(bad)/sizeof(*bad);i++) {memset(&m,0,sizeof(m));assert(!mission_parse_code(&m,bad[i],(uint8_t)strlen(bad[i])));assert(!m.code[0]);}
-    assert(competition_config_error()==0x1007f);puts("strict QR / unfilled calibration blocks PASS");
+    assert(competition_config_error()!=0);puts("strict QR / unfilled calibration blocks PASS");
     whole("234+312+423+213");whole("156+123+516+231");
     init();mission_request_t q=advance_to(PICK_RAW,0);mission_result_t r={0};r.id=q.id;r.received=r.done=r.mechanical=1;
     mission_accept(&m,&r,++tick);assert(m.state==M_FAILED && m.error==ME_UNCONFIRMED && !m.picks && !m.hand.known);

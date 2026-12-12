@@ -34,3 +34,16 @@ result = subprocess.run(args, input='#include "robot_control_config.h"\n'+select
                         capture_output=True, text=True, check=True)
 assert 'ops_nav_test_route()' not in result.stdout and 'chassis_forward_for(' not in result.stdout
 print('PASS competition exclusive boot; trace .local/competition-sequence.csv; hardware UNVERIFIED')
+
+# Exercise the production Task06 arm FSM without HAL, CAN, UART or motors.
+port = (root/'firmware/Core/Src/competition_port.c').read_text(encoding='utf-8')
+arm = port[port.index('typedef struct {'):port.index('volatile uint32_t g_competition_stop')]
+arm += 'static volatile uint8_t arm_last_stage;\n'
+arm += port[port.index('static uint8_t fresh_axis'):port.index('void competition_can_feedback')]
+arm += port[port.index('typedef enum { A_IDLE'):port.index('void competition_format_oled')]
+(out/'arm_actual.inc').write_text(arm, encoding='utf-8')
+arm_exe = out/'arm.exe'
+subprocess.run([gcc, '-std=c99', '-I', str(out), '-I', str(root/'firmware/Core/Inc'),
+                str(root/'tools/tests/competition_host/arm.c'), str(config),
+                '-lm', '-o', str(arm_exe)], check=True)
+subprocess.run([str(arm_exe)], check=True)

@@ -338,7 +338,7 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
             }
             if(task_fault()) {fault(ME_LINK,0x7400A,now);return;}
         }
-        if(align_released==2U) {align_released=0;align_finished=0;xy_started=0;reset_selector(&q);}
+        if(align_released==2U) {align_finished=0;align_released=0;xy_started=0;reset_selector(&q);}
         alignment_poll(now);
         taskENTER_CRITICAL();r=arm_result;taskEXIT_CRITICAL();
         if(arm_received_id==q.id) g_mission.child_received=1;
@@ -361,7 +361,7 @@ uint8_t competition_drive_permitted(uint32_t now) {
  * PICK_RAW/PICK_C use the same XY core then relinquish 210deg ownership before
  * any station/car pose can arm the GM6020 controller. */
 typedef enum { A_IDLE,A_RETRACT,A_CLEAR,A_ROTATE,A_EXTEND,A_ALIGN,A_LOWER,
-               A_BEFORE,A_GRIP,A_RAISE,A_RETURN,A_AFTER,A_STOWED } arm_state_t;
+               A_BEFORE,A_GRIP,A_RAISE,A_RETURN,A_AFTER,A_STOWED,A_OUT_ZERO,A_BACK_ZERO,A_BACK_WORK } arm_state_t;
 static arm_state_t ast;
 static mission_request_t aq;
 static uint32_t arm_started,phase_started,pose_frames[2],axis_epoch[2],axis_errors[2],gm_epoch;
@@ -373,15 +373,16 @@ static uint8_t idle_pose;
 static float idle_lift,idle_reach,idle_angle;
 static float target_axis;
 static const competition_pose_t *ap;
+static competition_car_path_t car_path;
+static uint8_t car_action(void) {return (uint8_t)(aq.action==STOW || aq.action==TAKE);}
 static uint8_t picking(void) {return (uint8_t)(aq.action==PICK_RAW || aq.action==PICK_C || aq.action==TAKE);}
 static uint8_t homing(void) {return (uint8_t)(aq.action==ARM_HOME || aq.action==ARM_STOW);}
 static uint8_t pose_index(void) {
     switch(aq.action) {
     case PICK_RAW:return AP_RAW;
-    case STOW:case TAKE:return (uint8_t)(AP_A+aq.slot);
-    case PICK_C:case PLACE_C:return (uint8_t)(AP_C1+aq.slot);
-    case PLACE_T:return (uint8_t)(AP_T1+aq.slot);
-    case STACK_T:return (uint8_t)(AP_STACK1+aq.slot);
+    case STOW:case TAKE:return AP_CAR;
+    case PICK_C:case PLACE_C:case PLACE_T:return AP_GROUND;
+    case STACK_T:return AP_STACK;
     case ARM_SCAN:return AP_QR;
     default:return AP_HOME;
     }
@@ -397,11 +398,11 @@ static void arm_finish(uint32_t error,uint8_t mat) {
     mission_result_t r;memset(&r,0,sizeof(r));r.id=aq.id;r.raw_error=error;r.done=1;r.mechanical=(uint8_t)!error;r.material=mat;
     r.received=1;
     if(ast==A_AFTER) r.mechanical=1;
-    if(!error && (homing() || aq.action==ARM_SCAN)) {
+    if(!error) {
         idle_pose=1;
-        idle_reach=homing()?cfg()->retract_deg:ap->extend_deg;
-        idle_lift=ap->contact_lift_deg;
-        idle_angle=ap->angle_deg;
+        idle_reach=aq.action==ARM_SCAN?ap->extend_deg:cfg()->retract_deg;
+        idle_lift=mat?ap->carry_lift_deg:ap->contact_lift_deg;
+        idle_angle=COMP_WORK_DEG;
     }
     if(error) arm_stop();
     taskENTER_CRITICAL();arm_result=r;taskEXIT_CRITICAL();ast=A_IDLE;
@@ -489,13 +490,17 @@ int16_t competition_arm_poll(uint32_t now) {
     if(ast==A_IDLE && box.id && box.id!=aq.id) {
         if(!valid) return 0; /* bounded globally by ready/action deadline */
         aq=box;ap=&cfg()->poses[pose_index()];arm_started=now;
+        if(car_action()) {
+            if(aq.slot>=3U) {arm_finish(0x81014,0);return 0;}
+            car_path=competition_car_path(aq.slot);
+        }
         idle_pose=0;
         arm_received_id=aq.id;
         gm_epoch=epoch;for(i=0;i<2;i++) {axis_epoch[i]=f[i].epoch;axis_errors[i]=f[i].errors;}
         if(!initialized) {
             /* Refuse to define a software zero at an arbitrary physical pose. */
             if(fabsf(f[1].pos-cfg()->retract_deg)>2 || fabsf(f[0].pos-cfg()->poses[AP_HOME].contact_lift_deg)>2 ||
-               fabsf(remainderf((float)gm.rotor_angle*360.0f/8192.0f-cfg()->poses[AP_HOME].angle_deg,360.0f))>2.0f) {
+               fabsf(remainderf((float)gm.rotor_angle*360.0f/8192.0f-COMP_WORK_DEG,360.0f))>2.0f) {
                 arm_finish(0x81010,0);return 0;
             }
             vTaskSuspendAll();X_V2_En_Control(5U,true,false);(void)xTaskResumeAll();
@@ -523,7 +528,7 @@ int16_t competition_arm_poll(uint32_t now) {
        now-arm_started>=cfg()->raw_wait_ms+12U*cfg()->action_timeout_ms) {
         arm_finish(ast==A_BEFORE?0x81030U:ast==A_AFTER?0x81031U:0x81012U,0);return 0;
     }
-    if(!homing() && aq.action!=ARM_SCAN && !task_active(PI_TASK_BLOCK)) return 0;
+    if(!homing() && aq.action!=ARM_SCAN && !task_active(PI_TASK_BLOCK)) return gimbal_update(gm.rotor_angle,gm.rotor_speed);
     if(ast==A_ALIGN) {
         int16_t prepared=0;
         if(now-phase_started>=cfg()->raw_wait_ms) {arm_finish(0x81023,0);return 0;}
@@ -535,18 +540,26 @@ int16_t competition_arm_poll(uint32_t now) {
             return owned?voltage:prepared;
         }
         /* STOP consumed/release on the actuator owner before any next angle. */
-        visual_y_align_release();gimbal_stop();align_released=align_finished;
-        if(align_finished==2U) return 0;
-        need_align=0;
-        gimbal_goto_angle(ap->angle_deg); /* fresh station ownership, after visual release */
-        phase(A_LOWER,now);return 0;
+        if(align_released) return gimbal_update(gm.rotor_angle,gm.rotor_speed);
+        visual_y_align_release();
+        gimbal_goto_angle(COMP_WORK_DEG);
+        if(align_finished==1U) {need_align=0;phase(A_LOWER,now);}
+        align_released=align_finished;
+        return gimbal_update(gm.rotor_angle,gm.rotor_speed);
     }
     if(!was_entered) {
         entered=1;
         switch(ast) {
         case A_RETRACT:case A_RETURN:move_axis(1,cfg()->retract_deg,now);break;
         case A_CLEAR:move_axis(0,cfg()->clearance_lift_deg,now);break;
-        case A_ROTATE:gimbal_stop();gimbal_goto_angle(ap->angle_deg);break;
+        /* Both legs use the original shortest-path PID. 60 -> 0 -> 210
+         * gives -60 then -150, never the direct +150 shortcut. */
+        case A_OUT_ZERO:case A_BACK_ZERO:gimbal_goto_zero();break;
+        case A_ROTATE:
+            if(car_action()) gimbal_goto_angle(car_path.slot_deg);
+            else if(aq.action==ARM_HOME) gimbal_goto_angle(COMP_WORK_DEG);
+            break;
+        case A_BACK_WORK:gimbal_goto_angle(COMP_WORK_DEG);break;
         case A_EXTEND:move_axis(1,ap->extend_deg,now);break;
         case A_LOWER:move_axis(0,ap->contact_lift_deg,now);break;
         case A_GRIP:SG90_SetAngle(picking()?cfg()->grip_close_deg:cfg()->grip_open_deg);break;
@@ -554,11 +567,17 @@ int16_t competition_arm_poll(uint32_t now) {
         case A_STOWED:SG90_SetAngle(cfg()->grip_open_deg);break;
         default:break;
         }
-        return 0;
+        return ast==A_IDLE?0:gimbal_update(gm.rotor_angle,gm.rotor_speed);
     }
-    if(ast==A_ROTATE || ast>=A_EXTEND) voltage=gimbal_update(gm.rotor_angle,gm.rotor_speed);
+    voltage=gimbal_update(gm.rotor_angle,gm.rotor_speed);
     if(ast==A_RETRACT && settled(axis_reached(1,now),now)) phase(A_CLEAR,now);
-    else if(ast==A_CLEAR && settled(axis_reached(0,now),now)) phase(A_ROTATE,now);
+    else if(ast==A_CLEAR && settled(axis_reached(0,now),now))
+        phase(car_action() && car_path.via_zero?A_OUT_ZERO:A_ROTATE,now);
+    else if((ast==A_OUT_ZERO || ast==A_BACK_ZERO || ast==A_BACK_WORK) &&
+            settled(gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed),now)) {
+        if(ast==A_BACK_WORK) arm_finish(0,1);
+        else phase(ast==A_OUT_ZERO?A_ROTATE:A_BACK_WORK,now);
+    }
     else if(ast==A_ROTATE && settled(gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed),now)) {
         if(aq.action==ARM_HOME) phase(A_STOWED,now);
         else if(aq.action==ARM_STOW) phase(A_LOWER,now);
@@ -571,9 +590,13 @@ int16_t competition_arm_poll(uint32_t now) {
     else if(ast==A_GRIP && now-phase_started>=cfg()->grip_settle_ms) phase(A_RAISE,now);
     else if(ast==A_RAISE && settled(axis_reached(0,now),now)) phase(A_RETURN,now);
     else if(ast==A_RETURN && settled(axis_reached(1,now),now)) phase(A_AFTER,now);
-    else if(ast==A_AFTER && proof(now,1)) {arm_finish(0,1);voltage=0;gimbal_stop();}
+    else if(ast==A_AFTER && proof(now,1)) {
+        /* Verify in the slot view before turning the camera away. */
+        if(car_action()) phase(car_path.via_zero?A_BACK_ZERO:A_BACK_WORK,now);
+        else arm_finish(0,1);
+    }
     else if(ast==A_STOWED && now-phase_started>=cfg()->grip_settle_ms) {
-        arm_finish(0,0);voltage=gimbal_update(gm.rotor_angle,gm.rotor_speed);
+        arm_finish(0,0);
     }
     return voltage;
 }
