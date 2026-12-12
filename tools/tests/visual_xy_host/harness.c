@@ -208,6 +208,25 @@ int main(int argc,char **argv) {
   visual_xy_runtime_cancel();visual_y_align_release();assert(!g_visual_y.hold_owned);
   assert(!visual_xy_test_drive_permitted(tick));puts("runtime_repeat PASS");return 0;
  }
+ if(!strcmp(mode,"prior_disconnect") || !strcmp(mode,"pending_disconnect")) {
+  pi_filter_config_t cfg={320,240,12};pi_link_configure_filter(&cfg);gimbal_PID_init();
+  visual_y_align_init();visual_xy_test_init(tick);
+  pi_link_disconnect_isr();pi_link_process();
+  assert(g_pi_task_info.state==PI_TASK_DISCONNECTED);
+  cycle(23,-12,4); /* Fresh heartbeat, then two XY polls before the next Pi service. */
+  assert(!task_count && g_visual_xy.state==VISUAL_XY_WAIT_LINK && !g_visual_xy.pi_fault);
+  assert(!g_visual_xy.x_request && !g_visual_xy.y_request);
+  if(!strcmp(mode,"pending_disconnect")) {
+   pi_link_disconnect_isr();pi_link_process();cycle(23,-12,4);
+   assert(g_visual_xy.state==VISUAL_XY_FAULT && g_visual_xy.pi_fault==VISUAL_XY_PI_COMM_LOST);
+   verify_stopped();assert(!task_count);
+  } else {
+   for(unsigned i=0;i<150 && !terminal() && g_visual_xy.state!=VISUAL_XY_RUNNING;i++)cycle(23,-12,4);
+   assert(task_count==1 && g_pi_task_info.state==PI_TASK_ACTIVE);
+   assert(g_visual_xy.state==VISUAL_XY_RUNNING && !g_visual_xy.pi_fault);
+  }
+  printf("%s PASS\n",mode);return 0;
+ }
  if(!strncmp(mode,"pi_",3)) {
   char rows[4][22];
   unsigned expected=VISUAL_XY_PI_COMM_LOST;

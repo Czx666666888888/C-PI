@@ -239,7 +239,18 @@ uint8_t pi_link_request_task(pi_task_code_t task)
 
 void pi_link_get_task_info(pi_task_info_t *info)
 {
-    taskENTER_CRITICAL(); *info = g_pi_task_info; taskEXIT_CRITICAL();
+    taskENTER_CRITICAL();
+    *info = g_pi_task_info;
+    /* XY may poll twice before MAIN_Task runs. The pending command owns
+       this snapshot, even if the previous session ended disconnected. */
+    if (task_mailbox != 0xFFU) {
+        info->state = PI_TASK_QUEUED;
+        info->requested_task = task_mailbox;
+        info->active_known = 0U;
+        info->ack_status = 0xFFU;
+        info->request_seq = 0U;
+    }
+    taskEXIT_CRITICAL();
 }
 
 void pi_link_key_init(uint8_t pressed, uint32_t now)
@@ -527,9 +538,13 @@ static void service_tasks(void)
         g_pi_task_request = 0xFFU;
         g_pi_task_request_accepted = pi_link_request_task((pi_task_code_t)requested);
     }
-    taskENTER_CRITICAL(); requested = task_mailbox; task_mailbox = 0xFFU; taskEXIT_CRITICAL();
+    /* Atomically replace the mailbox with its queued task before readers
+       can observe an empty mailbox and the previous task's terminal state. */
+    taskENTER_CRITICAL();
+    requested = task_mailbox;
     if (requested != 0xFFU) {
-        clear_results(requested == PI_TASK_QR);
+        task_mailbox = 0xFFU;
+        g_pi_task_info.request_seq = 0U;
         g_pi_task_info.requested_task = requested;
         g_pi_task_info.active_known = 0U;
         g_pi_task_info.ack_status = 0xFFU;
@@ -538,6 +553,8 @@ static void service_tasks(void)
         if (!g_pi_task_info.generation) ++g_pi_task_info.generation;
         task_queued_tick = now;
     }
+    taskEXIT_CRITICAL();
+    if (requested != 0xFFU) clear_results(requested == PI_TASK_QR);
     if ((g_pi_task_info.state == PI_TASK_WAIT_ACK && (uint32_t)(now - task_sent_tick) >= TASK_ACK_TIMEOUT_MS) ||
         (g_pi_task_info.state == PI_TASK_QUEUED && (uint32_t)(now - task_queued_tick) >= TASK_ACK_TIMEOUT_MS)) {
         g_pi_task_info.state = PI_TASK_TIMEOUT;
