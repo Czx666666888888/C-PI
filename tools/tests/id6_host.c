@@ -28,6 +28,18 @@ static int wrong_axis,reject;
 static unsigned speed;
 static int rx=1;
 static unsigned HAL_GetTick(void) {return tick;}
+#include "competition_config.h"
+static int initialized,opens,closes;
+static void SG90_Init(void) {assert(MOTOR==5U && ++initialized==1);}
+static void SG90_SetAngle(int angle) {
+    assert(initialized==1);
+    if(angle==g_competition_config.grip_open_deg) {
+        assert(!moves && !enable && ++opens==1);
+    } else {
+        assert(angle==g_competition_config.grip_close_deg && ++closes==1);
+        assert(opens==1 && moves==1 && g_axis_test.state==ID6_HOLD && g_axis_test.gm_ready);
+    }
+}
 #include "id6.inc"
 void can_SendCmd(volatile uint8_t *p,uint8_t len) {
     CAN_HandleTypeDef bus={CAN1};
@@ -83,6 +95,10 @@ int main(int argc,char **argv) {
         if(mode("gm_wait") && i<50) assert(!enable && !moves);
     }
     axis_format_oled(rows);
+    assert(opens==(MOTOR==5U));
+    assert(closes==(MOTOR==5U && (g_axis_test.state==ID6_HOLD || mode("drift"))));
+    assert(g_axis_test.close_sent==closes);
+    if(closes) assert(strstr(rows[4],"GRIP CLOSE CMD"));
     for(int j=0;j<8;j++) assert(strlen(rows[j])<=21);
     assert(!strncmp(rows[0],LABEL,3));
     if(mode("no_rx") || wrong_axis) assert(!strcmp(rows[2],"POS --") && !strcmp(rows[3],"RPM --"));

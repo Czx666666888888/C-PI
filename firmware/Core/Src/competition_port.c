@@ -122,6 +122,11 @@ static void axis_fail(uint32_t error) {
     X_V2_Stop_Now(AXIS_ADDR,false);
 }
 void axis_test_init(void) {
+#if CPI_ID5_POSITION_TEST
+    SG90_Init();
+    SG90_SetAngle(g_competition_config.grip_open_deg);
+    g_axis_test.close_sent=0U;
+#endif
     axis_started=axis_at=HAL_GetTick();
     axis_query=axis_started-CPI_VISUAL_Y_POLL_MS;
     axis_drops=g_chassis_can_tx_drop_count;
@@ -190,7 +195,13 @@ void axis_test_poll(uint8_t gm_status,uint8_t gm_ready) {
         }
         if(g_axis_test.state==ID6_MOVE && now-axis_at>=AXIS_MOVE_MS) {axis_fail(6);return;}
     }
-    if(g_chassis_can_tx_drop_count!=axis_drops) axis_fail(2);
+    if(g_chassis_can_tx_drop_count!=axis_drops) {axis_fail(2);return;}
+#if CPI_ID5_POSITION_TEST
+    if(g_axis_test.state==ID6_HOLD && !g_axis_test.close_sent) {
+        SG90_SetAngle(g_competition_config.grip_close_deg);
+        g_axis_test.close_sent=1U;
+    }
+#endif
 }
 static const char *axis_reason(const id6_debug_t *d) {
     switch(d->error) {
@@ -225,6 +236,7 @@ void axis_format_oled(char rows[8][22]) {
     if(d.vel_seen) snprintf(rows[3],22,"RPM %+.1f",(double)d.rpm);
     else snprintf(rows[3],22,"RPM --");
     snprintf(rows[4],22,"CMD%u RX%lu",(unsigned)d.commands,(unsigned long)d.frames);
+    if(d.close_sent) snprintf(rows[4],22,"CMD%u GRIP CLOSE CMD",(unsigned)d.commands);
     if(d.error==4U) {
         /* Freeze the exact accepted sign and magnitude bytes before STOP. */
         snprintf(rows[5],22,"DRIFT 2deg RPM 2");

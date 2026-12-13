@@ -39,10 +39,10 @@ actual += port[port.index('void competition_can_feedback'):port.index('static ui
 for axis, flags in [(5, []), (6, ['-DCPI_ID5_POSITION_TEST=0','-DCPI_ID6_POSITION_TEST=1'])]:
     exe = out/f'id{axis}.exe'
     subprocess.run(cmd+flags+['-include','id6_relative.h','-I',str(xv/'Inc'),'-std=c99',str(root/'tools/tests/id6_host.c'),
-                        str(xv/'Src/X_V2.c'),'-lm','-o',str(exe)],check=True)
+                        str(xv/'Src/X_V2.c'),str(core/'Src/competition_config.c'),'-lm','-o',str(exe)],check=True)
     for mode in ('hold','gm_wait','gm_loss','gm_timeout','wrong_axis','reject','no_rx','loss','negative','positive','absolute','rpm','both','after_enable','tx_drop','timeout','stop','drift','wrap'):
         subprocess.run([str(exe),mode],check=True)
-print('PASS: ID5/ID6 isolated boot, configured X_V2 frame, OLED fault snapshots, hold and fault latches; hardware UNVERIFIED')
+print('PASS: ID5/ID6 isolated boot, configured X_V2 frame, ID5 open then close once after HOLD, fault latches; hardware UNVERIFIED')
 
 # Confirm the match table consumes signed offsets, independent of the encoder reading.
 sheet = (core/'Inc/id5_teach.h').read_text(encoding='utf-8')

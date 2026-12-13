@@ -9,7 +9,7 @@ typedef struct {
     uint32_t error,frames,commands,elapsed_ms;
     id6_state_t fault_stage;
     uint8_t fresh,pos_seen,vel_seen,tx_drop,zero_valid;
-    uint8_t gm_ready;
+    uint8_t gm_ready,close_sent; /* PWM request only; SG90 has no position feedback. */
     uint8_t pos_payload[5],vel_payload[3];
 } id6_debug_t;
 /* Both KEY tests share a nonblocking FSM. Keep distinct debug symbols. */
