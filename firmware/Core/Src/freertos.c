@@ -346,7 +346,7 @@ void StartDefaultTask(void const * argument)
     {
       static uint8_t last_page=255U;
       uint8_t page=(uint8_t)((HAL_GetTick()/3000U)%3U);
-      competition_format_oled(pi_rows);
+      if(competition_format_oled(pi_rows)) page=3U;
       if(page!=last_page) {OLED_Clear();last_page=page;}
       if(page==0U && g_mission.code[0]) {
         char top[9],bottom[9];

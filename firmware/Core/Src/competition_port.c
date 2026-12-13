@@ -59,6 +59,25 @@ static uint8_t fresh_axis(axis_feedback_t *a,uint8_t index,uint32_t now) {
     taskENTER_CRITICAL();*a=feedback[index];taskEXIT_CRITICAL();
     return (uint8_t)(a->pos_seen && a->vel_seen && now-a->pos_tick<100U && now-a->vel_tick<100U);
 }
+/* Task04 publishes the preflight inputs before fault cancellation stops ID5 polling. */
+typedef struct {
+    uint8_t ok,seen,stable_ms,frames;
+} startup_view_t;
+static volatile startup_view_t startup_view;
+static void startup_sample(uint32_t now,uint8_t chassis,uint8_t ops,uint8_t pi,
+                           uint8_t gm,uint8_t arm,uint32_t elapsed,uint32_t frames) {
+    axis_feedback_t lift;
+    startup_view_t v;
+    (void)fresh_axis(&lift,0,now);
+    v.ok=(uint8_t)((chassis?1U:0U) | (ops?2U:0U) | (pi?4U:0U) |
+        (lift.pos_seen && now-lift.pos_tick<100U?8U:0U) |
+        (lift.vel_seen && now-lift.vel_tick<100U?16U:0U) |
+        (gm?32U:0U) | (arm?64U:0U));
+    v.seen=(uint8_t)(startup_view.seen | v.ok);
+    v.stable_ms=(uint8_t)(elapsed>200U?200U:elapsed);
+    v.frames=(uint8_t)(frames>2U?2U:frames);
+    taskENTER_CRITICAL();startup_view=v;taskEXIT_CRITICAL();
+}
 void competition_can_feedback(CAN_HandleTypeDef *can,const CAN_RxHeaderTypeDef *h,const uint8_t d[8]) {
 #if CPI_COMPETITION_ENABLE || CPI_AXIS_POSITION_TEST
     uint8_t index;uint32_t mag,now=HAL_GetTick();volatile axis_feedback_t *a;
@@ -399,6 +418,7 @@ static uint8_t action_window(const mission_request_t *q) {
     return (uint8_t)(fabsf(x-p.x)<=.02f && fabsf(y-p.y)<=(q->phase==P_RAW?.025f:.02f));
 }
 void competition_init(uint32_t now) {
+    startup_view.seen=startup_view.ok=startup_view.stable_ms=startup_view.frames=0;
     work_hold=xy_stop=0;mission_init(&g_mission,now);task04_tick=now;dispatched=0;stable=0;
     arm_cancel=0;g_competition_stop=0;qr_task_sent=expected_pi_task=pi_bound=0;
     if(competition_config_error()) fault(ME_CONFIG,competition_config_error(),now);
@@ -794,8 +814,12 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
     if(terminal()) return;
     if(g_competition_stop) {fault(ME_ABORT,0,now);return;}
     if(g_mission.state==M_WAIT_READY) {
+        uint8_t ops=g_ops_pose.valid,pi=pi_link_heartbeat_online(),arm=arm_ready;
+        uint8_t gm=gm6020_get_feedback(0,0);
+        ready=(uint8_t)(chassis_ready && ops && pi && arm && gm);
+        startup_sample(now,chassis_ready,ops,pi,gm,arm,
+            ready && stable?now-stable_at:0U,ready && stable?g_ops_pose.frames-stable_frames:0U);
         if(now-g_mission.started>=10000U) {fault(ME_TIMEOUT,0x74001,now);return;}
-        ready=(uint8_t)(chassis_ready && g_ops_pose.valid && pi_link_heartbeat_online() && arm_ready && gm6020_get_feedback(0,0));
         if(!ready) {stable=0;return;}
         if(!stable) {stable=1;stable_at=now;stable_frames=g_ops_pose.frames;return;}
         if(now-stable_at<200U || g_ops_pose.frames-stable_frames<2U) return;
@@ -1164,7 +1188,24 @@ int16_t competition_arm_poll(uint32_t now) {
     }
     return voltage;
 }
-void competition_format_oled(char rows[8][22]) {
+uint8_t competition_format_oled(char rows[8][22]) {
+    uint8_t timeout=(uint8_t)(g_mission.state==M_FAILED && g_mission.raw_error==0x74001U);
+    if(g_mission.state==M_WAIT_READY || timeout) {
+        static const char *const labels[]={"CHASSIS","OPS9","PI UART","ID5 POS","ID5 RPM","GM6020","ARM"};
+        startup_view_t v;
+        uint8_t i;
+        taskENTER_CRITICAL();v=startup_view;taskEXIT_CRITICAL();
+        if(timeout) snprintf(rows[0],22,"S2 FAIL RAW:00074001");
+        else snprintf(rows[0],22,"S2 CHECK %ums F%u/2",(unsigned)v.stable_ms,(unsigned)v.frames);
+        for(i=0;i<7;i++) {
+            unsigned bit=1U<<i;
+            const char *status=(v.ok&bit)?"OK":(v.seen&bit)?"LOST":timeout?"MISS":"WAIT";
+            snprintf(rows[i+1],22,"%-8s %s",labels[i],status);
+        }
+        if(timeout && v.ok==127U)
+            snprintf(rows[7],22,"ARM OK %ums F%u/2",(unsigned)v.stable_ms,(unsigned)v.frames);
+        return 1;
+    }
     snprintf(rows[0],22,"%s",g_mission.code[0]?g_mission.code:"S2 WAIT TASK CODE");
     snprintf(rows[1],22,"STATE:%u PHASE:%u",(unsigned)g_mission.state,(unsigned)g_mission.phase);
     snprintf(rows[2],22,"B:%u ITEM:%u ARM:%u",g_mission.batch+1U,g_mission.item+1U,(unsigned)ast);
@@ -1173,4 +1214,5 @@ void competition_format_oled(char rows[8][22]) {
     snprintf(rows[5],22,"REQ:%lu LOG:%u",(unsigned long)g_mission.request.id,g_mission.log_count);
     snprintf(rows[6],22,"%s",g_mission.state==M_FAILED?"FAULT LATCHED RESET":g_mission.state==M_COMPLETE?"S2 ROUTE DONE LOCKED":"UNVERIFIED TEACH S2");
     snprintf(rows[7],22,"%s","CARGO UNVERIFIED");
+    return 0;
 }

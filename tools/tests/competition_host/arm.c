@@ -64,7 +64,33 @@ static void step(void) {
         assert(task04_tick-grip_at>=CPI_ID5_GRIP_WAIT_MS);
     assert(!arm_fault && v==42);
 }
+mission_t g_mission;
+static void startup_oled_test(void) {
+    char rows[8][22];
+    g_mission.state=M_WAIT_READY;
+    startup_sample(100,1,1,1,0,0,0,0);
+    assert(competition_format_oled(rows));
+    assert(strstr(rows[1],"OK") && strstr(rows[2],"OK") && strstr(rows[3],"OK"));
+    assert(strstr(rows[4],"WAIT") && strstr(rows[6],"WAIT"));
+    feedback[0].pos_seen=1;feedback[0].pos_tick=199;
+    startup_sample(200,1,0,1,1,0,0,0);
+    g_mission.state=M_FAILED;g_mission.raw_error=0x74001;
+    memset((void*)feedback,0,sizeof(feedback));
+    assert(competition_format_oled(rows) && strstr(rows[0],"00074001"));
+    assert(strstr(rows[2],"LOST") && strstr(rows[4],"OK") && strstr(rows[5],"MISS"));
+    assert(strstr(rows[6],"OK") && strstr(rows[7],"MISS"));
+    for(int i=0;i<8;i++) assert(strlen(rows[i])<=21);
+    feedback[0].pos_seen=feedback[0].vel_seen=1;
+    feedback[0].pos_tick=feedback[0].vel_tick=300;
+    startup_sample(300,1,1,1,1,1,180,1);
+    assert(competition_format_oled(rows) && strstr(rows[7],"180ms F1/2"));
+    g_mission.state=M_RUNNING;
+    assert(!competition_format_oled(rows) && strstr(rows[0],"WAIT TASK CODE"));
+    memset((void*)feedback,0,sizeof(feedback));
+    puts("PASS startup OLED live, latched 74001, missing/stale feedback, stability, normal pages");
+}
 int main(void) {
+    startup_oled_test();
     settings=g_competition_config;
     assert(settings.poses[AP_CAR].extend_deg==0);
     assert(settings.retract_deg==0 && settings.poses[AP_HOME].extend_deg==0);
