@@ -716,6 +716,7 @@ static uint8_t entered,settling,proof_stable,initialized;
 static uint8_t idle_pose;
 static float idle_lift,idle_reach,idle_angle;
 static float target_axis;
+static id6_relative_t lift_ref; /* Task06 owns the initial ID5 encoder reference. */
 static const competition_pose_t *ap;
 static competition_car_path_t car_path;
 static uint8_t car_action(void) {return (uint8_t)(aq.action==STOW || aq.action==TAKE);}
@@ -784,9 +785,13 @@ static uint8_t proof(uint32_t now,uint8_t after) {
 static void move_axis(uint8_t index,float target,uint32_t now) {
     axis_feedback_t a;float delta;uint8_t addr=(uint8_t)(5U+index);
     if(!fresh_axis(&a,index,now)) {arm_finish(0x81001U+index,0);return;}
+    if(index==0U) {
+        if(!lift_ref.valid) {arm_finish(0x81016,0);return;}
+        target+=lift_ref.zero;
+    }
     target_axis=target;delta=target-a.pos;pose_frames[index]=a.frames;
     /* Already at the mark: wait for new feedback, avoid zero-length moves. */
-    if(index==1U && delta==0.0f && fabsf(a.rpm)<=2.0f) return;
+    if(delta==0.0f && fabsf(a.rpm)<=2.0f) return;
     /* Preserve existing driver and limits. New taught targets, same ID6 20RPM;
      * lift uses the existing 300RPM/800RPMps driver envelope. */
     vTaskSuspendAll();
@@ -806,6 +811,7 @@ static uint8_t settled(uint8_t ok,uint32_t now) {
     return (uint8_t)(now-settled_at>=200U);
 }
 void competition_arm_init(void) {
+    lift_ref.valid=0U;
     ast=A_IDLE;aq.id=0;task06_tick=HAL_GetTick();arm_ready=0;initialized=idle_pose=0;arm_fault=0;
     visual_y_align_init();
 }
@@ -844,12 +850,14 @@ int16_t competition_arm_poll(uint32_t now) {
         arm_received_id=aq.id;
         gm_epoch=epoch;for(i=0;i<2;i++) {axis_epoch[i]=f[i].epoch;axis_errors[i]=f[i].errors;}
         if(!initialized) {
-            /* Refuse to define a software zero at an arbitrary physical pose. */
-            if(fabsf(f[1].pos-cfg()->retract_deg)>2 || fabsf(f[0].pos-cfg()->poses[AP_HOME].contact_lift_deg)>2 ||
+            /* Only the initial ARM_HOME can acquire the lift reference. */
+            if(aq.action!=ARM_HOME || lift_ref.valid || fabsf(f[0].rpm)>2.0f ||
+               fabsf(f[1].pos-cfg()->retract_deg)>2 ||
                fabsf(remainderf((float)gm.rotor_angle*360.0f/8192.0f-COMP_WORK_DEG,360.0f))>2.0f) {
                 arm_finish(0x81010,0);return 0;
             }
             vTaskSuspendAll();X_V2_En_Control(5U,true,false);(void)xTaskResumeAll();
+            id6_relative_begin(&lift_ref,f[0].pos,now);
             vTaskSuspendAll();X_V2_En_Control(6U,true,false);(void)xTaskResumeAll();initialized=1;
         }
         /* Start in blue: verify the taught folded pose; do not unfold/lift to
@@ -858,7 +866,7 @@ int16_t competition_arm_poll(uint32_t now) {
     }
     if(ast==A_IDLE) {
         if(idle_pose && initialized) {
-            if(fabsf(f[0].pos-idle_lift)>2.0f || fabsf(f[1].pos-idle_reach)>2.0f ||
+            if(fabsf(id6_relative_deg(&lift_ref,f[0].pos)-idle_lift)>2.0f || fabsf(f[1].pos-idle_reach)>2.0f ||
                fabsf(remainderf((float)gm.rotor_angle*360.0f/8192.0f-idle_angle,360.0f))>2.0f) {
                 arm_fault=0x81013;arm_stop();idle_pose=0;return 0;
             }
@@ -871,6 +879,13 @@ int16_t competition_arm_poll(uint32_t now) {
     if((ast!=A_ALIGN && now-phase_started>=cfg()->action_timeout_ms) ||
        now-arm_started>=cfg()->raw_wait_ms+12U*cfg()->action_timeout_ms) {
         arm_finish(ast==A_BEFORE?0x81030U:ast==A_AFTER?0x81031U:ast==A_VERIFY_HOLD?0x81032U:0x81012U,0);return 0;
+    }
+    if(aq.action==ARM_HOME) {
+        int status=id6_relative_step(&lift_ref,f[0].pos,f[0].rpm,f[0].pos_tick,f[0].vel_tick);
+        if(status<0 || (status>0 && (fabsf(id6_relative_deg(&lift_ref,f[0].pos))>2.0f ||
+                                     fabsf(f[0].rpm)>2.0f))) {
+            arm_finish(0x81016,0);return 0;
+        }
     }
     if(!homing() && aq.action!=ARM_SCAN &&
        !task_active(ring_action(aq.action) && ast!=A_VERIFY_HOLD && !align_released?PI_TASK_RING:PI_TASK_BLOCK))
@@ -928,7 +943,9 @@ int16_t competition_arm_poll(uint32_t now) {
         else phase(ast==A_OUT_ZERO?A_ROTATE:A_BACK_WORK,now);
     }
     else if(ast==A_ROTATE && settled(gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed),now)) {
-        if(aq.action==ARM_HOME) phase(A_STOWED,now);
+        if(aq.action==ARM_HOME) {
+            if(lift_ref.valid) phase(A_STOWED,now);
+        }
         else if(aq.action==ARM_STOW) phase(A_LOWER,now);
         else if(car_action() || aq.action==ARM_SCAN) phase(A_EXTEND,now);
         else if(fabsf(f[1].pos-cfg()->retract_deg)>2.0f || fabsf(f[1].rpm)>2.0f) {

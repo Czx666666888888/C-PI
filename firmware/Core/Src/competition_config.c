@@ -6,22 +6,21 @@
  * UNSET fails validation even when encoder zero is a legitimate teach point.
  * Replace each UNSET once. Leave verification off until tested on hardware. */
 #define UNSET           1000000.0f
-/* Align both physical marks BEFORE powering the drives. The drives zero at
- * power-up; feedback alone cannot verify the marks. No software re-zero. */
+/* Align both marks before power-up. ID6 retains its driver reference. */
 #define REACH_HOME      0.0f
 #define REACH_RAW       REACH_HOME /* external XY starts at the mark */
 #define REACH_CAR       UNSET
 #define REACH_GROUND    REACH_HOME
 #define REACH_STACK     REACH_GROUND
 #define REACH_QR        REACH_HOME
-/* Reuse ID5 trial REL values without changing the match's absolute feedback checks. */
-#define LIFT_SAFE       ID5_FROM_HOME(ID5_SAFE_REL)
-#define LIFT_HOME       ID5_HOME_DEG
-#define LIFT_RAW        ID5_FROM_HOME(ID5_RAW_REL)
-#define LIFT_CAR        ID5_FROM_HOME(ID5_CAR_REL)
-#define LIFT_GROUND     ID5_FROM_HOME(ID5_GROUND_REL)
-#define LIFT_STACK      ID5_FROM_HOME(ID5_STACK_REL)
-#define LIFT_QR         ID5_FROM_HOME(ID5_QR_REL)
+/* Signed lift offsets from the single ARM_HOME reference. */
+#define LIFT_SAFE       ID5_SAFE_REL
+#define LIFT_HOME       0.0f
+#define LIFT_RAW        ID5_RAW_REL
+#define LIFT_CAR        ID5_CAR_REL
+#define LIFT_GROUND     ID5_GROUND_REL
+#define LIFT_STACK      ID5_STACK_REL
+#define LIFT_QR         LIFT_HOME
 
 /* Moving camera: share hand windows only after verifying all views.
  * Replace {0} with {xmin,xmax,ymin,ymax,1} in LOCALIZATION dx/dy.

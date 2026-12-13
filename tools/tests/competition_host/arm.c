@@ -1,5 +1,6 @@
 /* Task06 state machine with synthetic encoder and moving-camera feedback only. */
 #include "competition.h"
+#include "id6_relative.h"
 #include "competition_config.h"
 #include <assert.h>
 #include <math.h>
@@ -14,7 +15,12 @@
 #define X_V2_Stop_Now(...) ((void)0)
 #define X_V2_En_Control(...) ((void)0)
 #define X_V2_Read_Sys_Params(...) ((void)0)
-#define X_V2_Traj_Pos_Control(...) ((void)0)
+static float raw_lift=-242.3f;
+static unsigned lift_moves;
+static void move_fake(unsigned addr,unsigned dir,float deg) {
+    if(addr==5U) {raw_lift+=dir?-deg:deg;lift_moves++;}
+}
+#define X_V2_Traj_Pos_Control(addr,dir,acc,dec,rpm,deg,ref,sync) move_fake(addr,dir,deg)
 #define visual_y_align_init()
 #define visual_y_align_release()
 #define visual_y_align_prepare_hold(v) 0
@@ -51,6 +57,7 @@ static void step(void) {
     task04_tick+=20;
     for(int i=0;i<2;i++) {
         axis_feedback_t a={0};a.pos_seen=a.vel_seen=1;a.frames=a.vel_tick=a.pos_tick=task04_tick;
+        if(!i) a.pos=raw_lift;
         feedback[i]=a;
     }
     int v=competition_arm_poll(task04_tick);
@@ -60,16 +67,18 @@ int main(void) {
     settings=g_competition_config;
     assert(settings.retract_deg==0 && settings.poses[AP_HOME].extend_deg==0);
     assert(settings.poses[AP_HOME].contact_lift_deg==0);
-    settings.clearance_lift_deg=0;
+    settings.clearance_lift_deg=-45;
     settings.grip_settle_ms=200;
 
     settings.poses[AP_CAR]=(competition_pose_t){
+        .contact_lift_deg=-180,.carry_lift_deg=-45,
         .hand={9,11,-1,1,1},.surface={19,21,-1,1,1},
         .post_hand={9,11,-1,1,1},.post_surface={19,21,-1,1,1}};
     competition_arm_init();
     arm_box.id=1;arm_box.action=ARM_HOME;
     for(int i=0;i<100 && !arm_result.done;i++) step();
-    assert(arm_result.mechanical && angle==210);
+    assert(arm_result.mechanical && angle==210 && lift_ref.valid && !lift_moves);
+    assert(fabsf(lift_ref.zero+242.3f)<0.01f);
     for(int slot=0;slot<3;slot++) for(int take=0;take<2;take++) {
         n=0;arm_box.id++;arm_box.slot=slot;arm_box.color=1;arm_box.action=take?TAKE:STOW;
         for(int i=0;i<250 && ast!=A_BACK_WORK;i++) step();
@@ -88,6 +97,7 @@ int main(void) {
             assert(delta<0);travel+=delta;
         }
         assert(travel==-150-slot*30);
+        assert(fabsf(raw_lift+287.3f)<0.01f);
         step();assert(angle==210 && n==(slot?4:2));
     }
     const int outside[]={PICK_RAW,PLACE_C,PICK_C,PLACE_T,STACK_T};
@@ -98,6 +108,7 @@ int main(void) {
         int p=outside[j]==PICK_RAW?AP_RAW:outside[j]==STACK_T?AP_STACK:AP_GROUND;
         assert(settings.poses[p].extend_deg==0);
         settings.poses[p]=settings.poses[AP_CAR];
+        settings.poses[p].contact_lift_deg=p==AP_RAW?-360:p==AP_GROUND?-720:-540;
         settings.poses[p].base=settings.poses[p].post_base=(competition_roi_t){29,31,-1,1,1};
         for(int i=0;i<100 && !need_align;i++) {step();assert(ast!=A_EXTEND);}
         assert(need_align && ast==A_ALIGN && angle==210);
@@ -110,9 +121,17 @@ int main(void) {
             for(int i=0;i<20;i++) {step();assert(ast==A_VERIFY_HOLD);}
             active_task=PI_TASK_BLOCK;
         }
-        for(int i=0;i<240 && arm_result.id!=arm_box.id;i++) step();
+        for(int i=0;i<240 && arm_result.id!=arm_box.id;i++) {
+            step();
+            if(ast==A_GRIP) assert(fabsf(raw_lift+242.3f-settings.poses[p].contact_lift_deg)<0.01f);
+        }
         assert(arm_result.id==arm_box.id && arm_result.material && arm_result.mechanical);
     }
+    n=0;arm_box.id++;arm_box.action=ARM_STOW;
+    for(int i=0;i<200 && arm_result.id!=arm_box.id;i++) step();
+    assert(arm_result.id==arm_box.id && arm_result.mechanical && lift_moves);
+    step();assert(fabsf(raw_lift+242.3f)<0.01f && fabsf(lift_ref.zero+242.3f)<0.01f);
+    puts("PASS Task06 ID5 nonzero boot, five relative heights and return to original mark");
     puts("PASS Task06 external zero start, loss/retract, RING to BLOCK handoff and stack (synthetic)");
     puts("PASS Task06 STOW/TAKE A/B/C; decreasing returns -150/-180/-210 and idle hold (synthetic)");
 }

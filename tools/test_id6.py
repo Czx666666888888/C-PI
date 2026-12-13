@@ -44,9 +44,9 @@ for axis, flags in [(5, []), (6, ['-DCPI_ID5_POSITION_TEST=0','-DCPI_ID6_POSITIO
         subprocess.run([str(exe),mode],check=True)
 print('PASS: ID5/ID6 isolated boot, configured X_V2 frame, OLED fault snapshots, hold and fault latches; hardware UNVERIFIED')
 
-# Confirm the match table consumes signed offsets, including a nonzero HOME.
+# Confirm the match table consumes signed offsets, independent of the encoder reading.
 sheet = (core/'Inc/id5_teach.h').read_text(encoding='utf-8')
-values = {'HOME_DEG':'-242.3f','RAW_REL':'-360.0f','CAR_REL':'-90.0f',
+values = {'RAW_REL':'-360.0f','CAR_REL':'-90.0f',
           'GROUND_REL':'-720.0f','STACK_REL':'-540.0f','SAFE_REL':'0.0f'}
 import re
 for field, value in values.items():
@@ -57,15 +57,15 @@ fixture.write_text(sheet + """
 #include <assert.h>
 int main(void) {
     const competition_pose_t *p=g_competition_config.poses;
-    assert(fabsf(p[AP_RAW].contact_lift_deg+602.3f)<0.01f);
-    assert(fabsf(p[AP_CAR].contact_lift_deg+332.3f)<0.01f);
-    assert(fabsf(p[AP_GROUND].contact_lift_deg+962.3f)<0.01f);
-    assert(fabsf(p[AP_STACK].contact_lift_deg+782.3f)<0.01f);
-    assert(fabsf(p[AP_STACK].carry_lift_deg+242.3f)<0.01f);
-    assert(ID5_FROM_HOME(ID5_UNSET)==ID5_UNSET);
+    assert(fabsf(p[AP_RAW].contact_lift_deg+360.0f)<0.01f);
+    assert(fabsf(p[AP_CAR].contact_lift_deg+90.0f)<0.01f);
+    assert(fabsf(p[AP_GROUND].contact_lift_deg+720.0f)<0.01f);
+    assert(fabsf(p[AP_STACK].contact_lift_deg+540.0f)<0.01f);
+    assert(fabsf(p[AP_STACK].carry_lift_deg+0.0f)<0.01f);
+    assert(p[AP_HOME].contact_lift_deg==0 && p[AP_QR].contact_lift_deg==0);
     return 0;
 }
 """, encoding='utf-8')
 subprocess.run(cmd+['-I',str(core/'Src'),str(fixture),'-lm','-o',str(out/'teach.exe')],check=True)
 subprocess.run([str(out/'teach.exe')],check=True)
-print('PASS: ID5 match table uses HOME + REL, missing values remain invalid')
+print('PASS: ID5 match table uses REL with folded HOME and QR')
