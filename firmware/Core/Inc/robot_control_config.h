@@ -1,7 +1,7 @@
 /* 实际编译参数见下方宏定义；运行调用参数及默认值在对应.c文件顶部。 */
 #ifndef ROBOT_CONTROL_CONFIG_H
 #define ROBOT_CONTROL_CONFIG_H
-/* KEY default: ID5 down, close and return. Set both single-axis switches to 0 for XY.
+/* With competition disabled, KEY defaults to ID5 down, close and return. Set both single-axis switches to 0 for XY.
  * Competition, when explicitly enabled, takes priority over every test. */
 #ifndef CPI_ID5_POSITION_TEST
 #define CPI_ID5_POSITION_TEST 1
@@ -14,7 +14,7 @@
 #endif
 #define CPI_ID6_TARGET_DEG 720.0f /* signed motor degrees relative to stationary KEY start */
 #ifndef CPI_COMPETITION_ENABLE
-#define CPI_COMPETITION_ENABLE 0
+#define CPI_COMPETITION_ENABLE 1
 #endif
 /* Current physical Pi link: GPIO UART -> C-board USART6, 115200 8N1.
  * 0 selects the previous USB CDC backend. USART1 remains OPS-only. */

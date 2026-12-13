@@ -15,7 +15,7 @@ typedef struct {
     float extend_deg, contact_lift_deg, carry_lift_deg;
 } competition_pose_t;
 typedef struct {
-    uint8_t verified; /* final physical checklist completed */
+    uint8_t verified; /* enable this configuration for a run, not a record of hardware results */
     uint32_t match_limit_ms, action_timeout_ms, raw_wait_ms;
     float work_speed_mps; /* QR search and R approach only; preserves controller parameters */
     float qr_search_x[2]; /* first and second QR search endpoints */

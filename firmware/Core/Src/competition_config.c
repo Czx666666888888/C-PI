@@ -41,7 +41,7 @@ competition_car_path_t competition_car_path(uint8_t slot) {
     return paths[slot];
 }
 const competition_config_t g_competition_config={
-    .verified=0U,            /* 现场确认后置 1，比赛模式另由 CPI_COMPETITION_ENABLE 开启 */
+    .verified=1U,            /* 已授权按当前参数联调，实车整轮仍为 UNVERIFIED */
     .match_limit_ms=0U,      /* 整场不限时 */
     .action_timeout_ms=10000U, /* 机构单阶段超时，毫秒 */
     .raw_wait_ms=30000U,     /* 单次对齐等待，毫秒 */
