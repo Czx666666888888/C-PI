@@ -19,7 +19,7 @@ for p in includes:cmd+=['-I',str(p)]
 exe = out / 'visual_xy.exe'
 subprocess.run(cmd+list(map(str,sources))+['-lm','-o',str(exe)],check=True)
 cases = ('recover_x','recover_y','wait_disconnect','wait_ops_loss','wait_wrap','wait_hold','prior_disconnect','pending_disconnect','hold_first','y_loss','limited_goal','selection','ring_order','ring_station','stack_station','runtime_repeat','pi_reject1','pi_reject2','pi_ack_timeout','pi_disconnect','pi_heartbeat_loss',
-             'wait_ops','complete','x_first','y_first','speed_loss','moving_start','y_negative','gimbal_pause','travel','motor_loss','gimbal_loss','ops_loss',
+             'wait_ops','complete','x_first','y_first','speed_loss','moving_start','y_negative','gimbal_pause','travel','travel_positive','motor_loss','gimbal_loss','ops_loss',
              'usb_loss','target_loss','color','task','stop','long_xy','long_loss','runtime_timeout','crc','sequence','age','y_watchdog','x_watchdog','arm_timeout','tick_wrap',
              'id6_no_pos','id6_no_vel','id6_no_rx','id6_no_matching_id','gripper')
 for case in cases:

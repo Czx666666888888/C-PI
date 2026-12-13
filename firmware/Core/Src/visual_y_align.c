@@ -17,6 +17,7 @@ volatile uint32_t g_visual_y_trigger, g_visual_y_request_id;
 volatile uint8_t g_visual_y_motion_gate;
 volatile uint8_t g_visual_y_supervised, g_visual_y_expected_color;
 static uint8_t continuous;
+static int8_t id6_command_sign;
 static uint8_t prepare_started, prepare_fault, prepare_holding, prepare_settling;
 static uint32_t prepare_at, prepare_settle_at;
 static uint32_t prepare_epoch;
@@ -243,6 +244,8 @@ uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage)
                 stopping=y_ref.valid=g_visual_y.zero_valid=g_visual_y.y_busy=0U;
                 g_visual_y.relative_deg=0.0f;
                 started=poll_at=now;gm_epoch=current_gm_epoch;binding=target;continuous=(uint8_t)(command==3U);
+                /* Latch direction for this request. Position/velocity feedback stays in motor coordinates. */
+                id6_command_sign=(continuous && g_visual_y_supervised) ? CPI_KEY_XY_ID6_SIGN : 1;
                 gimbal_can_errors=g_6020_tx_drop_count;
                 can_errors=g_chassis_can_tx_drop_count;pi_errors=g_pi_rx_errors;drive_errors=motor_error_count;
                 g_visual_y.elapsed_ms=0U;g_visual_y.motor_total_deg=0.0f;
@@ -353,7 +356,8 @@ uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage)
             else finish(VISUAL_Y_REACHED);
         }
     } else {
-        float rpm=CPI_VISUAL_Y_KP_RPM_PX*(float)target.dy;
+        /* Use the same signed motor command for both the travel guard and CAN. */
+        float rpm=id6_command_sign*CPI_VISUAL_Y_KP_RPM_PX*(float)target.dy;
         float offset=pos-origin;
         aligned_settling=0U;
         if((rpm>0 && offset>=CPI_VISUAL_Y_TRAVEL_DEG-CPI_VISUAL_Y_STOP_MARGIN_DEG) ||

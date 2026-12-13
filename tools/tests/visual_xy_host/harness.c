@@ -209,6 +209,9 @@ int main(int argc,char **argv) {
   assert(g_visual_xy.state==VISUAL_XY_REACHED);visual_y_align_release();
   uint32_t first=visual_xy_runtime_start(tick);assert(first);
   assert(!visual_xy_runtime_start(tick));
+  /* The repeatable runtime API keeps its original motor direction. */
+  for(unsigned i=0;i<150 && !motor_signed_rpm10;i++)cycle(0,40,1);
+  assert(motor_signed_rpm10==80);
   for(unsigned i=0;i<200 && g_visual_xy.state!=VISUAL_XY_REACHED;i++)cycle(0,0,1);
   assert(g_visual_xy.state==VISUAL_XY_REACHED && g_visual_xy.runtime_request==first && task_count==1);
   visual_y_align_release();uint32_t second=visual_xy_runtime_start(tick);assert(second>first);
@@ -342,12 +345,12 @@ int main(int argc,char **argv) {
   assert(g_visual_xy.dx==30 && g_visual_xy.dy==20 && vx>0);
   /* At (290,245) the Y correction is +15 despite raw dy=-5. */
   for(unsigned i=0;i<90;i++){hb();visual(-30,-5,1,0);cycle(0,0,1);}
-  assert(!vx && g_visual_xy.dx==0 && g_visual_xy.dy==15 && motor_signed_rpm10==30);
+  assert(!vx && g_visual_xy.dx==0 && g_visual_xy.dy==15 && motor_signed_rpm10==-30);
   pi_link_get_alignment_target(&corrected,1);
   pi_link_get_control_target(&raw);
   assert(raw.valid && raw.dx==-30 && raw.dy==-5 && corrected.dx==0 && corrected.dy==15);
   for(unsigned i=0;i<40;i++){hb();visual(-30,-35,1,0);cycle(0,0,1);}
-  assert(g_visual_xy.dy==-15 && motor_signed_rpm10==-30);
+  assert(g_visual_xy.dy==-15 && motor_signed_rpm10==30);
   for(unsigned i=0;i<120 && !terminal();i++){hb();visual(-30,-20,1,0);cycle(0,0,1);}
   assert(g_visual_xy.state==VISUAL_XY_REACHED && !g_visual_xy.dx && !g_visual_xy.dy);
   wire_pi=1;verify_stopped();
@@ -357,16 +360,16 @@ int main(int argc,char **argv) {
   gm_raw=4750;cycle(0,0,1);assert(gm_voltage>0); /* retain final 210deg hold */
  } else if(!strcmp(mode,"x_first")) {
   for(unsigned i=0;i<75;i++)cycle(0,40,1);
-  assert(g_ops_nav.state==OPS_NAV_HOLDING && motor_signed_rpm10>0 && !terminal());
+  assert(g_ops_nav.state==OPS_NAV_HOLDING && motor_signed_rpm10<0 && !terminal());
   assert(g_visual_y.zero_valid && fabsf(g_visual_y.zero_deg+242.3f)<.01f);
-  motor_pos=-2123;rpm10=80;
+  motor_pos=-2723;rpm10=80;
   for(unsigned i=0;i<25;i++)cycle(50,40,1);
   assert(!vx && !motor_signed_rpm10 && g_visual_y.y_busy);
   rpm10=0;
   for(unsigned i=0;i<5;i++)cycle(50,40,1);
   assert(g_ops_nav.state==OPS_NAV_RUNNING && vx>0 && !motor_signed_rpm10);
   for(unsigned i=0;i<60;i++)cycle(0,40,1);
-  assert(motor_signed_rpm10>0 && fabsf(g_visual_y.relative_deg-30.f)<.01f);
+  assert(motor_signed_rpm10<0 && fabsf(g_visual_y.relative_deg+30.f)<.01f);
   for(unsigned i=0;i<100 && !terminal();i++)cycle(0,0,1);
   assert(g_visual_xy.state==VISUAL_XY_REACHED);
  } else if(!strcmp(mode,"y_first")) {
@@ -376,7 +379,7 @@ int main(int argc,char **argv) {
   assert(!speed_calls && !terminal());
  } else if(!strcmp(mode,"y_loss")) {
   for(unsigned i=0;i<75;i++)cycle(0,40,1);
-  assert(motor_signed_rpm10>0);
+  assert(motor_signed_rpm10<0);
   wire_speed=0;
   for(unsigned i=0;i<15;i++)cycle(0,40,1);
   assert(g_visual_xy.reason==100+VISUAL_Y_MOTOR_LOST);
@@ -391,16 +394,20 @@ int main(int argc,char **argv) {
   assert(g_visual_xy.reason==100+VISUAL_Y_UNSTABLE && !speed_calls);
  } else if(!strcmp(mode,"y_negative")) {
   for(unsigned i=0;i<75;i++)cycle(0,-40,1);
-  assert(!vx && motor_signed_rpm10<0);
+  assert(!vx && motor_signed_rpm10>0);
  } else if(!strcmp(mode,"gimbal_pause")) {
   gm_raw=4000;cycle(50,40,1);cycle(50,40,1);
   assert(vx==0 && !motor_signed_rpm10 && !terminal());
   gm_raw=4779;for(unsigned i=0;i<25;i++)cycle(50,40,1);
   assert(vx>0 && !motor_signed_rpm10);
- } else if(!strcmp(mode,"travel")) {
-  for(unsigned i=0;i<75;i++)cycle(0,40,1);
-  assert(motor_signed_rpm10>0);
-  motor_pos=7060;cycle(0,40,1);cycle(0,40,1);
+ } else if(!strcmp(mode,"travel") || !strcmp(mode,"travel_positive")) {
+  int sign=!strcmp(mode,"travel")?-1:1;
+  int dy=-40*sign;
+  for(unsigned i=0;i<75;i++)cycle(0,dy,1);
+  assert(motor_signed_rpm10==sign*80);
+  motor_pos=sign*7049;cycle(0,dy,1);
+  assert(!terminal() && motor_signed_rpm10==sign*80);
+  motor_pos=sign*7050;cycle(0,dy,1);cycle(0,dy,1);
   assert(terminal() && g_visual_xy.reason==100+VISUAL_Y_TRAVEL_LIMIT);verify_stopped();
  } else if(!strcmp(mode,"motor_loss")) {
   wire_motor=0;for(unsigned i=0;i<12;i++)cycle(50,40,1);assert(terminal());wire_motor=1;verify_stopped();
@@ -415,7 +422,7 @@ int main(int argc,char **argv) {
            !strcmp(mode,"wait_disconnect") || !strcmp(mode,"wait_ops_loss") || !strcmp(mode,"wait_wrap")) {
   const uint8_t p[4]={0};char rows[4][22];
   int y=!strcmp(mode,"recover_y");
-  if(y) {for(unsigned i=0;i<75;i++)cycle(0,40,1);assert(motor_signed_rpm10>0);}
+  if(y) {for(unsigned i=0;i<75;i++)cycle(0,40,1);assert(motor_signed_rpm10<0);}
   float zero=g_visual_y.zero_deg;
   unsigned x_id=g_visual_xy.x_request,y_id=g_visual_xy.y_request;
   wire_pi=0;
@@ -447,7 +454,7 @@ int main(int argc,char **argv) {
    assert(!g_visual_xy.recovery_frames && g_visual_xy.loss_ms==before+10 && !vx && !motor_signed_rpm10);
    wire_pi=1;
    for(unsigned i=0;i<75;i++)cycle(y?0:50,40,1);
-   assert(!terminal() && !g_visual_xy.loss && (y?motor_signed_rpm10>0:vx>0));
+   assert(!terminal() && !g_visual_xy.loss && (y?motor_signed_rpm10<0:vx>0));
    assert(task_count==1 && x_id==g_visual_xy.x_request && y_id==g_visual_xy.y_request && zero==g_visual_y.zero_deg);
   }
  } else if(!strcmp(mode,"color")) {
@@ -463,13 +470,13 @@ int main(int argc,char **argv) {
   for(unsigned i=0;i<1200;i++)cycle(50,40,1);
   assert(!terminal() && vx>0 && !motor_signed_rpm10);
   for(unsigned i=0;i<90;i++)cycle(0,-13,1);
-  assert(!terminal() && !vx && motor_signed_rpm10<0);
+  assert(!terminal() && !vx && motor_signed_rpm10>0);
   rpm10=26;
   for(unsigned i=0;i<1100;i++) {
-   motor_pos-=1;
+   motor_pos+=1;
    cycle(0,-13,1);
   }
-  assert(!terminal() && motor_signed_rpm10<0 && fabsf(g_visual_y.feedback_rpm-2.6f)<.01f);
+  assert(!terminal() && motor_signed_rpm10>0 && fabsf(g_visual_y.feedback_rpm-2.6f)<.01f);
   if(!strcmp(mode,"long_loss")) {
    wire_speed=0;
    for(unsigned i=0;i<15;i++)cycle(0,-13,1);

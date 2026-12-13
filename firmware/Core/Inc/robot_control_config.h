@@ -20,6 +20,10 @@
 #define CPI_VISUAL_XY_TEST 1
 #endif
 #define CPI_VISUAL_XY_TASK 2U /* Pi BLOCK; 3=RING */
+#define CPI_KEY_XY_ID6_SIGN (-1) /* KEY XY only: -1 reverses dy to motor direction, +1 restores it. */
+#if CPI_KEY_XY_ID6_SIGN != 1 && CPI_KEY_XY_ID6_SIGN != -1
+#error "CPI_KEY_XY_ID6_SIGN must be +1 or -1"
+#endif
 #define CPI_VISUAL_XY_ARM_TIMEOUT_MS 10000U
 #define CPI_VISUAL_XY_SERVICE_TIMEOUT_MS 50U
 #define CPI_VISUAL_XY_REACQUIRE_MS 2000U
