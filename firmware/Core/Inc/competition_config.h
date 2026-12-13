@@ -18,13 +18,14 @@ typedef struct {
     uint8_t verified; /* final physical checklist completed */
     uint32_t match_limit_ms, action_timeout_ms, raw_wait_ms;
     float work_speed_mps; /* QR search and R approach only; preserves controller parameters */
+    float qr_search_x[2]; /* first and second QR search endpoints */
     float origin_x,origin_y, field_yaw_deg, chassis_yaw_deg;
     float raw_yaw_deg,c_yaw_deg,t_yaw_deg; /* absolute OPS heading; change only at J */
     float start_tolerance_m, start_yaw_tolerance_deg;
     float body_front_m,body_back_m,body_left_m,body_right_m;
     float home_half_x_m,home_half_y_m; /* measured legal blue rectangle about S2 */
     uint8_t gray_count;
-    competition_rect_t gray[12]; /* measured legal road rectangles (gray + S2 blue), FIELD metres */
+    competition_rect_t gray[12]; /* legal corridors incl. blue transit, FIELD metres */
     float retract_deg, clearance_lift_deg;
     int16_t grip_open_deg,grip_close_deg;
     uint32_t grip_settle_ms;

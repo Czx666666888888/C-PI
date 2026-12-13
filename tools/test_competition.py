@@ -1,5 +1,6 @@
 """Minimal complete-round C scheduler check; no serial connection or motor I/O."""
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -16,9 +17,10 @@ command = [gcc, '-std=c99', '-Wall', '-Wextra', '-Werror',
 config = root/'firmware/Core/Src/competition_config.c'
 fixture = out/'common_heading.c'
 text = config.read_text(encoding='utf-8')
-assert '.raw_yaw_deg=90,.c_yaw_deg=270,.t_yaw_deg=180,' in text
-fixture.write_text(text.replace('.raw_yaw_deg=90,.c_yaw_deg=270,.t_yaw_deg=180,',
-                               '.raw_yaw_deg=0,.c_yaw_deg=0,.t_yaw_deg=0,'), encoding='utf-8')
+for field in ('raw_yaw_deg', 'c_yaw_deg', 't_yaw_deg'):
+    text, count = re.subn(r'\.'+field+r'=[^,]+,', '.'+field+'=0,', text)
+    assert count == 1
+fixture.write_text(text, encoding='utf-8')
 heading_exe = out/'headings.exe'
 subprocess.run(command+[str(fixture), '-lm', '-o', str(heading_exe)], check=True)
 subprocess.run([str(heading_exe)], cwd=root, check=True)

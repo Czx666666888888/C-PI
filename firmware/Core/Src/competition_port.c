@@ -432,7 +432,7 @@ static void scan_poll(uint32_t now) {
     if(now-qr_at>=1500U) {
         float x;
         if(qr_step>=3U) {fault(ME_TARGET,0x72004,now);return;}
-        x=qr_step==0U?-.95f:qr_step==1U?-1.15f:cfg()->points[CP_Q].x;
+        x=qr_step<2U?cfg()->qr_search_x[qr_step]:cfg()->points[CP_Q].x;
         qr_step++;nav_id=move_field_slow(x,cfg()->points[CP_Q].y,cfg()->chassis_yaw_deg);
         if(!nav_id) fault(ME_REQUEST,0x72005,now);
     }
