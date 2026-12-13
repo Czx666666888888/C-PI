@@ -33,7 +33,9 @@ static volatile uint8_t position_status;
 static struct {
     uint8_t reserve, settling, wait_frame;
     uint32_t issued, stable_at, after;
-    float goal;
+    float goal, start;
+    uint16_t before_px, seq;
+    uint8_t moved, samples, good;
 } step;
 static volatile uint8_t flags_seen, drive_flags;
 static volatile uint32_t flags_tick;
@@ -142,7 +144,7 @@ static void motor_stop(void) {
     if(g_visual_y.step_deg!=0.0f) {
         step.wait_frame=1U;step.after=HAL_GetTick();
     }
-    step.reserve=step.settling=0U;
+    step.reserve=step.settling=step.good=step.samples=0U;
     g_visual_y.step_deg=0.0f;
     if(owned) {
         vTaskSuspendAll(); X_V2_Stop_Now(6U,false); (void)xTaskResumeAll();
@@ -236,6 +238,23 @@ static uint8_t id6_visual_ready(float pos,const speed_sample_t *speed) {
     g_visual_y.relative_deg=id6_relative_deg(&y_ref,pos);
     return 1U;
 }
+/* Check measured travel before accepting loss, reversal or arrival. The physical
+ * endpoints are unknown. A command-relative check cannot replace end switches. */
+static uint8_t check_step_motion(uint32_t now, float pos, const speed_sample_t *s) {
+    float moved=(pos-step.start)*(g_visual_y.step_deg>0.0f?1.0f:-1.0f);
+    if(moved < -1.0f || moved > fabsf(g_visual_y.step_deg)+2.0f) {
+        finish(VISUAL_Y_STEP_RANGE);return 0U;
+    }
+    if(!step.moved) {
+        if((int32_t)(s->pos_at-step.issued)>0 &&
+           s->pos_at-step.issued<=CPI_KEY_ID6_START_MS && moved>=CPI_KEY_ID6_START_DEG)
+            step.moved=1U;
+        else if(now-step.issued>=CPI_KEY_ID6_START_MS) {
+            finish(VISUAL_Y_NO_START);return 0U;
+        }
+    }
+    return 1U;
+}
 /* Only the supervised KEY request uses FD. One outstanding trajectory, relative
  * to measured position (raf=2), with no retry on missing ACK or stalled travel. */
 static void key_position_step(uint32_t now, float pos, const speed_sample_t *s,
@@ -260,6 +279,21 @@ static void key_position_step(uint32_t now, float pos, const speed_sample_t *s,
     /* A delayed pre-arrival frame cannot launch another relative move. */
     if(step.wait_frame && ((int32_t)(target->last_rx_tick-target->age_ms-step.after)<=0 ||
        (int32_t)(s->pos_at-step.after)<=0 || (int32_t)(s->vel_at-step.after)<=0)) return;
+    /* A new sequence number alone is not evidence that the correction helped.
+     * Do not replay a cancelled step after a brief loss and recovery. */
+    if(step.before_px) {
+        uint16_t error=(uint16_t)fabsf((float)target->dy);
+        uint8_t improved=(uint8_t)(error+CPI_KEY_ID6_PROGRESS_PX<=step.before_px);
+        if(target->seq!=step.seq) {
+            step.seq=target->seq;
+            step.samples++;
+            step.good=improved?(uint8_t)(step.good+1U):0U;
+        }
+        if(!improved || step.good<2U) {
+            if(step.samples>=3U) finish(VISUAL_Y_NO_PROGRESS);
+            return;
+        }
+    }
     delta=fabsf((float)target->dy)*CPI_KEY_ID6_DEG_PER_PX;
     if(delta>CPI_KEY_ID6_STEP_MAX_DEG) delta=CPI_KEY_ID6_STEP_MAX_DEG;
     delta=(float)((uint32_t)(delta+0.5f));
@@ -272,8 +306,6 @@ static void key_position_step(uint32_t now, float pos, const speed_sample_t *s,
     }
     /* Use the next poll slot for the two FD fragments. Recheck all gates there. */
     if(!reserved) { step.reserve=1U;return; }
-    step.wait_frame=step.settling=0U;
-    step.goal=pos+delta;
     vTaskSuspendAll();
     if(!g_visual_y_motion_gate || !g_visual_y_supervised ||
        g_visual_y_command.request_id!=g_visual_y.ack_id || !target_ok(target)) {
@@ -282,6 +314,9 @@ static void key_position_step(uint32_t now, float pos, const speed_sample_t *s,
     X_V2_Traj_Pos_Control(6U,delta<0.0f?1U:0U,CPI_VISUAL_Y_ACC_RPMPS,CPI_VISUAL_Y_ACC_RPMPS,
                           fabsf(rpm),fabsf(delta),2U,false);
     (void)xTaskResumeAll();
+    step.wait_frame=step.settling=step.moved=step.samples=step.good=0U;
+    step.before_px=(uint16_t)fabsf((float)target->dy);step.seq=target->seq;
+    step.start=pos;step.goal=pos+delta;
     g_visual_y.step_commands++;
     g_visual_y.step_deg=delta;g_visual_y.motor_rpm=rpm;
     step.issued=HAL_GetTick();
@@ -332,7 +367,7 @@ uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage)
                 stopping=y_ref.valid=g_visual_y.zero_valid=g_visual_y.y_busy=0U;
                 g_visual_y.relative_deg=0.0f;
                 step.wait_frame=step.reserve=step.settling=0U;
-                g_visual_y.step_commands=0U;
+                step.before_px=0U;g_visual_y.step_commands=0U;
                 started=poll_at=now;gm_epoch=current_gm_epoch;binding=target;continuous=(uint8_t)(command==3U);
                 /* Latch direction for this request. Position/velocity feedback stays in motor coordinates. */
                 key_position_mode=(uint8_t)(continuous && g_visual_y_supervised);
@@ -431,6 +466,7 @@ uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage)
         if(have_position || g_visual_y.elapsed_ms>=CPI_VISUAL_Y_FEEDBACK_WAIT_MS) finish(VISUAL_Y_MOTOR_LOST);
         return 1U;
     }
+    if(key_position_mode && g_visual_y.step_deg!=0.0f && !check_step_motion(now,pos,&speed)) return 1U;
     reached=gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed);
     if(continuous && (vision_pause || !reached || !g_visual_y_motion_gate || stopping)) {
         aligned_settling=0U;
@@ -457,6 +493,7 @@ uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage)
         if(continuous && fabsf(speed.rpm)>2.0f) { aligned_settling=0U;return 1U; }
         if(!aligned_settling) { aligned_settling=1U;align_at=now;align_frames=target.seq; }
         if((uint32_t)(now-align_at)>=200U && target.seq!=(uint16_t)align_frames) {
+            step.before_px=0U;
             if(continuous) g_visual_y.state=VISUAL_Y_REACHED;
             else finish(VISUAL_Y_REACHED);
         }

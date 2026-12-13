@@ -348,11 +348,29 @@ int main(int argc,char **argv) {
  if(!strcmp(mode,"wait_wrap"))tick=UINT32_MAX-1800;
  setup_xy();
  if(!strcmp(mode,"wait_wrap"))while(tick<UINT32_MAX-50)cycle(50,40,1);
- if(!strcmp(mode,"step_wait") || !strcmp(mode,"step_stall") ||
+ if(!strcmp(mode,"late_start") || !strcmp(mode,"flat_dy") ||
+    !strcmp(mode,"wrong_way") || !strcmp(mode,"overshoot")) {
+  for(unsigned i=0;i<100 && !step_calls;i++)cycle(0,-117,1);
+  assert(step_calls==1 && step_deci==180);
+  if(!strcmp(mode,"late_start")) {
+   for(unsigned i=0;i<40;i++)cycle(0,-117,1);
+   assert(terminal() && g_visual_xy.reason==114);
+  } else if(!strcmp(mode,"flat_dy")) {
+   motor_pos=180;
+   for(unsigned i=0;i<60;i++)cycle(0,-117,1);
+   assert(terminal() && g_visual_xy.reason==116);
+  } else {
+   motor_pos=!strcmp(mode,"wrong_way")?-15:210;
+   for(unsigned i=0;i<3;i++)cycle(0,-117,1);
+   assert(terminal() && g_visual_xy.reason==115);
+  }
+  assert(step_calls==1 && !motor_signed_rpm10);verify_stopped();
+ } else if(!strcmp(mode,"step_wait") || !strcmp(mode,"step_stall") ||
     !strcmp(mode,"step_limit") || !strcmp(mode,"step_cancel")) {
   for(unsigned i=0;i<100 && !step_calls;i++)cycle(0,-117,1);
   assert(step_calls==1 && step_deci==180 && motor_signed_rpm10==200 && !speed_calls);
   if(!strcmp(mode,"step_stall")) {
+   motor_pos=10; /* started, then stalled short of goal */
    for(unsigned i=0;i<155;i++)cycle(0,-117,1);
    assert(terminal() && g_visual_xy.reason==113 && step_calls==1);
    verify_stopped();
@@ -367,6 +385,7 @@ int main(int argc,char **argv) {
    assert(step_calls==2 && step_deci==-30 && !speed_calls);
    g_visual_xy_stop=1;cycle(0,10,1);verify_stopped();
   } else {
+   motor_pos=10;
    for(unsigned i=0;i<40;i++)cycle(0,-117,1);
    assert(step_calls==1);
    motor_pos=180;rpm10=40;
@@ -383,7 +402,7 @@ int main(int argc,char **argv) {
    assert(step_calls==1);
    wire_pi=1;
    if(!strcmp(mode,"step_limit")) motor_pos=6950;
-   for(unsigned i=0;i<12;i++)cycle(0,-117,1);
+   for(unsigned i=0;i<12;i++)cycle(0,-100,1);
    if(!strcmp(mode,"step_limit")) {
     assert(step_calls==1 && terminal() && g_visual_xy.reason==110);
    } else {
@@ -395,7 +414,7 @@ int main(int argc,char **argv) {
  } else if(!strcmp(mode,"id6_ack")) {
   CAN_RxHeaderTypeDef h={.ExtId=0x600,.IDE=CAN_ID_EXT,.RTR=CAN_RTR_DATA,.DLC=3};
   uint8_t d[8]={0xF3,2,0x6b};
-  for(unsigned i=0;i<80;i++)cycle(2,-49,1);
+  for(unsigned i=0;i<80;i++){ if(step_calls)motor_pos=10;cycle(2,-49,1); }
   assert(motor_signed_rpm10==98 && !g_visual_y.enable_replies && !g_visual_y.position_replies);
   visual_y_align_can_feedback(&hcan1,&h,d);
   assert(g_visual_y.flags_queries && !g_visual_y.flags_seen);
@@ -424,13 +443,13 @@ int main(int argc,char **argv) {
   for(unsigned i=0;i<40;i++){hb();visual(0,0,1,0);cycle(0,0,1);}
   assert(g_visual_xy.dx==30 && g_visual_xy.dy==20 && vx>0);
   /* At (290,245) the Y correction is +15 despite raw dy=-5. */
-  for(unsigned i=0;i<90;i++){hb();visual(-30,-5,1,0);cycle(0,0,1);}
+  for(unsigned i=0;i<90;i++){if(step_calls)motor_pos=-10;hb();visual(-30,-5,1,0);cycle(0,0,1);}
   assert(!vx && g_visual_xy.dx==0 && g_visual_xy.dy==15 && motor_signed_rpm10==-30);
   pi_link_get_alignment_target(&corrected,1);
   pi_link_get_control_target(&raw);
   assert(raw.valid && raw.dx==-30 && raw.dy==-5 && corrected.dx==0 && corrected.dy==15);
-  for(unsigned i=0;i<40;i++){hb();visual(-30,-35,1,0);cycle(0,0,1);}
-  assert(g_visual_xy.dy==-15 && motor_signed_rpm10==30);
+  for(unsigned i=0;i<40 && step_calls<2;i++){hb();visual(-30,-32,1,0);cycle(0,0,1);}
+  assert(g_visual_xy.dy==-12 && motor_signed_rpm10==24);
   for(unsigned i=0;i<120 && !terminal();i++){hb();visual(-30,-20,1,0);cycle(0,0,1);}
   assert(g_visual_xy.aligned && !g_visual_xy.dx && !g_visual_xy.dy);
   wire_pi=1;stop_hold();
@@ -454,9 +473,9 @@ int main(int argc,char **argv) {
    assert(!g_visual_xy.aligned && g_visual_xy.reason==8);
    wire_pi=1;verify_stopped();
   } else {
-   for(unsigned i=0;i<50;i++)cycle(0,18,1);
+   for(unsigned i=0;i<50;i++){if(step_calls)motor_pos=-10;cycle(0,18,1);}
    assert(!g_visual_xy.aligned && motor_signed_rpm10==-36 && !vx);
-   motor_pos=-120;
+   motor_pos=-50;
    for(unsigned i=0;i<120;i++)cycle(0,0,1);
    check_hold();
    for(unsigned i=0;i<60;i++)cycle(-30,0,1);
@@ -464,21 +483,21 @@ int main(int argc,char **argv) {
    for(unsigned i=0;i<120;i++)cycle(0,0,1);
    check_hold();
    assert(g_visual_xy.x_request==x && g_visual_xy.y_request==y);
-   assert(g_visual_y.zero_deg==0 && g_visual_y.motor_total_deg>=12.f);
+   assert(g_visual_y.zero_deg==0 && g_visual_y.motor_total_deg>=5.f);
    stop_hold();
   }
  } else if(!strcmp(mode,"x_first")) {
   for(unsigned i=0;i<75;i++)cycle(0,40,1);
   assert(g_ops_nav.state==OPS_NAV_HOLDING && motor_signed_rpm10<0 && !terminal());
   assert(g_visual_y.zero_valid && fabsf(g_visual_y.zero_deg+242.3f)<.01f);
-  motor_pos=-2723;rpm10=80;
+  motor_pos=-2523;rpm10=80;
   for(unsigned i=0;i<25;i++)cycle(50,40,1);
   assert(!vx && !motor_signed_rpm10 && g_visual_y.y_busy);
   rpm10=0;
   for(unsigned i=0;i<5;i++)cycle(50,40,1);
   assert(g_ops_nav.state==OPS_NAV_RUNNING && vx>0 && !motor_signed_rpm10);
-  for(unsigned i=0;i<60;i++)cycle(0,40,1);
-  assert(motor_signed_rpm10<0 && fabsf(g_visual_y.relative_deg+30.f)<.01f);
+  for(unsigned i=0;i<60 && step_calls<2;i++)cycle(0,35,1);
+  assert(motor_signed_rpm10<0 && fabsf(g_visual_y.relative_deg+10.f)<.01f);
   for(unsigned i=0;i<100 && !terminal();i++)cycle(0,0,1);
   check_hold();
  } else if(!strcmp(mode,"y_first")) {
@@ -487,7 +506,7 @@ int main(int argc,char **argv) {
   for(unsigned i=0;i<25;i++)cycle(50,40,1);
   assert(!speed_calls && !terminal());
  } else if(!strcmp(mode,"y_loss")) {
-  for(unsigned i=0;i<75;i++)cycle(0,40,1);
+  for(unsigned i=0;i<75 && !step_calls;i++)cycle(0,40,1);
   assert(motor_signed_rpm10<0);
   wire_speed=0;
   for(unsigned i=0;i<15;i++)cycle(0,40,1);
@@ -512,7 +531,8 @@ int main(int argc,char **argv) {
  } else if(!strcmp(mode,"travel") || !strcmp(mode,"travel_positive")) {
   int sign=!strcmp(mode,"travel")?-1:1;
   int dy=-40*sign;
-  for(unsigned i=0;i<75;i++)cycle(0,dy,1);
+  motor_pos=sign*6930; /* 12 degrees of travel to the 705-degree boundary */
+  for(unsigned i=0;i<75 && !step_calls;i++)cycle(0,dy,1);
   assert(motor_signed_rpm10==sign*80);
   motor_pos=sign*7049;cycle(0,dy,1);
   assert(!terminal() && motor_signed_rpm10==sign*80);
@@ -560,7 +580,7 @@ int main(int argc,char **argv) {
    wire_pi=0;hb();send_frame(7,p,4,0);cycle(50,40,1);
    assert(!g_visual_xy.recovery_frames && g_visual_xy.loss_ms==before+10 && !vx && !motor_signed_rpm10);
    wire_pi=1;
-   for(unsigned i=0;i<75;i++)cycle(y?0:50,40,1);
+   for(unsigned i=0;i<75 && (!y || step_calls<2);i++)cycle(y?0:50,y?35:40,1);
    assert(!terminal() && !g_visual_xy.loss && (y?motor_signed_rpm10<0:vx>0));
    assert(task_count==1 && x_id==g_visual_xy.x_request && y_id==g_visual_xy.y_request && zero==g_visual_y.zero_deg);
   }
@@ -577,15 +597,21 @@ int main(int argc,char **argv) {
  } else if(!strcmp(mode,"long_xy") || !strcmp(mode,"long_loss")) {
   for(unsigned i=0;i<1200;i++)cycle(50,40,1);
   assert(!terminal() && vx>0 && !motor_signed_rpm10);
-  for(unsigned i=0;i<90;i++)cycle(0,-13,1);
+  int dy=-105;
+  for(unsigned i=0;i<90 && !step_calls;i++)cycle(0,dy,1);
   assert(!terminal() && !vx && motor_signed_rpm10>0);
-  for(unsigned i=0;i<1100;i++) {
-   /* Each distinct command finishes once, never integrate a repeated target. */
-   if(g_visual_y.step_deg && i%40==0) motor_pos+=step_deci;
-   cycle(0,-13,1);
-   assert(!terminal());
+  for(unsigned i=0;i<28;i++) {
+   assert(step_calls==(int)i+1);
+   motor_pos+=step_deci;
+   for(unsigned j=0;j<40;j++){
+    cycle(0,dy,1);
+    if(!g_visual_y.step_deg)break;
+   }
+   assert(!terminal() && !g_visual_y.step_deg);
+   dy+=3;
+   for(unsigned j=0;j<20 && !g_visual_y.step_deg;j++)cycle(0,dy,1);
   }
-  rpm10=26;cycle(0,-13,1);
+  rpm10=26;cycle(0,dy,1);
   assert(step_calls>20 && g_visual_y.motor_total_deg>=100.f && fabsf(g_visual_y.feedback_rpm-2.6f)<.01f);
   if(!strcmp(mode,"long_loss")) {
    wire_speed=0;
