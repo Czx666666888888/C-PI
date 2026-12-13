@@ -125,6 +125,14 @@ static void ring_frames(int x0,int x1,int x2,unsigned n,int expected) {
  if(expected==999) assert(!t.valid);
  else assert(t.valid && t.task==PI_TASK_RING && t.dx==expected);
 }
+static void auto_blocks(int a,int b,unsigned second,int expected) {
+ pi_target_t t;
+ uint8_t p[]={0,0,second?2:1,0,5,a,a>>8,236,255,second,b,b>>8,236,255};
+ for(unsigned i=0;i<7;i++) {tick+=60;hb();send_frame(7,p,second?14:9,0);}
+ pi_link_get_control_target(&t);
+ if(expected==999) assert(!t.valid);
+ else assert(t.valid && t.color==5 && t.dx==expected && t.dy==-20);
+}
 int main(int argc,char **argv) {
 #if CPI_KEY_CHASSIS_XY
  wire_motor=0;
@@ -142,6 +150,37 @@ int main(int argc,char **argv) {
   assert(ops_nav_stop());ops_nav_step(tick,1,&vx,&vy,&wz);
   id=ops_nav_move_to(.1f,0,0);assert(id && g_ops_goal.max_speed_mps==.5f && g_ops_goal.timeout_ms==20000);
   puts("limited_goal PASS");return 0;
+ }
+ if(!strcmp(mode,"auto_blocks")) {
+  pi_filter_config_t filter={320,240,12};pi_link_configure_filter(&filter);hb();
+  assert(pi_link_request_task(PI_TASK_BLOCK));pi_link_process();ack_task();
+  pi_selection_t s={PI_SELECT_RAW,5,0,0,0,0,CPI_PI_LOC_CLUSTER_RADIUS_PX};
+  pi_link_select_block(&s);
+  auto_blocks(180,0,0,999);   /* lone far target */
+  auto_blocks(120,-30,1,999); /* wrong colour on near side */
+  auto_blocks(-40,-20,5,999); /* tie */
+  auto_blocks(120,-32,5,-32); /* nearest to gripper, second in frame */
+  auto_blocks(-31,120,5,-31);
+  auto_blocks(20,0,0,999);    /* jump */
+  auto_blocks(-31,0,0,999);   /* old request stays invalid */
+  pi_link_select_block(&s);auto_blocks(-31,0,0,-31);
+  s.enabled=PI_SELECT_AUTO;pi_link_select_block(&s);
+  auto_blocks(0,-40,5,-40);   /* gripper and image centre disagree */
+  auto_blocks(-40,-30,5,999); /* two continuations */
+  pi_link_select_block(&s);auto_blocks(60,-30,1,60);
+  puts("automatic raw and station locks PASS");return 0;
+ }
+ if(!strcmp(mode,"auto_ring")) {
+  pi_filter_config_t filter={320,240,12};pi_link_configure_filter(&filter);hb();
+  assert(pi_link_request_task(PI_TASK_RING));pi_link_process();ack_task();
+  pi_selection_t s={PI_SELECT_AUTO,0,0,0,0,0,CPI_PI_LOC_CLUSTER_RADIUS_PX};
+  pi_link_select_ring(&s,2,7);ring_frames(-30,80,-140,3,80);
+  ring_frames(80,-30,0,2,80);ring_frames(-30,0,0,1,999);
+  pi_link_select_ring(&s,1,7);ring_frames(-90,30,0,2,999);
+  ring_frames(80,0,0,1,999);ring_frames(80,-30,0,2,-30);
+  pi_link_select_ring(&s,2,6);ring_frames(-30,80,0,2,999);
+  pi_link_select_ring(&s,2,4);ring_frames(-30,0,0,1,-30);
+  puts("automatic full/partial ring selection PASS");return 0;
  }
  if(!strcmp(mode,"ring_order")) {
   pi_filter_config_t filter={320,240,12};pi_link_configure_filter(&filter);hb();

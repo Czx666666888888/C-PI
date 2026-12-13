@@ -122,6 +122,13 @@ void pi_link_configure_filter(const pi_filter_config_t *config);
  * rings from 0x07, retaining temporal consensus. Unknown/white blocks do not authorize motion.
  * A task switch, lost source, empty result or expired observation invalidates it. */
 void pi_link_get_control_target(pi_target_t *target);
+/* Gripper in raw LOCALIZATION coordinates. */
+#define PI_GRIP_DX (290 - 320)
+#define PI_GRIP_DY (240 - 260)
+static inline uint32_t pi_grip_distance_sq(int16_t x,int16_t y) {
+    int32_t dx=x-PI_GRIP_DX,dy=y-PI_GRIP_DY;
+    return (uint32_t)(dx*dx+dy*dy);
+}
 /* Gripper alignment for blocks and match rings. Always read a fresh copy of the filtered V1
  * target. LOCALIZATION uses (320,240), +right/+up. TARGET already uses
  * the gripper (290,260). Leave the wire data and shared filter untouched. */
@@ -130,13 +137,15 @@ static inline void pi_link_get_alignment_target(pi_target_t *target, uint8_t gri
     pi_link_get_control_target(target);
     if (gripper_reference && target->valid && target->source_type == 7U &&
         (target->task == PI_TASK_BLOCK || target->task == PI_TASK_RING)) {
-        target->dx += 320 - 290;
-        target->dy += 260 - 240;
+        target->dx -= PI_GRIP_DX;
+        target->dy -= PI_GRIP_DY;
     }
 }
-/* Competition candidate lock: all LOCALIZATION candidates, expected colour,
- * taught dx/dy rectangle and continuity. Ambiguous/missing/jumped target yields
- * INVALID until a new explicit selection. Legacy XY selection is unchanged. */
+/* enabled=1 preserves the legacy rectangle selector. Match modes do
+ * not use min/max coordinates. A lost lock requires explicit re-selection. */
+enum { PI_SELECT_RECT=1, PI_SELECT_AUTO, PI_SELECT_RAW };
+/* Resolve a partial row at the current OPS station. Returns n if ambiguous. */
+uint8_t pi_link_partial_ring(const pi_ring_t *row,uint8_t n);
 typedef struct {
     uint8_t enabled, color;
     int16_t min_dx, max_dx, min_dy, max_dy;
@@ -147,7 +156,7 @@ void pi_link_select_block(const pi_selection_t *selection);
 void pi_link_select_station(const pi_selection_t *selection,const pi_selection_t *hand);
 /* Sort a V1 row in place. True only for three distinct collinear centres. */
 uint8_t pi_link_order_row(pi_ring_t row[3]);
-/* Zero-based physical slot, left to right. Empty bits are confirmed inventory. */
+/* Zero-based physical slot, left to right. Empty bits are the action ledger. */
 void pi_link_select_ring(const pi_selection_t *selection,uint8_t slot,uint8_t empty_mask);
 uint8_t pi_link_heartbeat_online(void);
 #endif

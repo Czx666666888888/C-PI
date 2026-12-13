@@ -647,6 +647,26 @@ uint8_t pi_link_order_row(pi_ring_t row[3]) {
     }
     return 1;
 }
+/* With no pitch measurement a lone point cannot identify a distant
+ * station. Allow two existing localization consensus radii around the
+ * gripper for acquisition only. No taught image rectangles are used. */
+static uint8_t close_single(uint32_t d2) {
+    const uint32_t r=2U*CPI_PI_LOC_CLUSTER_RADIUS_PX;
+    return (uint8_t)(d2<=r*r);
+}
+uint8_t pi_link_partial_ring(const pi_ring_t *row,uint8_t n) {
+    uint32_t a,b;
+    int32_t pitch;
+    if(n!=1U && n!=2U) return n;
+    a=pi_grip_distance_sq(row[0].dx,row[0].dy);
+    if(n==1U) return close_single(a)?0U:n;
+    b=pi_grip_distance_sq(row[1].dx,row[1].dy);
+    pitch=row[1].dx-row[0].dx;
+    /* Never infer a missing centre from an equally plausible pair. */
+    if(a==b || 4U*(a<b?a:b)>=(uint32_t)(pitch*pitch) ||
+       !close_single(a<b?a:b)) return n;
+    return a<b?0U:1U;
+}
 /* The Pi orders observations by distance, not physical slot. Sort the whole
  * row BEFORE cropping. Never renumber a partial row. The OPS station gate
  * has already been checked by Task04 before starting this selection. */
@@ -655,6 +675,7 @@ static uint8_t station_ring(pi_target_t *t) {
     pi_ring_t row[3];
     uint8_t n=loc_scratch.ring_count,i,empty_count=0,before=0,match=3;
     uint16_t radius=ring_radius;
+    uint8_t candidate=3U;
     if(!loc_scratch.valid || !n || n>3 || ring_slot>=3 || !(ring_empty&(1U<<ring_slot))) return 0;
     for(i=0;i<3;i++) if(ring_empty&(1U<<i)) {
         ++empty_count;
@@ -666,9 +687,14 @@ static uint8_t station_ring(pi_target_t *t) {
         if(row[0].dx==row[1].dx) return 0;
         if(row[0].dx>row[1].dx) {pi_ring_t p=row[0];row[0]=row[1];row[1]=p;}
     }
+    if(s->enabled==PI_SELECT_AUTO && n<3U && !competition_locked) {
+        candidate=pi_link_partial_ring(row,n);
+        if(candidate>=n) return 0;
+    }
     for(i=0;i<n;i++) {
         int32_t dx=row[i].dx-competition_dx,dy=row[i].dy-competition_dy;
-        if(!inside_selection(s,row[i].dx,row[i].dy)) continue;
+        if(candidate!=3U && i!=candidate) continue;
+        if(s->enabled==PI_SELECT_RECT && !inside_selection(s,row[i].dx,row[i].dy)) continue;
         if(competition_locked && dx*dx+dy*dy>(int64_t)radius*radius) continue;
         if(n==3 && i!=ring_slot) continue;
         if(match!=3) return 0; /* two plausible partial observations */
@@ -676,7 +702,7 @@ static uint8_t station_ring(pi_target_t *t) {
     }
     if(match==3 || match>ring_slot || n-1-match>2-ring_slot) return 0;
     /* If all remaining empty rings appear visible, their order must also
-     * agree. Inventory alone never authorizes an out-of-window candidate. */
+     * agree. Inventory alone never identifies an occluded slot. */
     if(n<3 && n==empty_count && match!=before) return 0;
     for(i=0;i<n;i++) if(i!=match) {
         uint16_t half=(uint16_t)((distance(row[i].dx,row[match].dx)-1U)/2U);
@@ -687,12 +713,52 @@ static uint8_t station_ring(pi_target_t *t) {
     t->dx=row[match].dx;t->dy=row[match].dy;
     return 1;
 }
+/* Rank only when acquiring. On later frames only one continuous match
+ * may extend this lock. A second plausible match invalidates the request. */
+static uint8_t automatic_block(pi_target_t *t,const pi_selection_t *s) {
+    uint8_t i,n=loc_scratch.block_count,match=n,tie=0;
+    uint32_t best=0xFFFFFFFFU;
+    if(!loc_scratch.valid || !s->color || s->color>6U) return 0;
+    for(i=0;i<n;i++) {
+        const pi_block_t *b=&loc_scratch.blocks[i];
+        if(b->color!=s->color) continue;
+        if(competition_locked) {
+            int32_t dx=b->dx-competition_dx,dy=b->dy-competition_dy;
+            if(dx*dx+dy*dy>(int64_t)s->continuity_px*s->continuity_px) continue;
+            if(match!=n) return 0;
+            match=i;
+        } else {
+            uint32_t d=pi_grip_distance_sq(b->dx,b->dy);
+            if(d<best) {best=d;match=i;tie=0;}
+            else if(d==best) tie=1;
+        }
+    }
+    if(match==n || tie) return 0;
+    t->dx=loc_scratch.blocks[match].dx;t->dy=loc_scratch.blocks[match].dy;
+    if(s->enabled==PI_SELECT_RAW) {
+        /* The near position is the one closest to the gripper, regardless
+         * of colour. Wait for the requested colour to occupy it. */
+        uint8_t peers=0;
+        best=pi_grip_distance_sq(t->dx,t->dy);
+        for(i=0;i<n;i++) {
+            const pi_block_t *b=&loc_scratch.blocks[i];
+            int32_t x=b->dx-t->dx,y=b->dy-t->dy;
+            if(i==match || !b->color || b->color>6U) continue;
+            if(pi_grip_distance_sq(b->dx,b->dy)<=best ||
+               4U*best>=(uint32_t)(x*x+y*y)) return 0;
+            peers++;
+        }
+        if(!peers && !close_single(best)) return 0;
+    }
+    return 1;
+}
 /* Selector and filter publish together. Lost locks require explicit reset. */
 static void select_station_target(pi_target_t *t) {
     const pi_selection_t *s=&competition_selection;
     uint8_t i,count=0,held=0,ring=(uint8_t)(t->task==PI_TASK_RING);
     if(competition_lost || ring!=(s->color==0U)) return;
     if(ring) count=station_ring(t);
+    else if(s->enabled==PI_SELECT_AUTO || s->enabled==PI_SELECT_RAW) count=automatic_block(t,s);
     else for(i=0;loc_scratch.valid && i<loc_scratch.block_count;i++) {
         const pi_block_t *b=&loc_scratch.blocks[i];
         int32_t dx=b->dx-competition_dx,dy=b->dy-competition_dy;

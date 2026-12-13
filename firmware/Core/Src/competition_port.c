@@ -440,7 +440,8 @@ static uint8_t ring_action(const mission_request_t *q) {
                      !(q->phase==P_T_PLACE && q->batch));
 }
 static void reset_selector(const mission_request_t *q) {
-    pi_selection_t s=q->action==PICK_RAW?cfg()->raw_window:cfg()->regrasp_window;
+    pi_selection_t s={PI_SELECT_AUTO,0,0,0,0,0,CPI_PI_LOC_CLUSTER_RADIUS_PX};
+    if(q->action==PICK_RAW) s.enabled=PI_SELECT_RAW;
     if(ring_action(q)) {
         const mission_stock_t *row=q->phase==P_C_PLACE?g_mission.c:g_mission.bottom;
         uint8_t i,empty_mask=0;
@@ -464,10 +465,6 @@ static uint32_t view_at,view_last;
 static uint16_t view_seq;
 static uint8_t base_view(const mission_request_t *q) {
     return (uint8_t)(q->phase==P_T_PLACE && q->batch==1U);
-}
-static uint8_t in_aperture(pi_ring_t p) {
-    const pi_selection_t *s=&cfg()->regrasp_window;
-    return (uint8_t)(p.dx>=s->min_dx && p.dx<=s->max_dx && p.dy>=s->min_dy && p.dy<=s->max_dy);
 }
 static uint8_t collect_row(const mission_request_t *q,const pi_localization_t *l,row_view_t *v) {
     uint8_t i,j;
@@ -493,21 +490,17 @@ static uint8_t collect_row(const mission_request_t *q,const pi_localization_t *l
         if(!pi_link_order_row(v->point)) return 0;
         v->mask=7;return 1;
     }
-    /* At W/N partial visibility can anchor slot 2 only if its taught
-     * aperture is unique. Do not manufacture unseen side positions. */
-    if(!l->ring_count || l->ring_count>2) return 0;
-    for(i=0;i<l->ring_count;i++) if(in_aperture(l->rings[i])) {
-        if(v->mask) return 0;
-        v->mask=2;v->point[1]=l->rings[i];
+    /* Only a uniquely centred observation at W/N can anchor slot 2. */
+    i=pi_link_partial_ring(l->rings,l->ring_count);
+    if(i>=l->ring_count) return 0;
+    v->mask=2;v->point[1]=l->rings[i];
+    if(l->ring_count==2) {
+        i=1U-i;
+        if(l->rings[i].dx==v->point[1].dx) return 0;
+        j=l->rings[i].dx<v->point[1].dx?0U:2U;
+        v->point[j]=l->rings[i];v->mask|=(uint8_t)(1U<<j);
     }
-    if(v->mask && l->ring_count==2) {
-        for(i=0;i<2;i++) if(!in_aperture(l->rings[i])) {
-            if(l->rings[i].dx==v->point[1].dx) return 0;
-            j=l->rings[i].dx<v->point[1].dx?0U:2U;
-            v->point[j]=l->rings[i];v->mask|=(uint8_t)(1U<<j);
-        }
-    }
-    return v->mask!=0;
+    return 1;
 }
 static uint8_t survey_consistent(const mission_request_t *q,const row_view_t *v) {
     uint8_t a=0,b=2,t=(uint8_t)(q->phase==P_T_PLACE);
@@ -517,11 +510,18 @@ static uint8_t survey_consistent(const mission_request_t *q,const row_view_t *v)
        fabsf(remainderf(v->yaw-survey.yaw,360.0f))>cfg()->start_yaw_tolerance_deg) return 0;
     while(!(survey.mask&(1U<<a))) ++a;
     while(!(survey.mask&(1U<<b))) --b;
-    /* One anchor cannot calibrate pixel scale. Use only a fresh station
-     * lock from the taught aperture and inventory in that case. */
-    if(a==b) return (uint8_t)(q->slot!=a ||
-        (abs(v->point[a].dx-survey.point[a].dx)<=cfg()->regrasp_window.continuity_px &&
-         abs(v->point[a].dy-survey.point[a].dy)<=cfg()->regrasp_window.continuity_px));
+    /* One reference cannot yield a pitch. At a new OPS point compare
+     * with the centre observation, never blindly accept a side slot. */
+    if(a==b) {
+        int32_t ex=v->point[q->slot].dx-survey.point[a].dx;
+        int32_t ey=v->point[q->slot].dy-survey.point[a].dy;
+        uint32_t limit=2U*CPI_PI_LOC_CLUSTER_RADIUS_PX;
+        /* An isolated coloured base at N may be a side slot. Its original
+         * pixels cannot represent the gripper after moving to that slot. */
+        if(a!=1U) return (uint8_t)(pi_grip_distance_sq(v->point[q->slot].dx,
+            v->point[q->slot].dy)<=limit*limit);
+        return (uint8_t)((uint32_t)(ex*ex+ey*ey)<=limit*limit);
+    }
     span=t?p[a].x-p[b].x:p[b].y-p[a].y;
     if(span<=0) return 0;
     pitch=(float)(survey.point[b].dx-survey.point[a].dx)/(b-a);

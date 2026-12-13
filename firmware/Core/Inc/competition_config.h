@@ -30,7 +30,6 @@ typedef struct {
     uint32_t grip_settle_ms;
     competition_point_t points[CP_COUNT];
     competition_pose_t poses[AP_COUNT];
-    pi_selection_t raw_window, regrasp_window;
 } competition_config_t;
 extern const competition_config_t g_competition_config;
 uint32_t competition_config_error(void); /* 0=valid; precise first missing field */

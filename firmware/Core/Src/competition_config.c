@@ -54,11 +54,7 @@ const competition_config_t g_competition_config={
         {REACH_GROUND, LIFT_GROUND, LIFT_SAFE}, /* C1..3, T1..3 */
         {REACH_STACK,  LIFT_STACK,  LIFT_SAFE},
         {REACH_QR,     LIFT_QR,     LIFT_SAFE} /* defaults to folded; verify QR visibility */
-    },
-    .raw_window={0}, /* enabled,color(overridden),min_dx,max_dx,min_dy,max_dy,continuity_px */
-    /* Shared aperture at the taught OPS point: only the intended C/T
-     * slot may enter it, from zero reach through convergence. */
-    .regrasp_window={0}
+    }
 };
 static uint8_t finite_value(float x) { return (uint8_t)(x==x && x>-1000000.0f && x<1000000.0f); }
 uint32_t competition_config_error(void) {
@@ -106,10 +102,6 @@ uint32_t competition_config_error(void) {
         if(!finite_value(p->extend_deg)||!finite_value(p->contact_lift_deg)||
            !finite_value(p->carry_lift_deg)) return 0x40000U+i;
     }
-    if(!c->raw_window.enabled || !c->regrasp_window.enabled || !c->raw_window.continuity_px ||
-       !c->regrasp_window.continuity_px || c->raw_window.min_dx>=c->raw_window.max_dx ||
-       c->raw_window.min_dy>=c->raw_window.max_dy || c->regrasp_window.min_dx>=c->regrasp_window.max_dx ||
-       c->regrasp_window.min_dy>=c->regrasp_window.max_dy) return 0x60002;
     return c->verified==1U?0U:0x10001U;
 }
 void competition_field_to_ops(float x,float y,float *ox,float *oy) {

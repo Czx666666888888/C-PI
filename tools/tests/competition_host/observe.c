@@ -1,5 +1,6 @@
 /* Actual Task04 observation poll, synthetic camera and field coordinates. */
 #include "competition.h"
+#include "robot_control_config.h"
 #include "competition_config.h"
 #include <assert.h>
 #include <math.h>
@@ -57,7 +58,9 @@ static void poll(uint32_t now) {
 }
 int main(void) {
     settings=g_competition_config;
-    settings.regrasp_window=(pi_selection_t){1,0,-40,40,-60,60,24};
+    const pi_ring_t ambiguous[]={{-90,-20},{30,-20}},far[]={{100,-20}},partial[]={{90,-20},{-30,-20}};
+    assert(pi_link_partial_ring(ambiguous,2)==2 && pi_link_partial_ring(far,1)==1);
+    assert(pi_link_partial_ring(partial,2)==1);
     begin(OBS_ROW,P_C_PLACE,0,1,100);
     frame.valid=1;frame.ring_count=3;
     frame.rings[0].dx=100;frame.rings[1].dx=-100;
@@ -101,7 +104,13 @@ int main(void) {
     target.valid=0;alignment_poll(5020);assert(align_finished==1 && work_hold==10);
     align_finished=0;alignment_poll(5040);assert(align_finished==2 && !work_hold);
     puts("PASS fresh bottom XY -> matched STOP -> OPS hold -> transfer, lost lock before transfer retries");
-    begin(OBS_ROW,P_C_PLACE,1,1,5500);frame.block_count=0;poll(15500);
+    begin(OBS_ROW,P_T_PLACE,1,1,5500);
+    frame.block_count=1;frame.blocks[0]=(pi_block_t){1,-140,-20};
+    poll(5600);poll(5900);poll(6200);poll(6500);poll(6700);assert(!dispatched && survey.mask==1);
+    begin(OBS_SLOT,P_T_PLACE,1,0,6800);g_mission.request.color=1;
+    target.valid=1;target.dx=-140;poll(6900);poll(7200);assert(dispatched);
+    target.dx=-30;poll(7300);poll(7600);assert(!dispatched);
+    begin(OBS_ROW,P_C_PLACE,1,1,7800);frame.block_count=0;poll(17800);
     assert(g_mission.state==M_FAILED && g_mission.raw_error==0x75002);
     puts("PASS empty-hand survey: fresh frames, partial row, C/T projection, conflicting bases, zero-ring timeout");
 }
