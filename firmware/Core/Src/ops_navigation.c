@@ -486,7 +486,7 @@ void ops_nav_step(uint32_t now, uint8_t ready, float *vx, float *vy, float *wz) 
     if(goal.command==8U) {
         pi_target_t target;
         float lateral, side_speed, forward, start_s, start_c;
-        pi_link_get_control_target(&target);
+        pi_link_get_alignment_target(&target, goal.hold_position && supervised_request==goal.request_id);
         /* Only the KEY XY coordinator supervises this exact continuous request. */
         if(!(goal.hold_position && supervised_request==goal.request_id) &&
            (uint32_t)(now-goal_at)>=goal.timeout_ms) { stop(OPS_NAV_GOAL_TIMEOUT); goto done; }

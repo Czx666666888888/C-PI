@@ -52,7 +52,15 @@ static uint8_t terminal(void) {return g_visual_xy.state>=VISUAL_XY_REACHED;}
 static void cycle(int dx,int dy,unsigned color) {
  int16_t v, prepared=0;
  tick+=10;
- if(wire_pi) {hb();ack_task();visual(dx,dy,color,0);}
+ if(wire_pi) {
+  hb();ack_task();
+  /* Scenarios specify desired control errors. Encode the corresponding
+   * 640x480 camera-center wire coordinates for KEY blocks. */
+  if(!g_visual_xy.runtime_request && g_pi_task_info.active_task==PI_TASK_BLOCK) {
+   dx-=30;dy-=20;
+  }
+  visual(dx,dy,color,0);
+ }
  if(wire_ops)pose_frame();
  if(wire_gm)gm_frame();
  if(wire_motor) {
@@ -326,7 +334,24 @@ int main(int argc,char **argv) {
  if(!strcmp(mode,"wait_wrap"))tick=UINT32_MAX-1800;
  setup_xy();
  if(!strcmp(mode,"wait_wrap"))while(tick<UINT32_MAX-50)cycle(50,40,1);
- if(!strcmp(mode,"complete") || !strcmp(mode,"tick_wrap")) {
+ if(!strcmp(mode,"gripper")) {
+  pi_target_t raw, corrected;
+  wire_pi=0;
+  /* Raw image center must move X, not finish. */
+  for(unsigned i=0;i<40;i++){hb();visual(0,0,1,0);cycle(0,0,1);}
+  assert(g_visual_xy.dx==30 && g_visual_xy.dy==20 && vx>0);
+  /* At (290,245) the Y correction is +15 despite raw dy=-5. */
+  for(unsigned i=0;i<90;i++){hb();visual(-30,-5,1,0);cycle(0,0,1);}
+  assert(!vx && g_visual_xy.dx==0 && g_visual_xy.dy==15 && motor_signed_rpm10==30);
+  pi_link_get_alignment_target(&corrected,1);
+  pi_link_get_control_target(&raw);
+  assert(raw.valid && raw.dx==-30 && raw.dy==-5 && corrected.dx==0 && corrected.dy==15);
+  for(unsigned i=0;i<40;i++){hb();visual(-30,-35,1,0);cycle(0,0,1);}
+  assert(g_visual_xy.dy==-15 && motor_signed_rpm10==-30);
+  for(unsigned i=0;i<120 && !terminal();i++){hb();visual(-30,-20,1,0);cycle(0,0,1);}
+  assert(g_visual_xy.state==VISUAL_XY_REACHED && !g_visual_xy.dx && !g_visual_xy.dy);
+  wire_pi=1;verify_stopped();
+ } else if(!strcmp(mode,"complete") || !strcmp(mode,"tick_wrap")) {
   for(unsigned i=0;i<180 && !terminal();i++)cycle(0,0,1);
   assert(g_visual_xy.state==VISUAL_XY_REACHED);verify_stopped();
   gm_raw=4750;cycle(0,0,1);assert(gm_voltage>0); /* retain final 210deg hold */

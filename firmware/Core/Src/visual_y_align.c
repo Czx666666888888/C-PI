@@ -222,7 +222,7 @@ uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage)
            (int32_t)(speed.vel_at-started)>0 && (int32_t)(speed.pos_at-started)>0);
     }
     g_visual_y.motor_feedback_valid=motor_valid;
-    pi_link_get_control_target(&target);
+    pi_link_get_alignment_target(&target, g_visual_y_supervised);
     id=g_visual_y_command.request_id;
     if(id!=g_visual_y.ack_id) {
         __DMB();command=g_visual_y_command.command;__DMB();

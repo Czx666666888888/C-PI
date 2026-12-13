@@ -146,7 +146,8 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
     g_visual_xy.service_tick=now;
     if(g_visual_xy_stop) { g_visual_xy_stop=0U;finish(VISUAL_XY_STOPPED,0U);return; }
     if(g_visual_xy.state!=VISUAL_XY_WAIT_LINK && !active) return;
-    pi_link_get_control_target(&target);pi_link_get_task_info(&task);
+    pi_link_get_alignment_target(&target, CPI_VISUAL_XY_TEST && !g_visual_xy.runtime_request);
+    pi_link_get_task_info(&task);
     if(target.valid) { g_visual_xy.dx=target.dx;g_visual_xy.dy=target.dy; }
     g_visual_xy.wait_flags=(pi_link_heartbeat_online()?1U:0U) |
       ((task.state==PI_TASK_ACTIVE && task.active_task==xy_task)?2U:0U) |
