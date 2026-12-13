@@ -100,6 +100,17 @@ static void verify_stopped(void) {
  for(unsigned i=0;i<70;i++)cycle(50,40,1);
  assert(vx==0 && !motor_signed_rpm10 && g_visual_xy.x_request==xr && g_visual_xy.y_request==yr);
 }
+static void check_hold(void) {
+ assert(g_visual_xy.aligned && g_visual_xy.state==VISUAL_XY_RUNNING && !g_visual_xy.loss);
+ assert(!vx && !vy && !wz && !motor_signed_rpm10 && g_visual_y.zero_valid);
+ assert(task_count==1 && !visual_xy_runtime_start(tick));
+}
+static void stop_hold(void) {
+ check_hold();
+ g_visual_xy_stop=1;cycle(0,0,1);
+ assert(g_visual_xy.state==VISUAL_XY_STOPPED && !g_visual_xy.aligned);
+ verify_stopped();
+}
 static void ring_frames(int x0,int x1,int x2,unsigned n,int expected) {
  pi_target_t t;
  uint8_t p[]={0,0,0,n,x0,x0>>8,0,0,x1,x1>>8,0,0,x2,x2>>8,0,0};
@@ -205,8 +216,8 @@ int main(int argc,char **argv) {
  }
  if(!strcmp(mode,"runtime_repeat")) {
   setup_xy();
-  for(unsigned i=0;i<100 && g_visual_xy.state!=VISUAL_XY_REACHED;i++) cycle(0,0,1);
-  assert(g_visual_xy.state==VISUAL_XY_REACHED);visual_y_align_release();
+  for(unsigned i=0;i<130 && !g_visual_xy.aligned;i++) cycle(0,0,1);
+  stop_hold();visual_y_align_release();
   uint32_t first=visual_xy_runtime_start(tick);assert(first);
   assert(!visual_xy_runtime_start(tick));
   /* The repeatable runtime API keeps its original motor direction. */
@@ -352,12 +363,41 @@ int main(int argc,char **argv) {
   for(unsigned i=0;i<40;i++){hb();visual(-30,-35,1,0);cycle(0,0,1);}
   assert(g_visual_xy.dy==-15 && motor_signed_rpm10==30);
   for(unsigned i=0;i<120 && !terminal();i++){hb();visual(-30,-20,1,0);cycle(0,0,1);}
-  assert(g_visual_xy.state==VISUAL_XY_REACHED && !g_visual_xy.dx && !g_visual_xy.dy);
-  wire_pi=1;verify_stopped();
+  assert(g_visual_xy.aligned && !g_visual_xy.dx && !g_visual_xy.dy);
+  wire_pi=1;stop_hold();
  } else if(!strcmp(mode,"complete") || !strcmp(mode,"tick_wrap")) {
   for(unsigned i=0;i<180 && !terminal();i++)cycle(0,0,1);
-  assert(g_visual_xy.state==VISUAL_XY_REACHED);verify_stopped();
+  check_hold();
   gm_raw=4750;cycle(0,0,1);assert(gm_voltage>0); /* retain final 210deg hold */
+ } else if(!strcmp(mode,"hold_repeat") || !strcmp(mode,"hold_fault") || !strcmp(mode,"hold_loss")) {
+  uint32_t x=g_visual_xy.x_request,y=g_visual_xy.y_request;
+  for(unsigned i=0;i<150;i++)cycle(0,0,1);
+  check_hold();
+  for(unsigned i=0;i<1200;i++) {cycle(9,-9,1);check_hold();}
+  if(!strcmp(mode,"hold_fault")) {
+   wire_speed=0;
+   for(unsigned i=0;i<15;i++)cycle(0,0,1);
+   assert(!g_visual_xy.aligned && g_visual_xy.reason==108);
+   wire_speed=1;verify_stopped();
+  } else if(!strcmp(mode,"hold_loss")) {
+   wire_pi=0;
+   for(unsigned i=0;i<250;i++) {hb();cycle(0,0,1);assert(!vx && !motor_signed_rpm10);}
+   assert(!g_visual_xy.aligned && g_visual_xy.reason==8);
+   wire_pi=1;verify_stopped();
+  } else {
+   for(unsigned i=0;i<50;i++)cycle(0,18,1);
+   assert(!g_visual_xy.aligned && motor_signed_rpm10==-36 && !vx);
+   motor_pos=-120;
+   for(unsigned i=0;i<120;i++)cycle(0,0,1);
+   check_hold();
+   for(unsigned i=0;i<60;i++)cycle(-30,0,1);
+   assert(!g_visual_xy.aligned && vx<0 && !motor_signed_rpm10);
+   for(unsigned i=0;i<120;i++)cycle(0,0,1);
+   check_hold();
+   assert(g_visual_xy.x_request==x && g_visual_xy.y_request==y);
+   assert(g_visual_y.zero_deg==0 && g_visual_y.motor_total_deg>=12.f);
+   stop_hold();
+  }
  } else if(!strcmp(mode,"x_first")) {
   for(unsigned i=0;i<75;i++)cycle(0,40,1);
   assert(g_ops_nav.state==OPS_NAV_HOLDING && motor_signed_rpm10<0 && !terminal());
@@ -371,7 +411,7 @@ int main(int argc,char **argv) {
   for(unsigned i=0;i<60;i++)cycle(0,40,1);
   assert(motor_signed_rpm10<0 && fabsf(g_visual_y.relative_deg+30.f)<.01f);
   for(unsigned i=0;i<100 && !terminal();i++)cycle(0,0,1);
-  assert(g_visual_xy.state==VISUAL_XY_REACHED);
+  check_hold();
  } else if(!strcmp(mode,"y_first")) {
   for(unsigned i=0;i<35;i++)cycle(50,0,1);
   assert(g_visual_y.state!=VISUAL_Y_REACHED && vx>0 && !terminal());
@@ -486,12 +526,12 @@ int main(int argc,char **argv) {
    assert(!motor_signed_rpm10 && !terminal()); /* wait for actual stop */
    rpm10=0;
    for(unsigned i=0;i<100 && !terminal();i++)cycle(0,-9,1);
-   assert(g_visual_xy.state==VISUAL_XY_REACHED);
+   stop_hold();
   }
   verify_stopped();
  } else if(!strcmp(mode,"runtime_timeout")) {
   for(unsigned i=0;i<130 && !terminal();i++)cycle(0,0,1);
-  assert(g_visual_xy.state==VISUAL_XY_REACHED);visual_y_align_release();
+  stop_hold();visual_y_align_release();
   assert(visual_xy_runtime_start(tick));
   for(unsigned i=0;i<1150 && !terminal();i++)cycle(50,40,1);
   assert(g_visual_xy.state==VISUAL_XY_TIMEOUT && g_visual_xy.reason==9U);

@@ -58,6 +58,7 @@ uint8_t visual_xy_test_format_pi_fault(char rows[4][22]) {
     return 1U;
 }
 static void finish(visual_xy_state_t state, uint32_t reason) {
+    g_visual_xy.aligned=0U;
     g_visual_y_motion_gate=0U;
     g_visual_y_supervised=0U;
     ops_nav_visual_supervise(0U,0U);
@@ -68,6 +69,7 @@ static void finish(visual_xy_state_t state, uint32_t reason) {
 void visual_xy_test_init(uint32_t now) {
     enabled=CPI_VISUAL_XY_TEST;xy_task=CPI_VISUAL_XY_TASK;
     g_visual_xy.runtime_request=0;
+    g_visual_xy.aligned=0U;
     armed_at=now;task_requested=pose_settling=settling=0U;
     g_visual_xy.loss=g_visual_xy.recovery_frames=0U;g_visual_xy.loss_ms=0U;
     g_visual_y_supervised=0U;
@@ -127,7 +129,7 @@ static void update_tracking(uint32_t now, const pi_target_t *target) {
         last_publication=published;
     }
     if(!g_visual_xy.loss) return;
-    g_visual_y_motion_gate=0U;settling=0U;
+    g_visual_y_motion_gate=0U;settling=0U;g_visual_xy.aligned=0U;
     g_visual_xy.loss_ms=now-loss_at;
     if(g_visual_xy.loss_ms>=CPI_VISUAL_XY_REACQUIRE_MS) { finish(VISUAL_XY_FAULT,8U);return; }
     if(!loss && published!=last_publication) {
@@ -237,6 +239,14 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
     g_visual_y_motion_gate=(uint8_t)(g_ops_nav.state==OPS_NAV_HOLDING && g_visual_y.hold_ready);
     if(g_visual_y_motion_gate && g_visual_y.state==VISUAL_Y_REACHED) {
         if(!settling) { settling=1U;settled_at=now; }
-        if((uint32_t)(now-settled_at)>=200U) finish(VISUAL_XY_REACHED,0U);
-    } else settling=0U;
+        if((uint32_t)(now-settled_at)>=200U) {
+            /* Keep both live controllers and their original binding, zero
+             * and travel budget. Only the runtime API completes on arrival. */
+            if(g_visual_y_supervised) g_visual_xy.aligned=1U;
+            else finish(VISUAL_XY_REACHED,0U);
+        }
+    } else {
+        settling=0U;
+        g_visual_xy.aligned=0U;
+    }
 }

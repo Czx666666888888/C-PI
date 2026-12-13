@@ -380,7 +380,7 @@ void StartDefaultTask(void const * argument)
       snprintf(pi_rows[3], 22, "XY:%lu %s E:%lu", (unsigned long)g_visual_xy.state,
                g_visual_xy.loss && (g_visual_xy.state==VISUAL_XY_WAIT_HOLD || g_visual_xy.state==VISUAL_XY_RUNNING) ? "WAIT" :
                g_visual_xy.state==VISUAL_XY_RUNNING ?
-                 (!g_visual_y.hold_ready ? "210" : g_visual_y_motion_gate ? "Y" :
+                 (!g_visual_y.hold_ready ? "210" : g_visual_xy.aligned ? "HOLD" : g_visual_y_motion_gate ? "Y" :
                   g_visual_y.y_busy ? "STOP Y" : "X") :
                g_visual_xy.state==VISUAL_XY_REACHED ? "DONE" : "-",
                (unsigned long)g_visual_xy.reason);
