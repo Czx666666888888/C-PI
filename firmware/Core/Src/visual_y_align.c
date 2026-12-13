@@ -28,6 +28,8 @@ static volatile int32_t velocity_deci;
 static volatile uint32_t velocity_tick,velocity_epoch;
 static volatile uint32_t rx6, vel6;
 static volatile uint32_t raw35;
+static volatile uint32_t enable_replies, velocity_replies;
+static volatile uint8_t enable_status, velocity_status;
 static uint32_t raw35_base;
 static uint8_t poll_velocity;
 static uint32_t rx_base, pos_base, vel_base, bad_base;
@@ -53,6 +55,8 @@ void visual_y_align_can_feedback(CAN_HandleTypeDef *can, const CAN_RxHeaderTypeD
     }
     if(can->Instance!=CAN1 || h->IDE!=CAN_ID_EXT || h->RTR!=CAN_RTR_DATA || h->ExtId!=0x600U) return;
     if(h->DLC==3U && (d[0]==0xF3U || d[0]==0xF6U || d[0]==0xFEU) && d[2]==0x6BU) {
+        if(d[0]==0xF3U) { enable_status=d[1];enable_replies++; }
+        if(d[0]==0xF6U) { velocity_status=d[1];velocity_replies++; }
         if(d[1]!=2U) motor_error_count++;
         return;
     }
@@ -90,6 +94,10 @@ static uint8_t motor_snapshot(float *pos, uint32_t *epoch, uint32_t *frames, spe
     if(owned && active()) {
         g_visual_y.rx6=rx6-rx_base;
         g_visual_y.raw35=raw35-raw35_base;
+        g_visual_y.enable_replies=enable_replies;
+        g_visual_y.velocity_replies=velocity_replies;
+        g_visual_y.enable_status=enable_status;
+        g_visual_y.velocity_status=velocity_status;
         g_visual_y.pos6=position_frames-pos_base;
         g_visual_y.vel6=vel6-vel_base;
         g_visual_y.bad6=g_visual_y.position_errors+motor_error_count-bad_base;
@@ -254,6 +262,8 @@ uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage)
                     __disable_irq();
                     rx_base=rx6;pos_base=position_frames;vel_base=vel6;
                     raw35_base=raw35;
+                    enable_replies=velocity_replies=0U;
+                    g_visual_y.enable_replies=g_visual_y.velocity_replies=0U;
                     bad_base=g_visual_y.position_errors+motor_error_count;
                     __set_PRIMASK(mask);
                 }

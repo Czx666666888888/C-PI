@@ -348,7 +348,24 @@ int main(int argc,char **argv) {
  if(!strcmp(mode,"wait_wrap"))tick=UINT32_MAX-1800;
  setup_xy();
  if(!strcmp(mode,"wait_wrap"))while(tick<UINT32_MAX-50)cycle(50,40,1);
- if(!strcmp(mode,"gripper")) {
+ if(!strcmp(mode,"id6_ack")) {
+  CAN_RxHeaderTypeDef h={.ExtId=0x600,.IDE=CAN_ID_EXT,.RTR=CAN_RTR_DATA,.DLC=3};
+  uint8_t d[8]={0xF3,2,0x6b};
+  for(unsigned i=0;i<80;i++)cycle(2,-49,1);
+  assert(motor_signed_rpm10==98 && !g_visual_y.enable_replies && !g_visual_y.velocity_replies);
+  visual_y_align_can_feedback(&hcan1,&h,d);
+  d[0]=0xF6;d[2]=0;
+  visual_y_align_can_feedback(&hcan1,&h,d);
+  d[2]=0x6b;h.ExtId=0x500;visual_y_align_can_feedback(&hcan1,&h,d);
+  h.ExtId=0x600;visual_y_align_can_feedback(&hcan1,&h,d);
+  cycle(2,-49,1);
+  assert(g_visual_y.enable_replies==1 && g_visual_y.enable_status==2);
+  assert(g_visual_y.velocity_replies==1 && g_visual_y.velocity_status==2 && motor_signed_rpm10==98);
+  d[1]=0;visual_y_align_can_feedback(&hcan1,&h,d);
+  cycle(2,-49,1);cycle(2,-49,1);
+  assert(g_visual_xy.reason==111 && g_visual_y.velocity_replies==2 && !g_visual_y.velocity_status);
+  verify_stopped();
+ } else if(!strcmp(mode,"gripper")) {
   pi_target_t raw, corrected;
   wire_pi=0;
   /* Raw image center must move X, not finish. */

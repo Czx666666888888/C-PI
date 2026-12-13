@@ -24,6 +24,8 @@ typedef struct {
     /* ID6 diagnostics for this attempt, frozen on exit from active control. */
     uint32_t polls, rx6, pos6, vel6, bad6, pos_age_ms, vel_age_ms;
     uint32_t vel_polls, raw35;
+    uint32_t enable_replies, velocity_replies;
+    uint8_t enable_status, velocity_status; /* Last F3/F6 payload, not actual enable/speed. */
 } visual_y_debug_t;
 extern volatile visual_y_command_t g_visual_y_command;
 extern volatile visual_y_debug_t g_visual_y;
