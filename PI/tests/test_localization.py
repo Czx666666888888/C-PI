@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 
 from vision.detector import detect
-from vision.localization import Localization
+from vision.localization import BlockTracker, Localization
 
 
 def locate(frame, **settings):
@@ -14,6 +14,43 @@ def locate(frame, **settings):
 
 
 class LocalizationTests(unittest.TestCase):
+    def test_track_all_ids_loss_distractors_and_recovery(self):
+        for code, bgr in enumerate(((0,0,255), (0,255,255), (255,0,0),
+                                    (0,255,0), (0,0,0), (255,255,0)), 1):
+            tracker = BlockTracker()
+
+            def sample(x=None):
+                frame = np.full((480,640,3), 128, np.uint8)
+                if x is not None:
+                    cv2.circle(frame, (x,250), 26, bgr, -1)
+                cv2.circle(frame, (225,250), 23, (0,0,255) if code != 1 else (255,0,0), -1)
+                loc = Localization(frame.shape, printed_only=True)
+                value, _, _ = detect(frame, localization=loc, scan_printed=False,
+                                      use_localized_blocks=True, tracker=tracker)
+                return value, loc.blocks
+
+            for x in (320, 325, 330):
+                target, blocks = sample(x)
+                self.assertEqual(target, (code,1,x-290,10))
+                self.assertEqual([(b['dx'], b['dy']) for b in blocks], [(x-320,-10)])
+            self.assertTrue(tracker.locked)
+            for x in (None, 385, None):
+                self.assertEqual(sample(x), ((0,0,0,0), []))
+            self.assertEqual(sample(335)[0], (code,1,45,10))
+
+    def test_provisional_loss_allows_new_color_and_ambiguous_lock_pauses(self):
+        tracker = BlockTracker()
+        shape = (480,640,3)
+        def block(x, color):
+            return dict(center=(x,240), box=(x-20,220,40,40), color=color)
+        tracker.select([block(320,'Black')], shape)
+        self.assertEqual(tracker.select([], shape), [])
+        for _ in range(3):
+            tracker.select([block(320,'Green')], shape)
+        self.assertTrue(tracker.locked)
+        self.assertEqual(tracker.select([block(295,'Green'),block(345,'Green')], shape), [])
+        self.assertEqual(tracker.anchor['center'], (320,240))
+
     def test_block_color_restricts_both_packets_and_drops_old_lock(self):
         frame = np.full((480, 640, 3), 120, np.uint8)
         cv2.circle(frame, (320, 240), 35, (0, 0, 0), -1)

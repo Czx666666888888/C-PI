@@ -124,6 +124,51 @@ def fit_contour(job, gray):
                            face_ellipse=face_ellipse)
 
 
+class BlockTracker:
+    """One BLOCK request. No predicted or cached positions are ever published."""
+    def __init__(self):
+        self.anchor = None
+        self.hits = 0
+
+    @property
+    def locked(self):
+        return self.hits >= 3
+
+    def search(self, settings):
+        # Keep the full frame coordinate system even when fitting a small crop.
+        x, y, w, h = settings.get('roi', (0, 0, 640, 480))
+        cx, cy = map(round, self.anchor['center'])
+        radius = max(96, max(self.anchor['box'][2:]) + 48)
+        left, top = max(x, cx-radius), max(y, cy-radius)
+        return dict(settings, roi=[left, top, min(x+w, cx+radius)-left, min(y+h, cy+radius)-top])
+
+    def select(self, blocks, shape):
+        if self.anchor is None:
+            for b in blocks:
+                x, y, w, h = b['box']
+                if b['color'] == 'White' or (b['color'] == 'Black' and
+                        (x <= 0 or y <= 0 or x+w >= shape[1] or y+h >= shape[0])):
+                    continue
+                self.anchor = b
+                self.hits = 1
+                return [b]
+            return []
+        px, py = self.anchor['center']
+        size = max(self.anchor['box'][2:])
+        radius = min(65, max(32, .65 * size))
+        near = [b for b in blocks if b['color'] == self.anchor['color']
+                and hypot(b['center'][0]-px, b['center'][1]-py) <= radius
+                and .5 * size <= max(b['box'][2:]) <= 2 * size]
+        if len(near) != 1:
+            if not self.locked:
+                self.anchor = None
+                self.hits = 0
+            return []
+        self.anchor = near[0]
+        self.hits = min(3, self.hits + 1)
+        return near
+
+
 class Localization:
     def __init__(self, shape, *, printed_only=False):
         h, w = shape[:2]
@@ -185,7 +230,7 @@ class Localization:
                 primary = min(same, key=lambda b: hypot(b['center'][0]-px, b['center'][1]-py))
         self.blocks = [primary] + [block for block in self.blocks if block is not primary]
 
-    def draw(self, image, *, select_primary=False, previous=None, requested=None):
+    def draw(self, image, *, select_primary=False, previous=None, requested=None, tracker=None):
         rings = self.candidates['ring']
         blocks = ((area, block) for area, block in self.candidates['block']
                   if not any(self.fills_hole(block, ring) for _, ring in rings)
@@ -199,6 +244,8 @@ class Localization:
         self.blocks = [block for _, block in sorted(distinct, key=lambda found: -found[0])]
         if select_primary:
             self.prefer_block(previous, requested)
+        if tracker is not None:
+            self.blocks = tracker.select(self.blocks, image.shape)
         self.targets['block'] = self.blocks[0] if self.blocks else None
         self.rings = sorted(self.printed_rings, key=lambda ring: hypot(ring['dx'], ring['dy']))
         if not self.rings and rings and not self.printed_only:

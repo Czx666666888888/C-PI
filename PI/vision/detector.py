@@ -41,8 +41,11 @@ def detect_rings(frame, settings, localization):
 
 
 def detect(frame, requested=None, settings=None, *, localization=None, scan_printed=True,
-           use_localized_blocks=False, previous_block=None):
+           use_localized_blocks=False, previous_block=None, tracker=None):
     settings = settings or {}
+    if tracker is not None and tracker.anchor is not None:
+        requested = tracker.anchor['color']
+        settings = tracker.search(settings)
     x0, y0, rw, rh = detection_roi(frame, settings)
     ref_x, ref_y = settings.get('reference', [GRIPPER_CX, GRIPPER_CY])
     region = frame[y0:y0+rh, x0:x0+rw]
@@ -91,11 +94,12 @@ def detect(frame, requested=None, settings=None, *, localization=None, scan_prin
     else:
         if scan_printed:
             localization.update_printed(gray, (x0, y0))
-        if not single_color:
+        if not single_color and tracker is None:
             neutral = cv2.inRange(hsv, (0, 0, 155), (179, 45, 255))
             neutral = cv2.morphologyEx(neutral, cv2.MORPH_OPEN, kernel)
             localization.update(neutral, 'White', (x0, y0), gray)
-        localization.draw(annotated, select_primary=use_localized_blocks, previous=previous_block, requested=requested)
+        localization.draw(annotated, select_primary=use_localized_blocks, previous=previous_block,
+                          requested=requested, tracker=tracker)
         if use_localized_blocks:
             target = localization.targets['block']
             if target is None or target['color'] not in COLORS or (requested and target['color'] != requested):

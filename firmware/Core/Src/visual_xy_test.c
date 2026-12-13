@@ -112,10 +112,12 @@ uint8_t visual_xy_test_drive_permitted(uint32_t now) {
 static void update_tracking(uint32_t now, const pi_target_t *target) {
     pi_localization_t loc;
     uint8_t loss=XY_TRACK_OK;
+    uint32_t packet_gap;
     uint32_t published=g_pi_filter_info.published;
     pi_link_get_localization(&loc);
+    packet_gap=HAL_GetTick()-loc.last_rx_tick;
     if(!loc.received || loc.age_ms>CPI_PI_LOC_CONTROL_TIMEOUT_MS ||
-       HAL_GetTick()-loc.last_rx_tick>CPI_PI_LOC_CONTROL_TIMEOUT_MS-loc.age_ms)
+       packet_gap>CPI_PI_LOC_CONTROL_TIMEOUT_MS-loc.age_ms)
         loss=XY_VISION_TIMEOUT;
     else if(binding.task==PI_TASK_BLOCK && loc.block_count && loc.blocks[0].color!=binding.color)
         loss=XY_COLOR_CHANGED;
@@ -131,7 +133,10 @@ static void update_tracking(uint32_t now, const pi_target_t *target) {
     if(!g_visual_xy.loss) return;
     g_visual_y_motion_gate=0U;settling=0U;g_visual_xy.aligned=0U;
     g_visual_xy.loss_ms=now-loss_at;
-    if(g_visual_xy.loss_ms>=CPI_VISUAL_XY_REACQUIRE_MS) { finish(VISUAL_XY_FAULT,8U);return; }
+    /* Empty detections keep the stream alive. Heartbeats alone cannot. */
+    if(packet_gap>=CPI_VISUAL_XY_STREAM_GAP_MS) {
+        finish(VISUAL_XY_FAULT,8U);return;
+    }
     if(!loss && published!=last_publication) {
         last_publication=published;
         if(++g_visual_xy.recovery_frames>=CPI_VISUAL_XY_RECOVERY_FRAMES) {
@@ -209,7 +214,7 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
     } else if(!target.valid || target.source_type!=7U || target.color!=binding.color) {
         finish(VISUAL_XY_FAULT,8U);return;
     }
-    /* The KEY test ends on stable alignment or a stop/fault. Runtime jobs
+    /* The KEY test stays armed until stop/fault. Runtime jobs
      * retain their original deadline. Preparation is separately bounded. */
     if(g_visual_xy.runtime_request && g_visual_xy.elapsed_ms>=CPI_VISUAL_Y_TIMEOUT_MS) {
         finish(VISUAL_XY_TIMEOUT,9U);return;

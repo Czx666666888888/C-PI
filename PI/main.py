@@ -91,7 +91,7 @@ class SerialTasks:
         with self.lock:
             return self.active, self.revision, self.started_at
 
-    def command(self, code, allowed, clear_results):
+    def command(self, code, allowed, clear_results, *, restart_block=False):
         try:
             task = TaskCode(code)
         except ValueError:
@@ -99,7 +99,7 @@ class SerialTasks:
         if task not in allowed:
             return 2
         with self.lock:
-            if task != self.active:
+            if task != self.active or (restart_block and task == TaskCode.BLOCK):
                 self.active = task
                 self.revision += 1
                 self.started_at = time.monotonic()
@@ -112,7 +112,7 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
     import cv2
     from vision.capture import LatestCapture
     from vision.detector import COLORS, detect, detect_rings
-    from vision.localization import Localization
+    from vision.localization import BlockTracker, Localization
     from vision.stability import PositionAverager, StableValue
     from vision.qr import QRDetector
     frames = config.get('stable_frames', 3)
@@ -140,6 +140,7 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
     last_qr = None
     previous_block = None
     last_revision = None
+    tracker = None
     scan_count = 0
     snapshot_due = 0
     snapshot_path = config.get('snapshot_path')
@@ -234,8 +235,10 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
                     previous_block = None
                     scan_count = 0
                     last_revision = revision
+                    tracker = (BlockTracker() if task == TaskCode.BLOCK and tasks is not None
+                               and config.get('xy_block_tracking') else None)
                 printed_only = config.get('printed_rings_only', True)
-                if worker_count and task == TaskCode.BLOCK:
+                if worker_count and task == TaskCode.BLOCK and not (tracker and tracker.anchor):
                     from vision.block_workers import BlockWorkers, ParallelLocalization
                     if workers is None:
                         workers = BlockWorkers(worker_count)
@@ -247,7 +250,8 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
                 if task in (None, TaskCode.BLOCK):
                     value, positions, annotated = detect(frame, config['target_color'], settings,
                                                          localization=localization, scan_printed=task is None,
-                                                         use_localized_blocks=True, previous_block=previous_block)
+                                                         use_localized_blocks=True, previous_block=previous_block,
+                                                         tracker=tracker)
                     previous_block = localization.targets['block']
                 elif task == TaskCode.RING:
                     annotated = detect_rings(frame, settings, localization)
@@ -299,7 +303,7 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
                             published = time.time()
                             result.update(qr=last_qr, selected_color=value[0] if value[1] else None, task_code=task,
                                           camera_device=device,
-                                          block_debug=block_debug,
+                                          block_debug=block_debug, locked_color=(tracker.anchor['color'] if tracker and tracker.locked else None),
                                           frame=count, camera_frame=camera_frame, captured_at=captured_at,
                                           preview_id=str(destination.stat().st_mtime_ns),
                                           published_at=published, dropped_frames=dropped_frames,
@@ -447,10 +451,11 @@ def run(config, mode, stop, duration=0, preview=False):
                             LOG.info('STATUS frame_seq=%d state=%d flags=%d error=%d', received_seq,
                                      *struct.unpack('<BHH', payload))
                         elif kind == Type.TASK_CONTROL:
-                            old_task, _, _ = tasks.snapshot()
-                            status = tasks.command(payload[0], allowed, clear_results)
-                            active_task, _, _ = tasks.snapshot()
-                            if active_task != old_task:
+                            _, old_revision, _ = tasks.snapshot()
+                            status = tasks.command(payload[0], allowed, clear_results,
+                                                   restart_block=config.get('xy_block_tracking', False))
+                            active_task, revision, _ = tasks.snapshot()
+                            if revision != old_revision:
                                 coordinates.reset()
                                 qr_due = now
                                 last_sent_qr = b''

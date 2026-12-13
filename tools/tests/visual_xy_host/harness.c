@@ -466,16 +466,14 @@ int main(int argc,char **argv) {
   float zero=g_visual_y.zero_deg;
   unsigned x_id=g_visual_xy.x_request,y_id=g_visual_xy.y_request;
   wire_pi=0;
-  for(unsigned i=0;i<200;i++) {
+  for(unsigned i=0;i<1200;i++) {
    hb();send_frame(7,p,4,0);cycle(50,40,1);
    assert(!terminal() && !vx && !vy && !wz && !motor_signed_rpm10 && !g_visual_y_motion_gate);
    assert(g_visual_xy.loss==XY_TARGET_LOST && g_visual_xy.loss_ms==i*10);
-   if(strcmp(mode,"target_loss") && i==10)break;
+   if(strcmp(mode,"target_loss") && !y && i==10)break;
   }
   assert(visual_xy_test_format_pi_fault(rows) && !strcmp(rows[0],"TARGET LOST"));
-  if(!strcmp(mode,"target_loss")) {
-   wire_pi=1;cycle(50,40,1);assert(g_visual_xy.reason==8 && g_visual_xy.loss_ms==2000);verify_stopped();
-  } else if(!strcmp(mode,"wait_disconnect")) {
+  if(!strcmp(mode,"wait_disconnect")) {
    pi_link_disconnect_isr();pi_link_process();cycle(50,40,1);
    assert(terminal() && g_visual_xy.pi_fault==VISUAL_XY_PI_COMM_LOST);wire_pi=1;verify_stopped();
   } else if(!strcmp(mode,"wait_ops_loss")) {
@@ -488,7 +486,7 @@ int main(int argc,char **argv) {
    wire_pi=0;
    for(unsigned i=0;i<5;i++){hb();cycle(50,40,1);assert(g_visual_xy.recovery_frames==1 && !vx && !motor_signed_rpm10);}
    wire_pi=1;cycle(y?0:50,40,1);assert(g_visual_xy.recovery_frames==2 && !vx && !motor_signed_rpm10);
-   /* A second gap cancels the streak without granting a new 2 s window. */
+   /* A second gap cancels the streak without resetting elapsed time. */
    unsigned before=g_visual_xy.loss_ms;
    wire_pi=0;hb();send_frame(7,p,4,0);cycle(50,40,1);
    assert(!g_visual_xy.recovery_frames && g_visual_xy.loss_ms==before+10 && !vx && !motor_signed_rpm10);
@@ -501,7 +499,8 @@ int main(int argc,char **argv) {
   char rows[4][22];
   for(unsigned i=0;i<200;i++){cycle(50,40,3);assert(!terminal() && !vx && !motor_signed_rpm10);}
   assert(visual_xy_test_format_pi_fault(rows) && !strcmp(rows[0],"COLOR CHANGED"));
-  cycle(50,40,3);assert(terminal());verify_stopped();
+  for(unsigned i=0;i<150;i++){cycle(50,40,3);assert(!terminal() && !vx && !motor_signed_rpm10);}
+  g_visual_xy_stop=1;cycle(50,40,3);assert(terminal());verify_stopped();
  } else if(!strcmp(mode,"task")) {
   assert(pi_link_request_task(PI_TASK_RING));cycle(50,40,1);assert(terminal());wire_pi=0;verify_stopped();
  } else if(!strcmp(mode,"stop")) {
