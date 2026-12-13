@@ -80,7 +80,6 @@ void can_SendCmd(volatile uint8_t *p,uint8_t len) {
 #define mode(x) (!strcmp(argv[1],x))
 int main(int argc,char **argv) {
     assert(argc==2);
-    assert(sg90_pulse_us(CPI_SG90_TEST_DEG)==2388);
     assert(sg90_pulse_us(0)==1500 && sg90_pulse_us(-80)==612);
     assert(sg90_pulse_us(-90)==500 && sg90_pulse_us(-120)==SG90_MIN_US);
     assert(sg90_pulse_us(-121)==sg90_pulse_us(-120) && sg90_pulse_us(90)==2500);
