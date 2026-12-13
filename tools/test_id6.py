@@ -15,7 +15,15 @@ main = source('main.c').split('/* USER CODE BEGIN 2 */')[1].split('/* Call init 
 rt = source('freertos.c')
 tasks = rt[rt.index('void StartTask02(void const * argument)\n{'):rt.index('/* Private application code')]
 cmd = ['gcc', '-I', str(out), '-I', str(core/'Inc')]
-for axis, flags in [(5, []), (6, ['-DCPI_ID5_POSITION_TEST=0','-DCPI_ID6_POSITION_TEST=1'])]:
+servo = subprocess.run(cmd+['-E','-P','-x','c','-'],check=True,encoding='utf-8',capture_output=True,
+    input='#include "robot_control_config.h"\n'+main+'\n'+tasks).stdout
+assert 'HAL_GPIO_ReadPin(' in servo and servo.count('SG90_StartAtAngle((+80))')==1
+for name in ('SG90_Init','SG90_SetAngle','axis_test_poll','chassis_init','chassis_update','chassis_set_target',
+             'competition_arm_poll','visual_y_align_step','visual_y_chassis_hold','set_GM6020_motor_voltage'):
+    assert name+'(' not in servo, name
+print('PASS: default KEY selects only SG90 at +80 degrees')
+cmd+=['-DCPI_SG90_POSITION_TEST=0']
+for axis, flags in [(5, ['-DCPI_ID5_POSITION_TEST=1']), (6, ['-DCPI_ID5_POSITION_TEST=0','-DCPI_ID6_POSITION_TEST=1'])]:
     text = subprocess.run(cmd+flags+['-E','-P','-x','c','-'],check=True,encoding='utf-8',capture_output=True,
         input='#include "robot_control_config.h"\n'+main+'\n'+tasks).stdout
     assert 'HAL_CAN_Start(' in text and 'axis_test_poll(' in text and 'HAL_GPIO_ReadPin(' in text
@@ -36,7 +44,7 @@ actual = port[port.index('typedef struct {'):port.index('static volatile mission
 actual += port[port.index('void competition_can_feedback'):port.index('static uint8_t task_active')]
 (out/'id6.inc').write_text(actual, encoding='utf-8')
 (out/'can.h').write_text('#include <stdint.h>\n#define __IO volatile\n')
-for axis, flags in [(5, []), (6, ['-DCPI_ID5_POSITION_TEST=0','-DCPI_ID6_POSITION_TEST=1'])]:
+for axis, flags in [(5, ['-DCPI_ID5_POSITION_TEST=1']), (6, ['-DCPI_ID5_POSITION_TEST=0','-DCPI_ID6_POSITION_TEST=1'])]:
     exe = out/f'id{axis}.exe'
     subprocess.run(cmd+flags+['-include','id6_relative.h','-I',str(xv/'Inc'),'-std=c99',str(root/'tools/tests/id6_host.c'),
                         str(xv/'Src/X_V2.c'),str(core/'Src/competition_config.c'),'-lm','-o',str(exe)],check=True)

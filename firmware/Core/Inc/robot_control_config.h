@@ -1,10 +1,14 @@
 /* 实际编译参数见下方宏定义；运行调用参数及默认值在对应.c文件顶部。 */
 #ifndef ROBOT_CONTROL_CONFIG_H
 #define ROBOT_CONTROL_CONFIG_H
-/* KEY default: ID5 down, close and return. Set both single-axis switches to 0 for XY.
+/* KEY default: SG90 only. Turn off the servo test before selecting ID5/ID6 or XY.
  * Competition, when explicitly enabled, takes priority over every test. */
+#ifndef CPI_SG90_POSITION_TEST
+#define CPI_SG90_POSITION_TEST 1
+#endif
+#define CPI_SG90_TEST_DEG (+80)
 #ifndef CPI_ID5_POSITION_TEST
-#define CPI_ID5_POSITION_TEST 1
+#define CPI_ID5_POSITION_TEST 0
 #endif
 #include "id5_teach.h"
 /* SG90 has no position feedback. Test only, until grip_settle_ms is taught. */
@@ -104,16 +108,19 @@
 #define CPI_OPS_KEY_Y10CM_TEST 1 /* 1启动main选定的KEY动作，0手动；宏名不代表当前距离 */
 #endif
 #if CPI_COMPETITION_ENABLE
+#undef CPI_SG90_POSITION_TEST
+#define CPI_SG90_POSITION_TEST 0
 #undef CPI_ID5_POSITION_TEST
 #define CPI_ID5_POSITION_TEST 0
 #undef CPI_ID6_POSITION_TEST
 #define CPI_ID6_POSITION_TEST 0
 #endif
-#if CPI_ID5_POSITION_TEST && CPI_ID6_POSITION_TEST
+#if (CPI_SG90_POSITION_TEST + CPI_ID5_POSITION_TEST + CPI_ID6_POSITION_TEST) > 1
 #error Select only one KEY axis test
 #endif
 #define CPI_AXIS_POSITION_TEST (CPI_ID5_POSITION_TEST || CPI_ID6_POSITION_TEST)
-#if CPI_COMPETITION_ENABLE || CPI_AXIS_POSITION_TEST
+#define CPI_KEY_ACTUATOR_TEST (CPI_AXIS_POSITION_TEST || CPI_SG90_POSITION_TEST)
+#if CPI_COMPETITION_ENABLE || CPI_KEY_ACTUATOR_TEST
 #undef CPI_VISUAL_XY_TEST
 #define CPI_VISUAL_XY_TEST 0
 #undef CPI_GM6020_POSITION_TEST

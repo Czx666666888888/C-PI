@@ -163,6 +163,7 @@
 #include "BMI088driver.h"
 #include "crsf.h"
 #include "SG90.h"
+#include "sg90_pulse.h"
 #include "pi_link.h"
 #include "robot_control_config.h"
 #include "ops_navigation.h"
@@ -170,6 +171,9 @@
 #include "id6_position_test.h"
 #include <string.h>
 #include "usart.h"
+#if CPI_SG90_POSITION_TEST
+static volatile uint8_t sg90_test_status;
+#endif
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -311,7 +315,7 @@ void StartDefaultTask(void const * argument)
    * 判断: 目标≠0 而实测=0 → 电机没转(接线/使能/地址); 目标=0 → 遥控没给指令
    * Line8: CAN 接收诊断 */
 
-#if !CPI_AXIS_POSITION_TEST && !CPI_GM6020_POSITION_TEST && !CPI_VISUAL_XY_TEST && !CPI_COMPETITION_ENABLE
+#if !CPI_KEY_ACTUATOR_TEST && !CPI_GM6020_POSITION_TEST && !CPI_VISUAL_XY_TEST && !CPI_COMPETITION_ENABLE
   float    wrpm[4];
   float    wcmd[4];
   char     line[22];
@@ -324,7 +328,16 @@ void StartDefaultTask(void const * argument)
 
   for(;;)
   {
-#if CPI_AXIS_POSITION_TEST
+#if CPI_KEY_ACTUATOR_TEST
+#if CPI_SG90_POSITION_TEST
+    memset(pi_rows,0,sizeof(pi_rows));
+    snprintf(pi_rows[0],22,"SG90 ONLY");
+    snprintf(pi_rows[1],22,"CMD %+d deg",(int)CPI_SG90_TEST_DEG);
+    snprintf(pi_rows[2],22,"PWM %u us",(unsigned)sg90_pulse_us(CPI_SG90_TEST_DEG));
+    snprintf(pi_rows[3],22,"%s",sg90_test_status==0U?"WAIT PWM":
+             sg90_test_status==1U?"PWM ON":"PWM START ERROR");
+    snprintf(pi_rows[4],22,"NO ANGLE FEEDBACK");
+#else
     axis_format_oled(pi_rows);
 #if CPI_ID5_POSITION_TEST
     if(!g_id5_test.error) {
@@ -334,6 +347,7 @@ void StartDefaultTask(void const * argument)
                  g_id5_test.gm_ready?"HOLD":"WAIT");
       else snprintf(pi_rows[1],22,"GM WAIT FEEDBACK");
     }
+#endif
 #endif
     for(i=0;i<8U;i++) {
       uint8_t col=(uint8_t)strlen(pi_rows[i]);
@@ -603,7 +617,7 @@ void StartTask02(void const * argument)
   HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING);
   HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO1_MSG_PENDING);
 
-#if CPI_AXIS_POSITION_TEST || (CPI_GM6020_POSITION_TEST && !CPI_VISUAL_XY_TEST)
+#if CPI_KEY_ACTUATOR_TEST || (CPI_GM6020_POSITION_TEST && !CPI_VISUAL_XY_TEST)
   /* CAN RX remains available to GM6020. Do not enable/update chassis motors. */
   g_chassis_ready = 0U;
   for (;;) { osDelay(TASK_CHASSIS_PERIOD_MS); }
@@ -791,7 +805,7 @@ void StartTask04(void const * argument)
     taskEXIT_CRITICAL();
     osDelay(TASK_NAV_PERIOD_MS);
   }
-#elif CPI_AXIS_POSITION_TEST || CPI_GM6020_POSITION_TEST
+#elif CPI_KEY_ACTUATOR_TEST || CPI_GM6020_POSITION_TEST
   g_control_mode = CONTROL_MODE_AUTO;
   for (;;)
   {
@@ -972,7 +986,7 @@ void StartTask05(void const * argument)
     CPI_PI_IMAGE_WIDTH / 2U, CPI_PI_IMAGE_HEIGHT / 2U, CPI_PI_CLUSTER_RADIUS_PX
   };
   pi_link_configure_filter(&filter);
-#if !CPI_AXIS_POSITION_TEST && !CPI_VISUAL_XY_TEST && !CPI_COMPETITION_ENABLE
+#if !CPI_KEY_ACTUATOR_TEST && !CPI_VISUAL_XY_TEST && !CPI_COMPETITION_ENABLE
   pi_link_enable_auto_qr();
 #endif
   pi_link_key_init(HAL_GPIO_ReadPin(KEY_GPIO_Port, KEY_Pin) == GPIO_PIN_RESET, HAL_GetTick());
@@ -984,7 +998,7 @@ void StartTask05(void const * argument)
     PI_UART6_ServiceReceive();
 #endif
     pi_link_process();
-#if !CPI_COMPETITION_ENABLE && !CPI_AXIS_POSITION_TEST
+#if !CPI_COMPETITION_ENABLE && !CPI_KEY_ACTUATOR_TEST
     (void)pi_link_key_poll(HAL_GPIO_ReadPin(KEY_GPIO_Port, KEY_Pin) == GPIO_PIN_RESET, HAL_GetTick());
 #endif
     osDelay(TASK_PI_PERIOD_MS);
@@ -1002,11 +1016,14 @@ void StartTask05(void const * argument)
 void StartTask06(void const * argument)
 {
   /* USER CODE BEGIN StartTask06 */
-#if !CPI_AXIS_POSITION_TEST && CPI_VISUAL_Y_ALIGN_ENABLE && CPI_OPS_NAV_ENABLE
+#if !CPI_KEY_ACTUATOR_TEST && CPI_VISUAL_Y_ALIGN_ENABLE && CPI_OPS_NAV_ENABLE
   uint32_t visual_manual_request = 0U;
   visual_y_align_init();
 #endif
-#if CPI_AXIS_POSITION_TEST
+#if CPI_SG90_POSITION_TEST
+  sg90_test_status=SG90_StartAtAngle(CPI_SG90_TEST_DEG)==HAL_OK ? 1U : 2U;
+  for(;;) { osDelay(TASK_TOWER_PERIOD_MS); }
+#elif CPI_AXIS_POSITION_TEST
 #if CPI_ID5_POSITION_TEST
   visual_y_align_init();
 #endif
