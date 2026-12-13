@@ -2,9 +2,9 @@
 
 # KEY视觉XY联合测试（2026-12-11）
 
-> 2026-12-13 默认 KEY 测试已改为 6020 保持 210° 后底盘同时纠偏 XY。见[当前配置和保护条件](xy_key_limits.md)。下文的 ID6 流程仅适用于旧配置。实机 UNVERIFIED。
+> 2026-12-13 关闭两个单轴开关后，KEY 测试为 6020 保持 210° 后底盘同时纠偏 XY。见[当前配置和保护条件](xy_key_limits.md)。下文的 ID6 流程仅适用于旧配置。实机 UNVERIFIED。
 
-当前默认开启 XY 调试。2026-12-13 的 [KEY 联合测试限制、超时及反向试验清单](xy_key_limits.md) 列出了各阶段的实际条件。此前 ID6 曾顶到回收端，未确认安全余量和实际方向前请勿带载运行。下列命令仅用于未运行 systemd 视觉服务的环境。
+当前默认开启 [ID5 升降教点测试](id5_position_test.md)。2026-12-13 的 [KEY 联合测试限制、超时及反向试验清单](xy_key_limits.md) 列出了各阶段的实际条件。此前 ID6 曾顶到回收端，未确认安全余量和实际方向前请勿带载运行。下列命令仅用于未运行 systemd 视觉服务的环境。
 
 ```sh
 cd /home/pi/cpi-vision
@@ -21,6 +21,7 @@ OPS的QRCODE→CATCH→PLACE→STACKING全流程或四向定时底盘测试。
 
 ```c
 #define CPI_COMPETITION_ENABLE 0
+#define CPI_ID5_POSITION_TEST 0
 #define CPI_ID6_POSITION_TEST 0
 #define CPI_VISUAL_XY_TEST 1
 #define CPI_GM6020_POSITION_TEST 0
@@ -121,7 +122,7 @@ reason=0为正常完成或显式停止；1等待超时、2请求识别后掉线�
 | 原OPS全流程 | 0 | 0 | 0 |
 
 原OPS模式仍需`CPI_OPS_NAV_ENABLE=1`，原KEY全流程开关保留。
-单轴调试可单独设置 `CPI_ID6_POSITION_TEST=1`，详见[单轴说明](id6_position_test.md)。
+关闭 ID5 测试后可设置 `CPI_ID6_POSITION_TEST=1`，详见[单轴说明](id6_position_test.md)。
 
 ## 旧版并行对齐验证记录
 

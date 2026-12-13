@@ -1,8 +1,12 @@
 /* 实际编译参数见下方宏定义；运行调用参数及默认值在对应.c文件顶部。 */
 #ifndef ROBOT_CONTROL_CONFIG_H
 #define ROBOT_CONTROL_CONFIG_H
-/* KEY default: simultaneous chassis XY. Set to 1 for standalone ID6 only.
+/* KEY default: ID5 lift down once. Set both single-axis switches to 0 for XY.
  * Competition, when explicitly enabled, takes priority over every test. */
+#ifndef CPI_ID5_POSITION_TEST
+#define CPI_ID5_POSITION_TEST 1
+#endif
+#include "id5_teach.h"
 #ifndef CPI_ID6_POSITION_TEST
 #define CPI_ID6_POSITION_TEST 0
 #endif
@@ -98,10 +102,16 @@
 #define CPI_OPS_KEY_Y10CM_TEST 1 /* 1启动main选定的KEY动作，0手动；宏名不代表当前距离 */
 #endif
 #if CPI_COMPETITION_ENABLE
+#undef CPI_ID5_POSITION_TEST
+#define CPI_ID5_POSITION_TEST 0
 #undef CPI_ID6_POSITION_TEST
 #define CPI_ID6_POSITION_TEST 0
 #endif
-#if CPI_COMPETITION_ENABLE || CPI_ID6_POSITION_TEST
+#if CPI_ID5_POSITION_TEST && CPI_ID6_POSITION_TEST
+#error Select only one KEY axis test
+#endif
+#define CPI_AXIS_POSITION_TEST (CPI_ID5_POSITION_TEST || CPI_ID6_POSITION_TEST)
+#if CPI_COMPETITION_ENABLE || CPI_AXIS_POSITION_TEST
 #undef CPI_VISUAL_XY_TEST
 #define CPI_VISUAL_XY_TEST 0
 #undef CPI_GM6020_POSITION_TEST

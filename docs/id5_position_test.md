@@ -1,0 +1,22 @@
+# ID5 升降教点与单次 KEY 测试
+
+**实机 UNVERIFIED。按 KEY 后 6020 会转向 210°，随后 ID5 自动运动。** 首次空载，断电对准机械标记，确认旋转空间、升降双向余量和线束，避开夹点。下降方向依据旧 Lift 默认映射，尚未实测。丝杠导程未知，不推算毫米。
+
+1. 在 `firmware/Core/Inc/robot_control_config.h` 保持 `CPI_ID5_POSITION_TEST=1`、`CPI_ID6_POSITION_TEST=0`、`CPI_COMPETITION_ENABLE=0`。只驱动 6020 和 ID5，无需 Pi 或 OPS 数据。两个单轴开关都置 0 可恢复底盘 XY。
+2. 在 `firmware/Core/Inc/id5_teach.h` 调整 `CPI_ID5_TARGET_DEG`。初值 −360°，dir=1，反向用正角。测试速度 `CPI_ID5_TEST_RPM` 为 20 RPM，加减速 `CPI_ID5_TEST_ACC_RPMPS` 为 100 RPM/s。大角度测试需留够 `CPI_ID5_MOVE_TIMEOUT_MS`，当前 10 秒。比赛沿用原独立速度和超时。
+3. 从根目录运行 `./tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe`。由用户烧录。按一次 KEY，观察 GM 到 210° 并保持 200 ms。ID5 静止使能后再稳定 200 ms 取零，发一次相对命令。位置误差 ≤2° 且速度绝对值 ≤2 RPM 持续 200 ms 后进入 HOLD，不自动升回。复位再按 KEY 会从当前位置再次运动。
+4. 记录 OLED 的 ZERO（起点）、POS（驱动器角度）、REL（POS 减 ZERO）。首次预期 CMD1、REL 约 −360°。核对真实方向。每次从同一收拢标记重新测试，达到实际需要的高度后将带符号 REL 填入下表。测试不会自动改写比赛数据。
+
+| 同一头文件中的参数 | 填写内容 |
+|---|---|
+| ID5_HOME_DEG | 多次对标后可重复的 ZERO，默认 0° |
+| ID5_SAFE_REL | 携物收回与旋转高度 |
+| ID5_RAW_REL | 转盘取料 |
+| ID5_CAR_REL | A/B/C 共用取放 |
+| ID5_GROUND_REL | 粗加工取放、暂存底层 |
+| ID5_STACK_REL | 同色底件上的叠放 |
+| ID5_QR_REL | 扫码，默认 0° |
+
+比赛使用 HOME 加各项 REL 作为绝对目标。若每次对标的 ZERO 不能重复，须先解决参考点问题。保留未测项为 ID5_UNSET。当前 6020 始终保持 210°，车槽教点还须在实际车槽角度验证。
+
+故障后保留整屏。ERR1 调试停止，2 CAN 或驱动拒绝，3 初始反馈超时，4 取零不稳，5 反馈中断，6 运动超时，7 保持偏差，8 6020 保持失败，9 参数无效。故障请求停止 ID5 并锁定，CAN 断线时无法保证停止帧送达。模拟检查用 `python tools/test_id6.py`，覆盖 ID5 和 ID6。

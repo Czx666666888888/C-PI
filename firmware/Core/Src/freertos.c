@@ -311,7 +311,7 @@ void StartDefaultTask(void const * argument)
    * 判断: 目标≠0 而实测=0 → 电机没转(接线/使能/地址); 目标=0 → 遥控没给指令
    * Line8: CAN 接收诊断 */
 
-#if !CPI_ID6_POSITION_TEST && !CPI_GM6020_POSITION_TEST && !CPI_VISUAL_XY_TEST && !CPI_COMPETITION_ENABLE
+#if !CPI_AXIS_POSITION_TEST && !CPI_GM6020_POSITION_TEST && !CPI_VISUAL_XY_TEST && !CPI_COMPETITION_ENABLE
   float    wrpm[4];
   float    wcmd[4];
   char     line[22];
@@ -324,8 +324,17 @@ void StartDefaultTask(void const * argument)
 
   for(;;)
   {
-#if CPI_ID6_POSITION_TEST
-    id6_format_oled(pi_rows);
+#if CPI_AXIS_POSITION_TEST
+    axis_format_oled(pi_rows);
+#if CPI_ID5_POSITION_TEST
+    if(!g_id5_test.error) {
+      moto_info_t gm;
+      if(gm6020_get_feedback(&gm,0))
+        snprintf(pi_rows[1],22,"GM %.1f %s",(double)gm.rotor_angle*360.0/8192.0,
+                 g_id5_test.gm_ready?"HOLD":"WAIT");
+      else snprintf(pi_rows[1],22,"GM WAIT FEEDBACK");
+    }
+#endif
     for(i=0;i<8U;i++) {
       uint8_t col=(uint8_t)strlen(pi_rows[i]);
       while(col<21U) pi_rows[i][col++]=' ';
@@ -594,7 +603,7 @@ void StartTask02(void const * argument)
   HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING);
   HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO1_MSG_PENDING);
 
-#if CPI_ID6_POSITION_TEST || (CPI_GM6020_POSITION_TEST && !CPI_VISUAL_XY_TEST)
+#if CPI_AXIS_POSITION_TEST || (CPI_GM6020_POSITION_TEST && !CPI_VISUAL_XY_TEST)
   /* CAN RX remains available to GM6020. Do not enable/update chassis motors. */
   g_chassis_ready = 0U;
   for (;;) { osDelay(TASK_CHASSIS_PERIOD_MS); }
@@ -782,7 +791,7 @@ void StartTask04(void const * argument)
     taskEXIT_CRITICAL();
     osDelay(TASK_NAV_PERIOD_MS);
   }
-#elif CPI_ID6_POSITION_TEST || CPI_GM6020_POSITION_TEST
+#elif CPI_AXIS_POSITION_TEST || CPI_GM6020_POSITION_TEST
   g_control_mode = CONTROL_MODE_AUTO;
   for (;;)
   {
@@ -963,7 +972,7 @@ void StartTask05(void const * argument)
     CPI_PI_IMAGE_WIDTH / 2U, CPI_PI_IMAGE_HEIGHT / 2U, CPI_PI_CLUSTER_RADIUS_PX
   };
   pi_link_configure_filter(&filter);
-#if !CPI_ID6_POSITION_TEST && !CPI_VISUAL_XY_TEST && !CPI_COMPETITION_ENABLE
+#if !CPI_AXIS_POSITION_TEST && !CPI_VISUAL_XY_TEST && !CPI_COMPETITION_ENABLE
   pi_link_enable_auto_qr();
 #endif
   pi_link_key_init(HAL_GPIO_ReadPin(KEY_GPIO_Port, KEY_Pin) == GPIO_PIN_RESET, HAL_GetTick());
@@ -975,7 +984,7 @@ void StartTask05(void const * argument)
     PI_UART6_ServiceReceive();
 #endif
     pi_link_process();
-#if !CPI_COMPETITION_ENABLE && !CPI_ID6_POSITION_TEST
+#if !CPI_COMPETITION_ENABLE && !CPI_AXIS_POSITION_TEST
     (void)pi_link_key_poll(HAL_GPIO_ReadPin(KEY_GPIO_Port, KEY_Pin) == GPIO_PIN_RESET, HAL_GetTick());
 #endif
     osDelay(TASK_PI_PERIOD_MS);
@@ -993,14 +1002,25 @@ void StartTask05(void const * argument)
 void StartTask06(void const * argument)
 {
   /* USER CODE BEGIN StartTask06 */
-#if !CPI_ID6_POSITION_TEST && CPI_VISUAL_Y_ALIGN_ENABLE && CPI_OPS_NAV_ENABLE
+#if !CPI_AXIS_POSITION_TEST && CPI_VISUAL_Y_ALIGN_ENABLE && CPI_OPS_NAV_ENABLE
   uint32_t visual_manual_request = 0U;
   visual_y_align_init();
 #endif
-#if CPI_ID6_POSITION_TEST
-  id6_test_init();
+#if CPI_AXIS_POSITION_TEST
+#if CPI_ID5_POSITION_TEST
+  visual_y_align_init();
+#endif
+  axis_test_init();
   for(;;) {
-    id6_test_poll();
+#if CPI_ID5_POSITION_TEST
+    int16_t hold_voltage=0;
+    uint8_t status=visual_y_chassis_hold(&hold_voltage);
+    g_6020_voltage_cmd=hold_voltage;
+    set_GM6020_motor_voltage(&hcan1,hold_voltage);
+    axis_test_poll(status,g_visual_y.hold_ready);
+#else
+    axis_test_poll(1U,1U);
+#endif
     osDelay(TASK_TOWER_PERIOD_MS);
   }
 #elif CPI_COMPETITION_ENABLE

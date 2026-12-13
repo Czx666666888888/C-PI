@@ -1,4 +1,5 @@
 #include "competition_config.h"
+#include "id5_teach.h"
 #include <math.h>
 
 /* Shared teaching sheet. Motor5/6 signed encoder degrees, NOT mm.
@@ -13,13 +14,14 @@
 #define REACH_GROUND    REACH_HOME
 #define REACH_STACK     REACH_GROUND
 #define REACH_QR        REACH_HOME
-#define LIFT_SAFE       UNSET
-#define LIFT_HOME       0.0f
-#define LIFT_RAW        UNSET
-#define LIFT_CAR        UNSET
-#define LIFT_GROUND     UNSET
-#define LIFT_STACK      UNSET
-#define LIFT_QR         LIFT_HOME
+/* Reuse ID5 trial REL values without changing the match's absolute feedback checks. */
+#define LIFT_SAFE       ID5_FROM_HOME(ID5_SAFE_REL)
+#define LIFT_HOME       ID5_HOME_DEG
+#define LIFT_RAW        ID5_FROM_HOME(ID5_RAW_REL)
+#define LIFT_CAR        ID5_FROM_HOME(ID5_CAR_REL)
+#define LIFT_GROUND     ID5_FROM_HOME(ID5_GROUND_REL)
+#define LIFT_STACK      ID5_FROM_HOME(ID5_STACK_REL)
+#define LIFT_QR         ID5_FROM_HOME(ID5_QR_REL)
 
 /* Moving camera: share hand windows only after verifying all views.
  * Replace {0} with {xmin,xmax,ymin,ymax,1} in LOCALIZATION dx/dy.

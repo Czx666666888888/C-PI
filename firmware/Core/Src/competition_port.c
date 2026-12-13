@@ -25,7 +25,7 @@ typedef struct {
     float pos, rpm;
     uint32_t pos_tick,vel_tick,frames,epoch,errors;
     uint8_t pos_seen,vel_seen;
-#if CPI_ID6_POSITION_TEST
+#if CPI_AXIS_POSITION_TEST
     uint8_t pos_payload[5],vel_payload[3];
 #endif
 } axis_feedback_t;
@@ -57,24 +57,30 @@ static uint8_t fresh_axis(axis_feedback_t *a,uint8_t index,uint32_t now) {
     return (uint8_t)(a->pos_seen && a->vel_seen && now-a->pos_tick<100U && now-a->vel_tick<100U);
 }
 void competition_can_feedback(CAN_HandleTypeDef *can,const CAN_RxHeaderTypeDef *h,const uint8_t d[8]) {
-#if CPI_COMPETITION_ENABLE || CPI_ID6_POSITION_TEST
+#if CPI_COMPETITION_ENABLE || CPI_AXIS_POSITION_TEST
     uint8_t index;uint32_t mag,now=HAL_GetTick();volatile axis_feedback_t *a;
     if(can->Instance!=CAN1 || h->IDE!=CAN_ID_EXT || h->RTR!=CAN_RTR_DATA ||
        (h->ExtId!=0x500U && h->ExtId!=0x600U)) return;
     index=(uint8_t)((h->ExtId>>8)-5U);a=&feedback[index];
+#if CPI_AXIS_POSITION_TEST
+    if(h->DLC==3U && d[0]==0xFDU && d[2]==0x6BU) {
+        if(d[1]!=0x02U && d[1]!=0x9FU) a->errors++;
+        return; /* Receipt alone never completes motion. */
+    }
+#endif
     if(h->DLC==3U && (d[0]==0xF3U || d[0]==0xF6U || d[0]==0xFEU) && d[2]==0x6BU) {
         if(d[1]!=2U) a->errors++;return;
     }
     if(h->DLC==7U && d[0]==0x36U && d[1]<=1U && d[6]==0x6BU) {
         mag=((uint32_t)d[2]<<24)|((uint32_t)d[3]<<16)|((uint32_t)d[4]<<8)|d[5];
         if(mag>0x7FFFFFFFU) {a->errors++;return;}
-#if CPI_ID6_POSITION_TEST
+#if CPI_AXIS_POSITION_TEST
         for(uint8_t i=0;i<5U;i++) a->pos_payload[i]=d[i+1U];
 #endif
         if(!a->pos_seen || now-a->pos_tick>=100U) a->epoch++;
         a->pos=(float)mag*(d[1]?-.1f:.1f);a->pos_tick=now;a->pos_seen=1U;a->frames++;
     } else if(h->DLC==5U && d[0]==0x35U && d[1]<=1U && d[4]==0x6BU) {
-#if CPI_ID6_POSITION_TEST
+#if CPI_AXIS_POSITION_TEST
         for(uint8_t i=0;i<3U;i++) a->vel_payload[i]=d[i+1U];
 #endif
         if(!a->vel_seen || now-a->vel_tick>=100U) a->epoch++;
@@ -85,84 +91,108 @@ void competition_can_feedback(CAN_HandleTypeDef *can,const CAN_RxHeaderTypeDef *
     (void)can;(void)h;(void)d;
 #endif
 }
-#if CPI_ID6_POSITION_TEST
+#if CPI_AXIS_POSITION_TEST
 /* Exclusive KEY test: Task02 only starts CAN1. Reuse the real FIFO1 axis
  * decoder above. There is no other X_V2 transmitter in this mode. */
-volatile id6_debug_t g_id6_test;
-volatile uint32_t g_id6_stop;
-static uint32_t id6_started,id6_at,id6_query,id6_epoch,id6_drops,id6_stable_at;
-static uint8_t id6_stable;
-static id6_relative_t id6_ref;
-static void id6_fail(uint32_t error) {
-    g_id6_test.fault_stage=g_id6_test.state;
-    g_id6_test.tx_drop=(uint8_t)(g_chassis_can_tx_drop_count!=id6_drops);
-    g_id6_test.error=error;
-    g_id6_test.state=ID6_FAULT;
-    X_V2_Stop_Now(6U,false);
+#if CPI_ID5_POSITION_TEST
+#define AXIS_ADDR 5U
+#define AXIS_LABEL "ID5"
+#define AXIS_TARGET CPI_ID5_TARGET_DEG
+#define AXIS_RPM CPI_ID5_TEST_RPM
+#define AXIS_ACC CPI_ID5_TEST_ACC_RPMPS
+#define AXIS_MOVE_MS CPI_ID5_MOVE_TIMEOUT_MS
+#else
+#define AXIS_ADDR 6U
+#define AXIS_LABEL "ID6"
+#define AXIS_TARGET CPI_ID6_TARGET_DEG
+#define AXIS_RPM CPI_VISUAL_Y_MAX_RPM
+#define AXIS_ACC CPI_VISUAL_Y_ACC_RPMPS
+#define AXIS_MOVE_MS CPI_VISUAL_Y_TIMEOUT_MS
+#endif
+volatile id6_debug_t g_axis_test;
+volatile uint32_t g_axis_stop;
+static uint32_t axis_started,axis_at,axis_query,axis_test_epoch,axis_drops,axis_stable_at;
+static uint8_t axis_stable;
+static id6_relative_t axis_ref;
+static void axis_fail(uint32_t error) {
+    g_axis_test.fault_stage=g_axis_test.state;
+    g_axis_test.tx_drop=(uint8_t)(g_chassis_can_tx_drop_count!=axis_drops);
+    g_axis_test.error=error;
+    g_axis_test.state=ID6_FAULT;
+    X_V2_Stop_Now(AXIS_ADDR,false);
 }
-void id6_test_init(void) {
-    id6_started=id6_at=HAL_GetTick();
-    id6_query=id6_started-CPI_VISUAL_Y_POLL_MS;
-    id6_drops=g_chassis_can_tx_drop_count;
-    g_id6_test.target_deg=CPI_ID6_TARGET_DEG;
-    g_id6_test.state=ID6_WAIT;
+void axis_test_init(void) {
+    axis_started=axis_at=HAL_GetTick();
+    axis_query=axis_started-CPI_VISUAL_Y_POLL_MS;
+    axis_drops=g_chassis_can_tx_drop_count;
+    g_axis_test.target_deg=AXIS_TARGET;
+    g_axis_test.state=ID6_WAIT;
 }
-void id6_test_poll(void) {
+void axis_test_poll(uint8_t gm_status,uint8_t gm_ready) {
     axis_feedback_t f;
     uint32_t now=HAL_GetTick();
-    if(g_id6_test.state==ID6_FAULT) return;
-    if(g_id6_stop) {id6_fail(1);return;}
-    if(now-id6_query>=CPI_VISUAL_Y_POLL_MS) {
-        id6_query=now;
-        X_V2_Read_Sys_Params(6U,S_CPOS);
-        X_V2_Read_Sys_Params(6U,S_VEL);
+    if(g_axis_test.state==ID6_FAULT) return;
+    if(g_axis_stop) {axis_fail(1);return;}
+    g_axis_test.gm_ready=gm_ready;
+    if(gm_status>=2U || (!gm_ready && g_axis_test.state!=ID6_WAIT)) {axis_fail(8);return;}
+#if CPI_ID5_POSITION_TEST
+    if(!(fabsf(g_axis_test.target_deg)>0.0f && fabsf(g_axis_test.target_deg)<ID5_UNSET &&
+         AXIS_RPM>0.0f && AXIS_RPM<=300.0f && AXIS_ACC>0U && AXIS_ACC<=800U && AXIS_MOVE_MS>0U)) {
+        axis_fail(9);return;
     }
-    taskENTER_CRITICAL();f=feedback[1];taskEXIT_CRITICAL();
+#endif
+    if(now-axis_query>=CPI_VISUAL_Y_POLL_MS) {
+        axis_query=now;
+        X_V2_Read_Sys_Params(AXIS_ADDR,S_CPOS);
+        X_V2_Read_Sys_Params(AXIS_ADDR,S_VEL);
+    }
+    taskENTER_CRITICAL();f=feedback[AXIS_ADDR-5U];taskEXIT_CRITICAL();
     /* Sample time after the ISR snapshot, including any CAN mailbox wait. */
     now=HAL_GetTick();
-    g_id6_test.pos_seen=f.pos_seen;g_id6_test.vel_seen=f.vel_seen;
-    for(uint8_t i=0;i<5U;i++) g_id6_test.pos_payload[i]=f.pos_payload[i];
-    for(uint8_t i=0;i<3U;i++) g_id6_test.vel_payload[i]=f.vel_payload[i];
-    g_id6_test.position_deg=f.pos;g_id6_test.rpm=f.rpm;g_id6_test.frames=f.frames;
-    g_id6_test.elapsed_ms=now-id6_started;
-    g_id6_test.fresh=(uint8_t)(f.pos_seen && f.vel_seen &&
+    g_axis_test.pos_seen=f.pos_seen;g_axis_test.vel_seen=f.vel_seen;
+    for(uint8_t i=0;i<5U;i++) g_axis_test.pos_payload[i]=f.pos_payload[i];
+    for(uint8_t i=0;i<3U;i++) g_axis_test.vel_payload[i]=f.vel_payload[i];
+    g_axis_test.position_deg=f.pos;g_axis_test.rpm=f.rpm;g_axis_test.frames=f.frames;
+    g_axis_test.elapsed_ms=now-axis_started;
+    g_axis_test.fresh=(uint8_t)(f.pos_seen && f.vel_seen &&
         now-f.pos_tick<CPI_VISUAL_Y_MOTOR_TIMEOUT_MS && now-f.vel_tick<CPI_VISUAL_Y_MOTOR_TIMEOUT_MS);
-    if(g_chassis_can_tx_drop_count!=id6_drops || f.errors) {id6_fail(2);return;}
-    if(g_id6_test.state==ID6_WAIT) {
-        if(now-id6_started>=CPI_VISUAL_Y_TIMEOUT_MS) {id6_fail(3);return;}
-        if(!g_id6_test.fresh || (int32_t)(f.pos_tick-id6_started)<=0 ||
-           (int32_t)(f.vel_tick-id6_started)<=0) return;
-        if(fabsf(f.rpm)>2.0f) {id6_fail(4);return;}
-        id6_epoch=f.epoch;
-        X_V2_En_Control(6U,true,false);
-        id6_relative_begin(&id6_ref,f.pos,HAL_GetTick());g_id6_test.state=ID6_ENABLE;
-    } else if(!g_id6_test.fresh || f.epoch!=id6_epoch) {
-        id6_fail(5);return;
-    } else if(g_id6_test.state==ID6_ENABLE) {
-        float delta=g_id6_test.target_deg;
-        int status=id6_relative_step(&id6_ref,f.pos,f.rpm,f.pos_tick,f.vel_tick);
-        if(status<0) {id6_fail(4);return;}
+    if(g_chassis_can_tx_drop_count!=axis_drops || f.errors) {axis_fail(2);return;}
+    if(g_axis_test.state==ID6_WAIT) {
+        if(now-axis_started>=CPI_VISUAL_Y_TIMEOUT_MS) {axis_fail(gm_ready?3:8);return;}
+        if(!gm_ready) return;
+        if(!g_axis_test.fresh || (int32_t)(f.pos_tick-axis_started)<=0 ||
+           (int32_t)(f.vel_tick-axis_started)<=0) return;
+        if(fabsf(f.rpm)>2.0f) {axis_fail(4);return;}
+        axis_test_epoch=f.epoch;
+        X_V2_En_Control(AXIS_ADDR,true,false);
+        id6_relative_begin(&axis_ref,f.pos,HAL_GetTick());g_axis_test.state=ID6_ENABLE;
+    } else if(!g_axis_test.fresh || f.epoch!=axis_test_epoch) {
+        axis_fail(5);return;
+    } else if(g_axis_test.state==ID6_ENABLE) {
+        float delta=g_axis_test.target_deg;
+        int status=id6_relative_step(&axis_ref,f.pos,f.rpm,f.pos_tick,f.vel_tick);
+        if(status<0) {axis_fail(4);return;}
         if(!status) return;
-        g_id6_test.zero_deg=id6_ref.zero;
-        g_id6_test.zero_valid=1U;
+        g_axis_test.zero_deg=axis_ref.zero;
+        g_axis_test.zero_valid=1U;
         /* raf=2: relative to actual feedback. Do not resend on HOLD or drift. */
-        X_V2_Traj_Pos_Control(6U,delta<0?1U:0U,CPI_VISUAL_Y_ACC_RPMPS,CPI_VISUAL_Y_ACC_RPMPS,
-                              CPI_VISUAL_Y_MAX_RPM,fabsf(delta),2U,false);
-        g_id6_test.commands++;id6_at=HAL_GetTick();g_id6_test.state=ID6_MOVE;
+        X_V2_Traj_Pos_Control(AXIS_ADDR,delta<0?1U:0U,AXIS_ACC,AXIS_ACC,
+                              AXIS_RPM,fabsf(delta),2U,false);
+        g_axis_test.commands++;axis_at=HAL_GetTick();g_axis_test.state=ID6_MOVE;
     } else {
-        if(fabsf(id6_relative_deg(&id6_ref,f.pos)-g_id6_test.target_deg)<=2.0f && fabsf(f.rpm)<=2.0f &&
-           (int32_t)(f.pos_tick-id6_at)>0 && (int32_t)(f.vel_tick-id6_at)>0) {
-            if(!id6_stable) {id6_stable=1;id6_stable_at=now;}
-            if(now-id6_stable_at>=200U) g_id6_test.state=ID6_HOLD;
+        if(fabsf(id6_relative_deg(&axis_ref,f.pos)-g_axis_test.target_deg)<=2.0f && fabsf(f.rpm)<=2.0f &&
+           (int32_t)(f.pos_tick-axis_at)>0 && (int32_t)(f.vel_tick-axis_at)>0) {
+            if(!axis_stable) {axis_stable=1;axis_stable_at=now;}
+            if(now-axis_stable_at>=200U) g_axis_test.state=ID6_HOLD;
         } else {
-            id6_stable=0;
-            if(g_id6_test.state==ID6_HOLD) {id6_fail(7);return;}
+            axis_stable=0;
+            if(g_axis_test.state==ID6_HOLD) {axis_fail(7);return;}
         }
-        if(g_id6_test.state==ID6_MOVE && now-id6_at>=CPI_VISUAL_Y_TIMEOUT_MS) {id6_fail(6);return;}
+        if(g_axis_test.state==ID6_MOVE && now-axis_at>=AXIS_MOVE_MS) {axis_fail(6);return;}
     }
-    if(g_chassis_can_tx_drop_count!=id6_drops) id6_fail(2);
+    if(g_chassis_can_tx_drop_count!=axis_drops) axis_fail(2);
 }
-static const char *id6_reason(const id6_debug_t *d) {
+static const char *axis_reason(const id6_debug_t *d) {
     switch(d->error) {
     case 1: return "STOP REQUEST";
     case 2: return d->tx_drop?"CAN TX DROP":"CAN REPLY ERROR";
@@ -172,22 +202,24 @@ static const char *id6_reason(const id6_debug_t *d) {
     case 5: return "FEEDBACK GAP";
     case 6: return "MOVE TIMEOUT";
     case 7: return "HOLD LOST";
+    case 8: return "GM210 HOLD FAULT";
+    case 9: return "CHECK ID5 CONFIG";
     default:
-        if(!d->pos_seen && !d->vel_seen) return "NO ID6 FEEDBACK";
+        if(!d->pos_seen && !d->vel_seen) return "NO " AXIS_LABEL " FEEDBACK";
         if(!d->pos_seen) return "NO POS 36";
         if(!d->vel_seen) return "NO RPM 35";
         if(d->error==3U) return "START RX TIMEOUT";
         return d->fresh?"FEEDBACK OK":"STALE FEEDBACK";
     }
 }
-void id6_format_oled(char rows[8][22]) {
+void axis_format_oled(char rows[8][22]) {
     static const char *const names[]={"WAIT","ENABLE","MOVE","HOLD","FAULT"};
     id6_debug_t d;
-    taskENTER_CRITICAL();d=g_id6_test;taskEXIT_CRITICAL();
+    taskENTER_CRITICAL();d=g_axis_test;taskEXIT_CRITICAL();
     if(d.state==ID6_FAULT)
-        snprintf(rows[0],22,"ID6 %s>FAULT ERR%u",names[d.fault_stage],(unsigned)d.error);
-    else snprintf(rows[0],22,"ID6 %s",names[d.state]);
-    snprintf(rows[1],22,"%s",id6_reason(&d));
+        snprintf(rows[0],22,AXIS_LABEL " %s>FAULT ERR%u",names[d.fault_stage],(unsigned)d.error);
+    else snprintf(rows[0],22,AXIS_LABEL " %s",names[d.state]);
+    snprintf(rows[1],22,"%s",axis_reason(&d));
     if(d.pos_seen) snprintf(rows[2],22,"POS %+.1f deg",(double)d.position_deg);
     else snprintf(rows[2],22,"POS --");
     if(d.vel_seen) snprintf(rows[3],22,"RPM %+.1f",(double)d.rpm);
