@@ -8,7 +8,27 @@
 #include <string.h>
 static competition_config_t settings;
 static const competition_config_t *cfg(void) {return &settings;}
-static struct {float yaw_deg;} g_ops_pose;
+#include "ops_navigation.h"
+#include "visual_xy_test.h"
+volatile ops_nav_pose_t g_ops_pose;
+volatile ops_nav_command_t g_ops_goal;
+volatile ops_nav_debug_t g_ops_nav;
+volatile visual_xy_debug_t g_visual_xy;
+static uint32_t xy_stop,work_hold,hold_at,xy_id,source_stable_at;
+static uint16_t stable_seq;
+static int16_t stable_dx,stable_dy;
+static uint8_t need_align,align_finished,expected_pi_task,xy_started,source_stable;
+static unsigned submissions;
+static void reset_selector(const mission_request_t *q) {(void)q;assert(0);}
+uint32_t ops_nav_hold_at(float x,float y,float yaw) {
+    assert(x==g_ops_pose.x_m && y==g_ops_pose.y_m && yaw==g_ops_pose.yaw_deg);
+    submissions++;return ++g_ops_goal.request_id;
+}
+uint32_t ops_nav_stop(void) {return ++g_ops_goal.request_id;}
+uint32_t visual_xy_runtime_start(uint32_t now) {(void)now;return ++g_visual_xy.runtime_request;}
+void visual_xy_runtime_cancel(void) {}
+void visual_xy_test_poll(uint32_t now,uint8_t ready) {(void)now;assert(ready);}
+#define pi_link_heartbeat_online() 1
 static uint32_t xy_wait_at,expected_generation=4;
 static uint8_t pi_bound=1,selector_set,dispatched,active;
 static pi_localization_t frame;
@@ -23,7 +43,7 @@ static void field_pose(float *x,float *y) {*x=g_mission.request.x;*y=g_mission.r
 
 static void begin(uint8_t action,uint8_t phase,uint8_t batch,uint8_t slot,uint32_t at) {
     mission_request_t *q=&g_mission.request;
-    g_mission.state=M_RUNNING;g_mission.arm_stowed=g_mission.hand.known=g_mission.awaiting=1;
+    g_mission.state=M_RUNNING;g_mission.at_view=g_mission.hand.known=g_mission.awaiting=1;
     g_mission.submitted=xy_wait_at=at;
     q->id++;q->kind=MC_OBSERVE;q->action=action;q->phase=phase;q->batch=batch;q->slot=slot;
     competition_point_t p=settings.points[(phase==P_T_PLACE?CP_T1:CP_C1)+slot];
@@ -63,7 +83,25 @@ int main(void) {
     begin(OBS_SLOT,P_T_PLACE,1,0,3700);g_mission.request.color=1;
     target.task=PI_TASK_BLOCK;target.color=5;poll(3800);poll(4050);assert(dispatched);
     target.color=1;poll(4100);poll(4350);assert(!dispatched);
-    begin(OBS_ROW,P_C_PLACE,1,1,4500);frame.block_count=0;poll(14500);
+    /* Use the same bottom lock while still empty. No arm handoff on STOP
+     * or hold ACK alone, or on a frame captured before the hold. */
+    g_mission.request.action=ALIGN_SLOT;
+    selector_set=need_align=1;expected_pi_task=PI_TASK_BLOCK;
+    target.source_type=7;target.dx=-30;target.dy=-20;
+    alignment_poll(4400);target.seq++;target.last_rx_tick=4750;alignment_poll(4750);
+    assert(xy_started && xy_id && !align_finished);
+    g_visual_xy.state=VISUAL_XY_REACHED;g_ops_goal.request_id=9;
+    alignment_poll(4760);alignment_poll(4770);assert(xy_stop==9 && !work_hold);
+    g_ops_nav.ack_id=9;g_ops_nav.state=OPS_NAV_STOPPED;alignment_poll(4780);
+    assert(work_hold==10 && submissions==1 && !align_finished);
+    g_ops_nav.ack_id=10;g_ops_nav.state=OPS_NAV_RUNNING;alignment_poll(4790);
+    g_ops_nav.state=OPS_NAV_HOLDING;alignment_poll(4800);assert(!align_finished);
+    target.last_rx_tick=5000;alignment_poll(5000);
+    assert(align_finished==1 && submissions==1 && work_hold==10);
+    target.valid=0;alignment_poll(5020);assert(align_finished==1 && work_hold==10);
+    align_finished=0;alignment_poll(5040);assert(align_finished==2 && !work_hold);
+    puts("PASS fresh bottom XY -> matched STOP -> OPS hold -> transfer, lost lock before transfer retries");
+    begin(OBS_ROW,P_C_PLACE,1,1,5500);frame.block_count=0;poll(15500);
     assert(g_mission.state==M_FAILED && g_mission.raw_error==0x75002);
-    puts("PASS folded survey: fresh frames, partial row, C/T projection, conflicting bases, zero-ring timeout");
+    puts("PASS empty-hand survey: fresh frames, partial row, C/T projection, conflicting bases, zero-ring timeout");
 }

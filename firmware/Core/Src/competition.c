@@ -18,7 +18,8 @@ static void record(mission_t *m, uint32_t now, uint8_t mech, uint8_t mat, uint32
 void mission_fail(mission_t *m, mission_error_t error, uint32_t raw, uint32_t now) {
     if(m->state==M_FAILED || m->state==M_COMPLETE) return;
     m->error=error;m->raw_error=raw;m->state=M_FAILED;
-    if(m->awaiting && m->request.kind==MC_ARM && m->request.action!=ARM_HOME && m->request.action!=ARM_STOW && m->request.action!=ARM_SCAN) {
+    if(m->awaiting && m->request.kind==MC_ARM && m->request.action!=ARM_HOME && m->request.action!=ARM_STOW && m->request.action!=ARM_SCAN &&
+       m->request.action!=ARM_VIEW && m->request.action!=ALIGN_SLOT) {
         /* A failed transfer may have moved material: never retry/count blindly. */
         m->hand.known=0U;
         if(m->request.action==TAKE || m->request.action==STOW) m->car[m->request.slot].known=0U;
@@ -67,11 +68,14 @@ static void turn(mission_t *m,uint8_t b,uint8_t p,float yaw) {
     if(!different_yaw(m->build_yaw,yaw)) return;
     m->build_yaw=yaw;add(m,MC_TURN,0,CP_J,0,b,0,p,j.x,j.y,1);
 }
-/* No motion: these requests follow a confirmed NAV with the arm folded. */
+/* Observe only after the empty arm has reached the shared carry height. */
 static void observe(mission_t *m,uint8_t batch,uint8_t item,uint8_t phase,
                     uint8_t action,uint8_t slot,uint8_t color) {
     const mission_request_t *last=&m->program[m->length-1U];
+    add(m,MC_ARM,ARM_VIEW,slot,color,batch,item,phase,last->x,last->y,0);
     add(m,MC_OBSERVE,action,slot,color,batch,item,phase,last->x,last->y,0);
+    if(action==OBS_ROW) arm(m,batch,item,phase,ARM_STOW,0,0);
+    else arm(m,batch,item,phase,ALIGN_SLOT,slot,color);
 }
 static void build_batches(mission_t *m) {
     uint8_t b,i,c,s;
@@ -96,7 +100,7 @@ static void build_batches(mission_t *m) {
             arm(m,b,i,P_C_PLACE,TAKE,i,c);arm(m,b,i,P_C_PLACE,PLACE_C,s,c);
             arm(m,b,i,P_C_PLACE,ARM_STOW,0,0);nav(m,b,i,P_C_PLACE,CP_W,0);
         }
-        /* This loop only starts after all THREE PLACE_C confirmations. */
+        /* This loop only starts after all THREE PLACE_C motions. */
         for(i=0;i<3U;i++) {
             c=m->colors[b][i];s=m->cslots[b][i];
             nav(m,b,i,P_C_PICK,(uint8_t)(CP_C1+s),0);
@@ -111,7 +115,7 @@ static void build_batches(mission_t *m) {
         for(i=0;i<3U;i++) {
             c=m->colors[b][i];s=m->cslots[0][i];
             /* Second batch looks up colour in batch 1; runtime verifies the
-             * confirmed map before emitting this instruction. Never group 4. */
+             * action-based map before emitting this instruction. Never group 4. */
             if(b) { uint8_t j;for(j=0;j<3U;j++) if(m->colors[0][j]==c) s=m->cslots[0][j]; }
             nav(m,b,i,P_T_PLACE,(uint8_t)(CP_T1+s),0);
             observe(m,b,i,P_T_PLACE,OBS_SLOT,s,c);
@@ -152,15 +156,16 @@ uint8_t mission_next(mission_t *m,uint32_t now,mission_request_t *q) {
           !m->bottom[i].color || !contains(m->top[i],m->bottom[i].color)) {
             mission_fail(m,ME_INVENTORY,6,now);return 0;
         }
-        m->state=M_COMPLETE;record(m,now,1U,1U,0);return 0U;
+        m->state=M_COMPLETE;record(m,now,1U,0U,0);return 0U;
     }
     p=&m->program[m->pc];m->batch=p->batch;m->item=p->item;m->phase=p->phase;
     m->request=*p;m->request.id=0U;
     m->child_received=m->child_mechanical=m->child_material=0U;
-    if((p->kind==MC_NAV || p->kind==MC_TURN || p->kind==MC_OBSERVE) && (!m->arm_stowed || !empty(m->hand))) {mission_fail(m,ME_INVENTORY,2,now);return 0;}
+    if((p->kind==MC_NAV || p->kind==MC_TURN) && (!m->arm_stowed || !empty(m->hand))) {mission_fail(m,ME_INVENTORY,2,now);return 0;}
     if(p->kind==MC_OBSERVE) {
         uint8_t i,base=(uint8_t)(p->phase==P_T_PLACE && p->batch);
         mission_stock_t *row=p->phase==P_C_PLACE?m->c:m->bottom;
+        if(!m->at_view || !empty(m->hand)) {mission_fail(m,ME_INVENTORY,2,now);return 0;}
         for(i=0;i<3;i++) {
             if(!row[i].known || (base && (!row[i].color || row[i].color>6 ||
                m->store_slot_by_color[row[i].color]!=i+1U)) ||
@@ -178,7 +183,14 @@ uint8_t mission_next(mission_t *m,uint32_t now,mission_request_t *q) {
         switch(p->action) {
         case PICK_RAW: ok=empty(m->hand);break;
         case STOW: ok=(uint8_t)(contains(m->hand,c)&&empty(m->car[s]));break;
-        case TAKE: ok=(uint8_t)(empty(m->hand)&&contains(m->car[s],c));break;
+        case ALIGN_SLOT:
+            ok=(uint8_t)(m->at_view && empty(m->hand) && m->pc &&
+                m->program[m->pc-1U].action==OBS_SLOT && m->program[m->pc-1U].slot==s);
+            break;
+        case TAKE:
+            ok=(uint8_t)(empty(m->hand) && contains(m->car[s],c) && m->pc &&
+                m->program[m->pc-1U].action==ALIGN_SLOT && m->program[m->pc-1U].color==c);
+            break;
         case PLACE_C: ok=(uint8_t)(contains(m->hand,c)&&empty(m->c[s]));break;
         case PICK_C: ok=(uint8_t)(empty(m->hand)&&contains(m->c[s],c));break;
         case PLACE_T: ok=(uint8_t)(contains(m->hand,c)&&empty(m->bottom[s]));break;
@@ -198,7 +210,7 @@ void mission_accept(mission_t *m,const mission_result_t *r,uint32_t now) {
     if(!r->received) {mission_fail(m,ME_REQUEST,r->raw_error,now);return;}
     if(r->raw_error) {mission_fail(m,(q->kind==MC_NAV || q->kind==MC_TURN)?ME_NAV:ME_ARM,r->raw_error,now);return;}
     if(q->kind==MC_OBSERVE && !r->observed) {mission_fail(m,ME_TARGET,9,now);return;}
-    if(!r->mechanical || (q->kind==MC_ARM && q->action!=ARM_HOME && q->action!=ARM_STOW && q->action!=ARM_SCAN && !r->material)) {
+    if(!r->mechanical) {
         mission_fail(m,ME_UNCONFIRMED,r->raw_error,now);return;
     }
     if(q->kind==MC_QR) {
@@ -206,7 +218,7 @@ void mission_accept(mission_t *m,const mission_result_t *r,uint32_t now) {
         build_batches(m);if(m->state==M_FAILED) return;
     }
     if(q->kind==MC_ARM) {
-        m->arm_stowed=0U;
+        m->arm_stowed=0U;m->at_view=(uint8_t)(q->action==ARM_VIEW || q->action==ALIGN_SLOT);
         switch(q->action) {
         case ARM_HOME: case ARM_STOW:m->arm_stowed=1U;break;
         case PICK_RAW:stock(&m->hand,c);m->picks++;break;
@@ -220,6 +232,6 @@ void mission_accept(mission_t *m,const mission_result_t *r,uint32_t now) {
         record(m,now,r->mechanical,r->material,0);
     } else if(q->kind==MC_OBSERVE && m->log_count<MISSION_LOG_SIZE) {
         record(m,now,1,0,0);m->log[m->log_count-1U].observed=1;
-    } else if(q->kind==MC_QR) record(m,now,1,1,0);
+    } else if(q->kind==MC_QR) record(m,now,1,0,0);
     m->completed_id=r->id;m->awaiting=0U;m->pc++;
 }

@@ -15,5 +15,5 @@
 #define ID5_CAR_REL              ID5_UNSET  /* 车槽取放高度：向 A、B、C 槽放料和从槽内取料共用 */
 #define ID5_GROUND_REL           ID5_UNSET  /* 底层高度：粗加工区三个环的放料、回收和暂存区第一批平放共用 */
 #define ID5_STACK_REL            ID5_UNSET  /* 第二层高度：将第二批物料放到暂存区同色底件上时的位置 */
-#define ID5_SAFE_REL             ID5_UNSET  /* 中转高度：取料后抬升、收臂和旋转时，物料能避开车体及槽内货物的位置 */
+#define ID5_SAFE_REL             (360.0f*2) /* 空爪观察和中转共用 +2 圈：取料后抬升、收臂和旋转时，物料能避开车体及槽内货物的位置 */
 #endif

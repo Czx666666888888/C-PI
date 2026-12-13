@@ -25,8 +25,6 @@ static void move_fake(unsigned addr,unsigned dir,float deg) {
 #define visual_y_align_init()
 #define visual_y_align_release()
 #define visual_y_chassis_hold(v) (*(v)=42,1)
-static int active_task=PI_TASK_BLOCK;
-#define task_active(x) ((x)==active_task)
 #define competition_config_error() 0
 typedef struct {uint16_t rotor_angle;int16_t rotor_speed;} moto_info_t;
 static struct {int hold_owned;} g_visual_y;
@@ -46,15 +44,6 @@ static uint32_t grip_at;
 static void SG90_SetAngle(int a);
 #include "arm_actual.inc"
 static void SG90_SetAngle(int a) {grip=a;grip_at=task04_tick;}
-void pi_link_get_localization(pi_localization_t *l) {
-    memset(l,0,sizeof *l);l->valid=l->block_count=1;l->seq=l->last_rx_tick=task04_tick;
-    l->blocks[0].color=aq.color;
-    if(aq.action==STACK_T) {
-        l->block_count=2;l->blocks[1].color=aq.color;l->blocks[1].dx=30;
-    }
-    l->blocks[0].dx=(picking()==(ast==A_AFTER))?10:20;
-}
-void pi_link_get_control_target(pi_target_t *t) {*t=(pi_target_t){.valid=1,.color=aq.color};}
 static void step(void) {
     task04_tick+=20;
     {
@@ -73,13 +62,11 @@ int main(void) {
     assert(settings.poses[AP_CAR].extend_deg==0);
     assert(settings.retract_deg==0 && settings.poses[AP_HOME].extend_deg==0);
     assert(settings.poses[AP_HOME].contact_lift_deg==0);
-    settings.clearance_lift_deg=-45;
+    settings.clearance_lift_deg=settings.poses[AP_HOME].carry_lift_deg=720;
     assert(settings.grip_settle_ms==CPI_ID5_GRIP_WAIT_MS);
 
     settings.poses[AP_CAR]=(competition_pose_t){
-        .contact_lift_deg=-180,.carry_lift_deg=-45,
-        .hand={9,11,-1,1,1},.surface={19,21,-1,1,1},
-        .post_hand={9,11,-1,1,1},.post_surface={19,21,-1,1,1}};
+        .contact_lift_deg=-180,.carry_lift_deg=720};
     competition_arm_init();
     arm_box.id=1;arm_box.action=ARM_HOME;
     for(int i=0;i<100 && !arm_result.done;i++) step();
@@ -93,7 +80,7 @@ int main(void) {
         for(int i=0;i<15;i++) {step();assert(arm_result.id!=arm_box.id);}
         reached=1;
         for(int i=0;i<15 && arm_result.id!=arm_box.id;i++) step();
-        assert(arm_result.id==arm_box.id && arm_result.material && arm_result.mechanical);
+        assert(arm_result.id==arm_box.id && !arm_result.material && arm_result.mechanical);
         assert(grip==(take?settings.grip_close_deg:settings.grip_open_deg) && angle==210 && ast==A_IDLE);
         assert(n==(slot?4:2) && commands[0]==0 && commands[n-1]==210);
         if(slot) assert(commands[1]==slot*30 && commands[2]==0);
@@ -103,41 +90,40 @@ int main(void) {
             assert(delta<0);travel+=delta;
         }
         assert(travel==-150-slot*30);
-        assert(fabsf(raw_lift+287.3f)<0.01f);
+        assert(fabsf(raw_lift+242.3f-720)<0.01f);
         step();assert(angle==210 && n==(slot?4:2));
     }
-    const int outside[]={PICK_RAW,PLACE_C,PICK_C,PLACE_T,STACK_T};
-    for(int j=0;j<5;j++) {
+    n=0;arm_box.id++;arm_box.action=ARM_VIEW;
+    for(int i=0;i<100 && arm_result.id!=arm_box.id;i++) step();
+    assert(arm_result.id==arm_box.id && !need_align && fabsf(raw_lift+242.3f-720)<0.01f);
+    const int outside[]={PICK_RAW,PLACE_C,PICK_C,PLACE_T,STACK_T,ALIGN_SLOT};
+    for(int j=0;j<6;j++) {
         n=0;arm_box.id++;arm_box.action=outside[j];
-        active_task=ring_action(arm_box.action)?PI_TASK_RING:PI_TASK_BLOCK;
         need_align=align_finished=align_released=0;
         int p=outside[j]==PICK_RAW?AP_RAW:outside[j]==STACK_T?AP_STACK:AP_GROUND;
         assert(settings.poses[p].extend_deg==0);
         settings.poses[p]=settings.poses[AP_CAR];
         settings.poses[p].contact_lift_deg=p==AP_RAW?-360:p==AP_GROUND?-720:-540;
-        settings.poses[p].base=settings.poses[p].post_base=(competition_roi_t){29,31,-1,1,1};
-        for(int i=0;i<100 && !need_align;i++) step();
-        assert(need_align && ast==A_ALIGN && angle==210);
-        step();align_finished=2;step();
-        for(int i=0;i<50 && align_released!=2;i++) step();
-        assert(need_align && align_released==2 && ast==A_ALIGN);
-        align_released=0;align_finished=1;step();
-        assert(align_released==1 && !need_align);
-        if(active_task==PI_TASK_RING) {
-            for(int i=0;i<20;i++) {step();assert(ast==A_VERIFY_HOLD);}
-            active_task=PI_TASK_BLOCK;
+        if(arm_box.action==PICK_RAW || arm_box.action==PICK_C || arm_box.action==ALIGN_SLOT) {
+            for(int i=0;i<100 && !need_align;i++) step();
+            assert(need_align && ast==A_ALIGN && angle==210 && fabsf(raw_lift+242.3f-720)<0.01f);
+            step();align_finished=2;step();
+            assert(need_align && align_released==2 && ast==A_ALIGN);
+            align_released=0;align_finished=1;step();
+            assert(align_released==1 && !need_align);
         }
         for(int i=0;i<240 && arm_result.id!=arm_box.id;i++) {
             step();
+            assert(!need_align);
             if(ast==A_GRIP) assert(fabsf(raw_lift+242.3f-settings.poses[p].contact_lift_deg)<0.01f);
         }
-        assert(arm_result.id==arm_box.id && arm_result.material && arm_result.mechanical);
+        assert(arm_result.id==arm_box.id && !arm_result.material && arm_result.mechanical);
     }
     n=0;arm_box.id++;arm_box.action=ARM_STOW;
     for(int i=0;i<200 && arm_result.id!=arm_box.id;i++) step();
     assert(arm_result.id==arm_box.id && arm_result.mechanical && lift_moves);
     step();assert(fabsf(raw_lift+242.3f)<0.01f && fabsf(lift_ref.zero+242.3f)<0.01f);
     puts("PASS Task06 ID5 nonzero boot, five relative heights and return to original mark");
-    puts("PASS Task06 fixed reach without ID6, loss/reacquire, RING to BLOCK handoff and stack (synthetic)");
+    puts("PASS Task06 fixed reach without ID6, loss/reacquire, empty-hand XY at +720, placement without camera (synthetic)");
     puts("PASS Task06 STOW/TAKE A/B/C; decreasing returns -150/-180/-210 and idle hold (synthetic)");
 }

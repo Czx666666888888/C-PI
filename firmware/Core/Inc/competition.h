@@ -3,14 +3,15 @@
 #include <stdint.h>
 
 /* Pure scheduler: metres, field +X forward/+Y right, CCW degrees.
- * One outstanding request. ACK is transport only; DONE requires separate
- * mechanical and material evidence. No resume after an error. */
+ * One outstanding request. ACK is transport only; DONE requires mechanical completion.
+ * Cargo follows completed actions without independent confirmation. No resume after an error. */
 typedef enum { M_OFF, M_WAIT_READY, M_RUNNING, M_COMPLETE, M_FAILED } mission_state_t;
 typedef enum { P_START, P_SCAN, P_RAW, P_C_PLACE, P_C_PICK, P_T_PLACE, P_HOME } mission_phase_t;
 typedef enum { MC_NAV, MC_QR, MC_ARM, MC_TURN, MC_OBSERVE } mission_kind_t;
-typedef enum { ARM_HOME, PICK_RAW, STOW, TAKE, PLACE_C, PICK_C, PLACE_T, STACK_T, ARM_STOW, ARM_SCAN, OBS_ROW, OBS_SLOT } mission_action_t;
+typedef enum { ARM_HOME, PICK_RAW, STOW, TAKE, PLACE_C, PICK_C, PLACE_T, STACK_T, ARM_STOW, ARM_SCAN, OBS_ROW, OBS_SLOT, ARM_VIEW, ALIGN_SLOT } mission_action_t;
 typedef enum { ME_NONE, ME_CONFIG, ME_LINK, ME_TIMEOUT, ME_REQUEST, ME_INVENTORY,
                ME_UNCONFIRMED, ME_NAV, ME_ARM, ME_TARGET, ME_ABORT } mission_error_t;
+/* known means the ledger is usable. It never asserts physical presence. */
 typedef struct { uint8_t color, known; } mission_stock_t;
 typedef struct {
     uint32_t id;
@@ -27,19 +28,19 @@ typedef struct {
     uint32_t tick, id, raw_error;
     uint8_t batch, item, phase, action, received, mechanical, material, observed;
 } mission_event_t;
-#define MISSION_LOG_SIZE 96U /* all 50 arm operations, QR, final result + faults */
+#define MISSION_LOG_SIZE 128U /* includes observation poses and empty-hand XY requests */
 #define MISSION_PROGRAM_SIZE 224U
 typedef struct {
     mission_state_t state;
     mission_error_t error;
     uint32_t raw_error, started, submitted, next_id, completed_id;
     uint16_t pc, length, log_count;
-    uint8_t batch, item, phase, awaiting, arm_stowed;
+    uint8_t batch, item, phase, awaiting, arm_stowed, at_view;
     uint8_t child_received, child_mechanical, child_material;
     uint8_t colors[2][3], cslots[2][3], store_slot_by_color[7];
     char code[16];
     mission_stock_t car[3], c[3], bottom[3], top[3], hand;
-    uint16_t picks, places; /* field transfers only: 12 picks / 12 places */
+    uint16_t picks, places; /* field actions only, unverified cargo: 12 picks / 12 places */
     float build_yaw;
     mission_request_t request, program[MISSION_PROGRAM_SIZE];
     mission_event_t log[MISSION_LOG_SIZE];

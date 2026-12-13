@@ -11,7 +11,7 @@ static mission_request_t next(void) {
     mission_request_t q;assert(mission_next(&m,++tick,&q));return q;
 }
 static void complete(mission_request_t q,const char *code) {
-    mission_result_t r;memset(&r,0,sizeof(r));r.id=q.id;r.received=r.done=r.mechanical=r.material=1;
+    mission_result_t r;memset(&r,0,sizeof(r));r.id=q.id;r.received=r.done=r.mechanical=1;
     if(q.kind==MC_OBSERVE) r.observed=1;
     if(q.kind==MC_QR) memcpy(r.qr,code,16);
     mission_accept(&m,&r,++tick);
@@ -39,14 +39,15 @@ static void whole(const char *code) {
             yaw=q.yaw_deg;turns++;
         }
         if(q.kind==MC_OBSERVE) {
-            assert(m.arm_stowed && m.hand.known && !m.hand.color && x==q.x && y==q.y);
-            assert(m.pc && m.program[m.pc-1].kind==MC_NAV);
+            assert(m.at_view && !m.arm_stowed && m.hand.known && !m.hand.color && x==q.x && y==q.y);
+            assert(m.pc>=2 && m.program[m.pc-1].action==ARM_VIEW && m.program[m.pc-2].kind==MC_NAV);
             if(q.action==OBS_ROW) {
-                assert(m.program[m.pc-1].slot==(q.phase==P_C_PLACE?CP_W:CP_N));
+                assert(m.program[m.pc-2].slot==(q.phase==P_C_PLACE?CP_W:CP_N));
                 assert(surveys==2*q.batch+(q.phase==P_T_PLACE?1U:0U));surveys++;
             } else {
-                assert(q.action==OBS_SLOT && m.program[m.pc+1].action==TAKE);
-                assert(m.program[m.pc+2].slot==q.slot && m.program[m.pc+2].color==q.color);
+                assert(q.action==OBS_SLOT && m.program[m.pc+1].action==ALIGN_SLOT);
+                assert(m.program[m.pc+1].slot==q.slot && m.program[m.pc+2].action==TAKE);
+                assert(m.program[m.pc+3].slot==q.slot && m.program[m.pc+3].color==q.color);
                 assert(checks/3+1==surveys);checks++;
             }
         }
@@ -75,6 +76,7 @@ static void whole(const char *code) {
     assert(m.picks==12 && m.places==12 && x==0 && y==0 && m.arm_stowed);
     for(unsigned i=0;i<3;i++) assert(m.bottom[i].known && m.top[i].known && m.bottom[i].color==m.top[i].color && !m.car[i].color && !m.c[i].color);
     assert(m.log_count<MISSION_LOG_SIZE);
+    for(unsigned i=0;i<m.log_count;i++) assert(!m.log[i].material);
     if(g_competition_config.raw_yaw_deg!=g_competition_config.chassis_yaw_deg) assert(turns==7);
     printf("whole %s: %u requests, %u legs, %u J turns, P12/D12 PASS\n",code,m.length,navs,turns);
 }
@@ -87,10 +89,10 @@ int main(void) {
     for(unsigned i=0;i<sizeof(bad)/sizeof(*bad);i++) {memset(&m,0,sizeof(m));assert(!mission_parse_code(&m,bad[i],(uint8_t)strlen(bad[i])));assert(!m.code[0]);}
     assert(competition_config_error()!=0);puts("strict QR / unfilled calibration blocks PASS");
     whole("234+312+423+213");whole("156+123+516+231");
-    init();mission_request_t q=advance_to(PICK_RAW,0);mission_result_t r={0};r.id=q.id;r.received=r.done=r.mechanical=1;
+    init();mission_request_t q=advance_to(PICK_RAW,0);mission_result_t r={0};r.id=q.id;r.received=r.done=1;
     mission_accept(&m,&r,++tick);assert(m.state==M_FAILED && m.error==ME_UNCONFIRMED && !m.picks && !m.hand.known);
-    complete(q,"156+123+516+231");assert(m.state==M_FAILED && !m.picks);puts("material unknown / late success cannot resume PASS");
-    init();q=advance_to(PLACE_T,0);r=(mission_result_t){0};r.id=q.id;r.received=r.done=r.mechanical=1;
+    complete(q,"156+123+516+231");assert(m.state==M_FAILED && !m.picks);puts("missing mechanical completion / late success cannot resume PASS");
+    init();q=advance_to(PLACE_T,0);r=(mission_result_t){0};r.id=q.id;r.received=r.done=1;
     mission_accept(&m,&r,++tick);assert(m.state==M_FAILED && !m.store_slot_by_color[q.color] && !m.bottom[q.slot].known);puts("failed bottom never registers colour map PASS");
     init();q=advance_to(PICK_RAW,1);unsigned pc=m.pc,count=m.picks;
     for(unsigned i=0;i<100;i++) assert(!mission_next(&m,++tick,&q));
@@ -100,12 +102,12 @@ int main(void) {
     init();q=advance_to(STACK_T,1);
     /* Roll back only the harness dispatch to test the invariant before sending. */
     m.awaiting=0;m.store_slot_by_color[q.color]=0;
-    assert(!mission_next(&m,++tick,&q) && m.error==ME_INVENTORY);puts("stack requires confirmed colour map PASS");
+    assert(!mission_next(&m,++tick,&q) && m.error==ME_INVENTORY);puts("stack requires action colour map PASS");
     init();
     do {q=next();if(q.kind!=MC_OBSERVE) complete(q,"156+123+516+231");} while(q.kind!=MC_OBSERVE);
     r=(mission_result_t){.id=q.id,.received=1,.done=1,.mechanical=1};
     mission_accept(&m,&r,++tick);
     assert(m.state==M_FAILED && m.error==ME_TARGET && m.car[0].color==1 && m.hand.known && !m.hand.color);
     puts("unconfirmed survey cannot start TAKE PASS");
-    puts("hardware UNVERIFIED; injected confirmations only");return 0;
+    puts("hardware UNVERIFIED; simulated motion and vision, no material confirmations");return 0;
 }

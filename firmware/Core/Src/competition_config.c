@@ -20,22 +20,6 @@
 #define LIFT_STACK      ID5_STACK_REL
 #define LIFT_QR         LIFT_HOME
 
-/* Moving camera: share hand windows only after verifying all views.
- * Replace {0} with {xmin,xmax,ymin,ymax,1} in LOCALIZATION dx/dy.
- * A profile can override either hand window directly if its view differs. */
-#define HAND_BEFORE     {0}
-#define HAND_AFTER      {0}
-#define RAW_BEFORE      {0}
-#define RAW_AFTER       {0}
-#define CAR_BEFORE      {0}
-#define CAR_AFTER       {0}
-#define GROUND_BEFORE   {0}
-#define GROUND_AFTER    {0}
-#define TOP_BEFORE      {0}
-#define TOP_AFTER       {0}
-#define BASE_BEFORE     {0}
-#define BASE_AFTER      {0}
-
 competition_car_path_t competition_car_path(uint8_t slot) {
     static const competition_car_path_t paths[3]={{0.0f,0},{30.0f,1},{60.0f,1}};
     return paths[slot]; /* caller validates A/B/C */
@@ -62,14 +46,13 @@ const competition_config_t g_competition_config={
         {-.90f,1.90f},{-1.05f,1.90f},{-1.20f,1.90f},{-1.05f,1.05f},
         {-2,1.05f},{-.20f,1.90f}
     },
-    /* Each row: reach, contact, carry, hand, surface, base,
-     *           post_hand, post_surface, post_base. Only STACK uses base. */
+    /* Fixed reach, contact height and shared carry/observation height. */
     .poses={
         {REACH_HOME,   LIFT_HOME,   LIFT_SAFE}, /* folded */
-        {REACH_RAW,    LIFT_RAW,    LIFT_SAFE, HAND_BEFORE,RAW_BEFORE,{0},HAND_AFTER,RAW_AFTER,{0}},
-        {REACH_CAR,    LIFT_CAR,    LIFT_SAFE, HAND_BEFORE,CAR_BEFORE,{0},HAND_AFTER,CAR_AFTER,{0}}, /* A/B/C */
-        {REACH_GROUND, LIFT_GROUND, LIFT_SAFE, HAND_BEFORE,GROUND_BEFORE,{0},HAND_AFTER,GROUND_AFTER,{0}}, /* C1..3, T1..3 */
-        {REACH_STACK,  LIFT_STACK,  LIFT_SAFE, HAND_BEFORE,TOP_BEFORE,BASE_BEFORE,HAND_AFTER,TOP_AFTER,BASE_AFTER},
+        {REACH_RAW,    LIFT_RAW,    LIFT_SAFE},
+        {REACH_CAR,    LIFT_CAR,    LIFT_SAFE}, /* A/B/C */
+        {REACH_GROUND, LIFT_GROUND, LIFT_SAFE}, /* C1..3, T1..3 */
+        {REACH_STACK,  LIFT_STACK,  LIFT_SAFE},
         {REACH_QR,     LIFT_QR,     LIFT_SAFE} /* defaults to folded; verify QR visibility */
     },
     .raw_window={0}, /* enabled,color(overridden),min_dx,max_dx,min_dy,max_dy,continuity_px */
@@ -78,13 +61,6 @@ const competition_config_t g_competition_config={
     .regrasp_window={0}
 };
 static uint8_t finite_value(float x) { return (uint8_t)(x==x && x>-1000000.0f && x<1000000.0f); }
-static uint8_t roi_valid(competition_roi_t r) {
-    return (uint8_t)(r.valid && r.xmin<r.xmax && r.ymin<r.ymax &&
-      r.xmin>=-320 && r.xmax<=320 && r.ymin>=-240 && r.ymax<=240);
-}
-static uint8_t separate(competition_roi_t a,competition_roi_t b) {
-    return (uint8_t)(a.xmax<b.xmin || b.xmax<a.xmin || a.ymax<b.ymin || b.ymax<a.ymin);
-}
 uint32_t competition_config_error(void) {
     const competition_config_t *c=&g_competition_config;uint8_t i;
     static const uint8_t edges[][2]={
@@ -129,10 +105,6 @@ uint32_t competition_config_error(void) {
         const competition_pose_t *p=&c->poses[i];
         if(!finite_value(p->extend_deg)||!finite_value(p->contact_lift_deg)||
            !finite_value(p->carry_lift_deg)) return 0x40000U+i;
-        if(i && i!=AP_QR && (!roi_valid(p->hand) || !roi_valid(p->surface) || !separate(p->hand,p->surface))) return 0x50000U+i;
-        if(i && i!=AP_QR && (!roi_valid(p->post_hand) || !roi_valid(p->post_surface) || !separate(p->post_hand,p->post_surface))) return 0x52000U+i;
-        if(i==AP_STACK && (!roi_valid(p->base) || !separate(p->base,p->surface) || !separate(p->base,p->hand))) return 0x51000U+i;
-        if(i==AP_STACK && (!roi_valid(p->post_base) || !separate(p->post_base,p->post_surface) || !separate(p->post_base,p->post_hand))) return 0x53000U+i;
     }
     if(!c->raw_window.enabled || !c->regrasp_window.enabled || !c->raw_window.continuity_px ||
        !c->regrasp_window.continuity_px || c->raw_window.min_dx>=c->raw_window.max_dx ||

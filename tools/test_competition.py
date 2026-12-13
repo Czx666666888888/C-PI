@@ -40,7 +40,6 @@ port = (root/'firmware/Core/Src/competition_port.c').read_text(encoding='utf-8')
 arm = port[port.index('typedef struct {'):port.index('volatile uint32_t g_competition_stop')]
 arm += 'static volatile uint8_t arm_last_stage;\n'
 arm += port[port.index('static uint8_t fresh_axis'):port.index('void competition_can_feedback')]
-arm += port[port.index('static uint8_t ring_action'):port.index('static void reset_selector')]
 arm += port[port.index('typedef enum { A_IDLE'):port.index('void competition_format_oled')]
 (out/'arm_actual.inc').write_text(arm, encoding='utf-8')
 arm_exe = out/'arm.exe'
@@ -52,7 +51,8 @@ subprocess.run([str(arm_exe)], check=True)
 # Use the same row geometry and observation checks as the firmware.
 link = (root/'firmware/Core/Src/pi_link.c').read_text(encoding='utf-8')
 check = link[link.index('uint8_t pi_link_order_row'):link.index('/* The Pi orders observations')]
-check += port[port.index('/* Task04 only. Compare observations'):port.index('static void alignment_poll')]
+check += port[port.index('static uint8_t ring_action'):port.index('static void reset_selector')]
+check += port[port.index('/* Task04 only. Compare observations'):port.index('void competition_poll(')]
 (out/'observe_actual.inc').write_text(check, encoding='utf-8')
 observe_exe = out/'observe.exe'
 subprocess.run([gcc, '-std=c99', '-Wall', '-Wextra', '-Werror', '-I', str(out),

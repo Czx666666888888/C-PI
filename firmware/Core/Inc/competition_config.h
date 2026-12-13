@@ -11,11 +11,8 @@ typedef enum { AP_HOME,AP_RAW,AP_CAR,AP_GROUND,AP_STACK,AP_QR,AP_COUNT } competi
 /* Outbound via zero, slot contact, return via zero, normal hold. */
 typedef struct { float slot_deg; uint8_t via_zero; } competition_car_path_t;
 competition_car_path_t competition_car_path(uint8_t slot);
-typedef struct { int16_t xmin,xmax,ymin,ymax; uint8_t valid; } competition_roi_t;
 typedef struct {
     float extend_deg, contact_lift_deg, carry_lift_deg;
-    competition_roi_t hand, surface, base;
-    competition_roi_t post_hand, post_surface, post_base; /* distinct inspection view after retraction */
 } competition_pose_t;
 typedef struct {
     uint8_t verified; /* final physical checklist completed */
