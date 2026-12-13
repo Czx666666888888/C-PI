@@ -35,7 +35,7 @@ static struct {
     uint32_t issued, stable_at, after;
     float goal, start;
     uint16_t before_px, seq;
-    uint8_t moved, samples, good;
+    uint8_t samples, good;
 } step;
 static volatile uint8_t flags_seen, drive_flags;
 static volatile uint32_t flags_tick;
@@ -240,18 +240,10 @@ static uint8_t id6_visual_ready(float pos,const speed_sample_t *speed) {
 }
 /* Check measured travel before accepting loss, reversal or arrival. The physical
  * endpoints are unknown. A command-relative check cannot replace end switches. */
-static uint8_t check_step_motion(uint32_t now, float pos, const speed_sample_t *s) {
+static uint8_t check_step_range(float pos) {
     float moved=(pos-step.start)*(g_visual_y.step_deg>0.0f?1.0f:-1.0f);
     if(moved < -1.0f || moved > fabsf(g_visual_y.step_deg)+2.0f) {
         finish(VISUAL_Y_STEP_RANGE);return 0U;
-    }
-    if(!step.moved) {
-        if((int32_t)(s->pos_at-step.issued)>0 &&
-           s->pos_at-step.issued<=CPI_KEY_ID6_START_MS && moved>=CPI_KEY_ID6_START_DEG)
-            step.moved=1U;
-        else if(now-step.issued>=CPI_KEY_ID6_START_MS) {
-            finish(VISUAL_Y_NO_START);return 0U;
-        }
     }
     return 1U;
 }
@@ -314,7 +306,7 @@ static void key_position_step(uint32_t now, float pos, const speed_sample_t *s,
     X_V2_Traj_Pos_Control(6U,delta<0.0f?1U:0U,CPI_VISUAL_Y_ACC_RPMPS,CPI_VISUAL_Y_ACC_RPMPS,
                           fabsf(rpm),fabsf(delta),2U,false);
     (void)xTaskResumeAll();
-    step.wait_frame=step.settling=step.moved=step.samples=step.good=0U;
+    step.wait_frame=step.settling=step.samples=step.good=0U;
     step.before_px=(uint16_t)fabsf((float)target->dy);step.seq=target->seq;
     step.start=pos;step.goal=pos+delta;
     g_visual_y.step_commands++;
@@ -466,7 +458,7 @@ uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage)
         if(have_position || g_visual_y.elapsed_ms>=CPI_VISUAL_Y_FEEDBACK_WAIT_MS) finish(VISUAL_Y_MOTOR_LOST);
         return 1U;
     }
-    if(key_position_mode && g_visual_y.step_deg!=0.0f && !check_step_motion(now,pos,&speed)) return 1U;
+    if(key_position_mode && g_visual_y.step_deg!=0.0f && !check_step_range(pos)) return 1U;
     reached=gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed);
     if(continuous && (vision_pause || !reached || !g_visual_y_motion_gate || stopping)) {
         aligned_settling=0U;

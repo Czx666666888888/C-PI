@@ -348,13 +348,24 @@ int main(int argc,char **argv) {
  if(!strcmp(mode,"wait_wrap"))tick=UINT32_MAX-1800;
  setup_xy();
  if(!strcmp(mode,"wait_wrap"))while(tick<UINT32_MAX-50)cycle(50,40,1);
- if(!strcmp(mode,"late_start") || !strcmp(mode,"flat_dy") ||
+ if(!strcmp(mode,"late_start") || !strcmp(mode,"no_motion") || !strcmp(mode,"flat_dy") ||
     !strcmp(mode,"wrong_way") || !strcmp(mode,"overshoot")) {
   for(unsigned i=0;i<100 && !step_calls;i++)cycle(0,-117,1);
   assert(step_calls==1 && step_deci==180);
   if(!strcmp(mode,"late_start")) {
-   for(unsigned i=0;i<40;i++)cycle(0,-117,1);
-   assert(terminal() && g_visual_xy.reason==114);
+   /* No initial position change for 600 ms. Never stack position commands. */
+   for(unsigned i=0;i<60;i++){cycle(0,-117,1);assert(!terminal() && step_calls==1);}
+   motor_pos=180;
+   for(unsigned i=0;i<20 && g_visual_y.step_deg;i++)cycle(0,-117,1);
+   assert(!terminal() && !g_visual_y.step_deg && step_calls==1);
+   for(unsigned i=0;i<20 && step_calls==1;i++)cycle(0,-90,1);
+   assert(!terminal() && step_calls==2 && step_deci==180);
+   g_visual_xy_stop=1;cycle(0,-90,1);verify_stopped();
+   puts("late_start PASS");return 0;
+  } else if(!strcmp(mode,"no_motion")) {
+   for(unsigned i=0;i<149;i++){cycle(0,-117,1);assert(!terminal() && step_calls==1);}
+   for(unsigned i=0;i<3;i++)cycle(0,-117,1);
+   assert(terminal() && g_visual_xy.reason==113 && step_calls==1);
   } else if(!strcmp(mode,"flat_dy")) {
    motor_pos=180;
    for(unsigned i=0;i<60;i++)cycle(0,-117,1);
