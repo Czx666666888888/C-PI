@@ -153,7 +153,7 @@ void axis_test_poll(uint8_t gm_status,uint8_t gm_ready) {
     if(gm_status>=2U || (!gm_ready && g_axis_test.state!=ID6_WAIT)) {axis_fail(8);return;}
 #if CPI_ID5_POSITION_TEST
     if(!(fabsf(g_axis_test.target_deg)>0.0f && fabsf(g_axis_test.target_deg)<ID5_UNSET &&
-         AXIS_RPM>0.0f && AXIS_RPM<=1000.0f && AXIS_ACC>0U && AXIS_ACC<=800U && AXIS_MOVE_MS>0U)) {
+         AXIS_RPM>0.0f && AXIS_RPM<=2000.0f && AXIS_ACC>0U && AXIS_ACC<=800U && AXIS_MOVE_MS>0U)) {
         axis_fail(9);return;
     }
 #endif
@@ -831,7 +831,7 @@ static void move_lift(float target,uint32_t now) {
     /* Already at the mark: wait for new feedback, avoid zero-length moves. */
     if(delta==0.0f && fabsf(a.rpm)<=2.0f) return;
     vTaskSuspendAll();
-    X_V2_Traj_Pos_Control(5U,delta<0?1U:0U,800U,800U,300.0f,fabsf(delta),2U,false);
+    X_V2_Traj_Pos_Control(5U,delta<0?1U:0U,800U,800U,CPI_ID5_TEST_RPM,fabsf(delta),2U,false);
     (void)xTaskResumeAll();
 }
 static uint8_t lift_reached(uint32_t now) {

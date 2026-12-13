@@ -1,5 +1,6 @@
 /* Task06 state machine with synthetic encoder and moving-camera feedback only. */
 #include "competition.h"
+#include "id5_teach.h"
 #include "id6_relative.h"
 #include "competition_config.h"
 #include <assert.h>
@@ -20,7 +21,7 @@ static unsigned lift_moves;
 static void move_fake(unsigned addr,unsigned dir,float deg) {
     assert(addr==5U);raw_lift+=dir?-deg:deg;lift_moves++;
 }
-#define X_V2_Traj_Pos_Control(addr,dir,acc,dec,rpm,deg,ref,sync) move_fake(addr,dir,deg)
+#define X_V2_Traj_Pos_Control(addr,dir,acc,dec,rpm,deg,ref,sync) do { assert((rpm)==CPI_ID5_TEST_RPM); move_fake(addr,dir,deg); } while(0)
 #define visual_y_align_init()
 #define visual_y_align_release()
 #define visual_y_chassis_hold(v) (*(v)=42,1)
