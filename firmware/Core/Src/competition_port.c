@@ -951,9 +951,9 @@ int16_t competition_arm_poll(uint32_t now) {
             break;
         case A_BACK_WORK:gimbal_goto_angle(COMP_WORK_DEG);break;
         case A_LOWER:move_lift(ap->contact_lift_deg,now);break;
-        case A_GRIP:SG90_SetAngle(picking()?cfg()->grip_close_deg:cfg()->grip_open_deg);break;
+        case A_GRIP:SG90_SetAngle(picking()?cfg()->grip_close_deg:cfg()->grip_open_deg);phase_started=now;break;
         case A_RAISE:move_lift(ap->carry_lift_deg,now);break;
-        case A_STOWED:SG90_SetAngle(cfg()->grip_open_deg);break;
+        case A_STOWED:SG90_SetAngle(cfg()->grip_open_deg);phase_started=now;break;
         default:break;
         }
         return ast==A_IDLE?0:gimbal_update(gm.rotor_angle,gm.rotor_speed);

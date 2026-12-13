@@ -7,7 +7,7 @@
 #define CPI_ID5_POSITION_TEST 1
 #endif
 #include "id5_teach.h"
-/* SG90 has no position feedback. Test only, until grip_settle_ms is taught. */
+/* SG90 has no position feedback. Shared KEY and competition dwell, in milliseconds. */
 #define CPI_ID5_GRIP_WAIT_MS 500U
 #ifndef CPI_ID6_POSITION_TEST
 #define CPI_ID6_POSITION_TEST 0

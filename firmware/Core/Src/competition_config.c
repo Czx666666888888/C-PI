@@ -1,5 +1,5 @@
 #include "competition_config.h"
-#include "id5_teach.h"
+#include "robot_control_config.h"
 #include "sg90_pulse.h"
 #include <math.h>
 
@@ -53,7 +53,7 @@ const competition_config_t g_competition_config={
     .home_half_x_m=.15f,.home_half_y_m=.15f,
     .gray_count=0U,.gray={{0}}, /* teach legal gray/S2 corridors incl. blue exit overlap; never infer from point centres */
     .retract_deg=REACH_HOME, .clearance_lift_deg=LIFT_SAFE,
-    .grip_open_deg=0, .grip_close_deg=-120, .grip_settle_ms=0U,
+    .grip_open_deg=+80.0f, .grip_close_deg=-15.0f, .grip_settle_ms=CPI_ID5_GRIP_WAIT_MS,
     .points={
         /* S2, E2, Q, K, R (teach actual turntable Y), W */
         {0,0},{0,.05f},{-1.05f,.05f},{-2,.05f},{-2,1.05f},{-.20f,1.05f},

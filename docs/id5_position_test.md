@@ -4,10 +4,10 @@
 
 1. 在 `firmware/Core/Inc/robot_control_config.h` 保持 `CPI_ID5_POSITION_TEST=1`、`CPI_ID6_POSITION_TEST=0`、`CPI_COMPETITION_ENABLE=0`。驱动 6020、ID5 和 SG90 夹爪，无需 Pi 或 OPS 数据。两个单轴开关都置 0 可恢复底盘 XY。
 2. 在 `firmware/Core/Inc/id5_teach.h` 调整 `CPI_ID5_TARGET_DEG`。初值 −720°，dir=1，反向用正角。测试和比赛共用往返速度上限 `CPI_ID5_TEST_RPM`（1500 RPM），实际峰值受行程和加减速限制。测试加减速由 `CPI_ID5_TEST_ACC_RPMPS` 配置。大角度测试需留够 `CPI_ID5_MOVE_TIMEOUT_MS`，当前 10 秒。比赛加减速和超时独立配置。
-3. 从根目录运行 `./tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe`。由用户烧录。按一次 KEY，夹爪先张开，观察 GM 到 210° 并保持 200 ms。ID5 静止使能后再稳定 200 ms 取零，发一次相对命令。位置误差 ≤2° 且速度绝对值 ≤2 RPM 持续 200 ms 后进入 GRIP 并发一次闭爪命令。比赛夹爪等待时间未填时，测试使用 `robot_control_config.h` 的 `CPI_ID5_GRIP_WAIT_MS`（500 ms）。此后用新反馈计算回程位移，进入 RETURN，回到起始位置稳定 200 ms 后进入 HOLD，保持闭爪。到位前故障不闭爪，回升故障锁定，复位后重新对标。SG90 没有夹紧反馈，等待结束后即使未夹住也会回升。
+3. 从根目录运行 `./tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe`。由用户烧录。按一次 KEY，夹爪先张开，观察 GM 到 210° 并保持 200 ms。ID5 静止使能后再稳定 200 ms 取零，发一次相对命令。位置误差 ≤2° 且速度绝对值 ≤2 RPM 持续 200 ms 后进入 GRIP 并发一次闭爪命令。比赛和测试共用 `robot_control_config.h` 的 `CPI_ID5_GRIP_WAIT_MS`（500 ms）。此后用新反馈计算回程位移，进入 RETURN，回到起始位置稳定 200 ms 后进入 HOLD，保持闭爪。到位前故障不闭爪，回升故障锁定，复位后重新对标。SG90 没有夹紧反馈，等待结束后即使未夹住也会回升。
 4. OLED 的 PICK 是闭爪时锁定的相对角度。ZERO 为起点，POS 为驱动器角度，REL 为 POS 减 ZERO。最终应见 CMD2、PICK 约 −720°、REL 约 0°。每次从同一收拢标记重新测试，将实际合适的带符号 PICK 填入下表。测试不会自动改写比赛数据。
 
-夹爪共用比赛配置，张开 0°，闭合命令 −120°。未测更小脉宽，`firmware/Core/Inc/sg90_pulse.h` 保留 500 μs 下限。−90° 至 −120° 输出相同，不能据此认定实际行程增加。需核对舵盘安装和可用端点。
+夹爪共用比赛配置，张开 +80°，闭合命令 −15°。未测更小脉宽，`firmware/Core/Inc/sg90_pulse.h` 保留 500 μs 下限。−90° 至 −120° 输出相同，不能据此认定实际行程增加。需核对舵盘安装和可用端点。
 
 | 同一头文件中的参数 | 填写内容 |
 |---|---|

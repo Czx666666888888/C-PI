@@ -1,6 +1,6 @@
 /* Task06 state machine with synthetic encoder and moving-camera feedback only. */
 #include "competition.h"
-#include "id5_teach.h"
+#include "robot_control_config.h"
 #include "id6_relative.h"
 #include "competition_config.h"
 #include <assert.h>
@@ -42,8 +42,10 @@ static int gm6020_get_feedback(moto_info_t *m,uint32_t *e) {
 }
 #define gimbal_is_target_reached(a,b) reached
 static int gimbal_update(int a,int b) {assert(angle>=0);return 42;}
-static void SG90_SetAngle(int a) {grip=a;}
+static uint32_t grip_at;
+static void SG90_SetAngle(int a);
 #include "arm_actual.inc"
+static void SG90_SetAngle(int a) {grip=a;grip_at=task04_tick;}
 void pi_link_get_localization(pi_localization_t *l) {
     memset(l,0,sizeof *l);l->valid=l->block_count=1;l->seq=l->last_rx_tick=task04_tick;
     l->blocks[0].color=aq.color;
@@ -60,7 +62,10 @@ static void step(void) {
         a.pos=raw_lift;
         feedback[0]=a;
     }
+    arm_state_t previous=ast;
     int v=competition_arm_poll(task04_tick);
+    if((previous==A_GRIP || previous==A_STOWED) && ast!=previous)
+        assert(task04_tick-grip_at>=CPI_ID5_GRIP_WAIT_MS);
     assert(!arm_fault && v==42);
 }
 int main(void) {
@@ -69,7 +74,7 @@ int main(void) {
     assert(settings.retract_deg==0 && settings.poses[AP_HOME].extend_deg==0);
     assert(settings.poses[AP_HOME].contact_lift_deg==0);
     settings.clearance_lift_deg=-45;
-    settings.grip_settle_ms=200;
+    assert(settings.grip_settle_ms==CPI_ID5_GRIP_WAIT_MS);
 
     settings.poses[AP_CAR]=(competition_pose_t){
         .contact_lift_deg=-180,.carry_lift_deg=-45,
