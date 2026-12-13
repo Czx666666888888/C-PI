@@ -34,6 +34,9 @@
 #include "BMI088Middleware.h"
 #include "robot_control_config.h"
 #include "ops_navigation.h"
+#if CPI_VISUAL_XY_TEST
+#include "visual_y_align.h"
+#endif
 
 typedef struct
 {
@@ -366,11 +369,17 @@ static void send_wheel_rpm_broadcast(const float wheel_omega[4])
 /* 发送调度: 广播速度与读回包二选一, 绝不同拍。
    每 CHASSIS_VEL_PERIOD_MS 拍广播一次速度, 其余拍轮流读一个电机(1→2→3→4)。
    广播帧 0x000 是总线最高优先级, 若与读回包同拍会把回包抢掉; 分时后两者彻底错开。 */
-static void chassis_tx_schedule(const float wheel_omega[4])
+static void chassis_tx_schedule(const float wheel_omega[4], bool stopped)
 {
 	static uint32_t last_vel_tick = 0U;
 	static uint8_t rr_idx = 0U;
+#if CPI_VISUAL_XY_TEST
+	static uint32_t last_read_tick;
+#endif
 	uint32_t now = HAL_GetTick();
+#if !CPI_VISUAL_XY_TEST
+	(void)stopped;
+#endif
 
 	if ((now - last_vel_tick) >= CHASSIS_VEL_PERIOD_MS)
 	{
@@ -379,6 +388,21 @@ static void chassis_tx_schedule(const float wheel_omega[4])
 	}
 	else
 	{
+#if CPI_VISUAL_XY_TEST
+		/* Only thin wheel telemetry while KEY Y owns a stationary base.
+		 * Prefer the middle of Task06's 10 ms period. Bound deferral under
+		 * jitter and never defer a zero-speed broadcast or a moving update. */
+		if (stopped && g_visual_y_supervised && g_visual_y_motion_gate)
+		{
+			uint32_t age = now - g_visual_y.service_tick;
+			uint32_t gap = now - last_read_tick;
+			if (age < CPI_VISUAL_XY_SERVICE_TIMEOUT_MS &&
+			    (gap < CHASSIS_VEL_PERIOD_MS ||
+			     (gap < 16U && (age < 3U || age > 7U))))
+				return;
+		}
+		last_read_tick = now;
+#endif
 		X_V2_Read_Sys_Params(k_motor_ids[rr_idx], S_VEL);
 		rr_idx = (rr_idx + 1U) & 3U;
 	}
@@ -655,7 +679,7 @@ void chassis_update(float dt_s)
 		}
 		g_heading_integral = 0.0f;
 		body_to_wheel_omega(0.0f, 0.0f, 0.0f, wheel_omega);
-		chassis_tx_schedule(wheel_omega);
+		chassis_tx_schedule(wheel_omega, true);
 		return;
 	}
 
@@ -748,7 +772,7 @@ void chassis_update(float dt_s)
 		}
 	}
 
-	chassis_tx_schedule(wheel_omega);
+	chassis_tx_schedule(wheel_omega, false);
 }
 
 void chassis_stop(void)

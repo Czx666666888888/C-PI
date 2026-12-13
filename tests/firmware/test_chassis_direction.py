@@ -28,7 +28,7 @@ class ChassisDirectionTests(unittest.TestCase):
             return source[start:end]+'\n'
         names=('CHASSIS_WHEEL_RADIUS_M','CHASSIS_HALF_LENGTH_M','CHASSIS_HALF_WIDTH_M',
                'CHASSIS_GEAR_RATIO','CHASSIS_MOTOR_ACC_RPMPS','CHASSIS_XV2_MAX_RPM',
-               'CHASSIS_PI','CHASSIS_FORWARD_AXIS_SIGN')
+               'CHASSIS_PI','CHASSIS_FORWARD_AXIS_SIGN','CHASSIS_VEL_PERIOD_MS')
         code='#include <stdint.h>\n#include <stdbool.h>\n#include <math.h>\n'
         for name in names:
             code+=re.search(r'^#define\s+'+name+r'\s+[^\n]+',source,re.M).group()+'\n'
@@ -48,6 +48,27 @@ static void X_V2_Multi_Motor_Cmd(uint8_t id){(void)id;}
         code+=function('read_feedback_body_velocity(')
         code+=function('body_to_wheel_omega(')
         code+=function('send_wheel_rpm_broadcast(')
+        config=(ROOT/'firmware/Core/Inc/robot_control_config.h').read_text(encoding='utf-8')
+        code+=re.search(r'^#define CPI_VISUAL_XY_SERVICE_TIMEOUT_MS .+',config,re.M).group()+'\n'
+        code+='''
+#define CPI_VISUAL_XY_TEST 1
+#define S_VEL 0x35
+static uint32_t tick;
+static uint8_t g_visual_y_supervised,g_visual_y_motion_gate,read_id;
+static struct {uint32_t service_tick;} g_visual_y;
+static uint32_t HAL_GetTick(void){return tick;}
+static void X_V2_Read_Sys_Params(uint8_t id,int kind){read_id=kind==S_VEL?id:99;}
+'''
+        code+=function('chassis_tx_schedule(')
+        code+='''
+int schedule(uint32_t now,uint32_t age,int supervised,int gate,int stopped){
+ float w[4]={0};
+ sent=read_id=0;tick=now;g_visual_y.service_tick=now-age;
+ g_visual_y_supervised=supervised;g_visual_y_motion_gate=gate;
+ chassis_tx_schedule(w,stopped);
+ return sent==4 ? 10 : read_id;
+}
+'''
         code+='''
 void test_command(float x,float y,float z,float *rpm,uint8_t *outids,uint8_t *outdirs){
  float w[4];sent=0;body_to_wheel_omega(x,y,z,w);send_wheel_rpm_broadcast(w);
@@ -66,6 +87,7 @@ int test_roundtrip(float x,float y,float z,float *out){
         dll=out/'chassis_direction.dll'
         subprocess.run(['gcc','-std=c99','-shared','-Wall','-Wextra','-Werror',str(harness),'-o',str(dll),'-lm'],check=True)
         cls.c=C.CDLL(str(dll))
+        cls.c.schedule.argtypes=[C.c_uint32,C.c_uint32,C.c_int,C.c_int,C.c_int]
         cls.c.test_command.argtypes=[C.c_float]*3+[C.POINTER(C.c_float),C.POINTER(C.c_uint8),C.POINTER(C.c_uint8)]
         cls.c.test_roundtrip.argtypes=[C.c_float]*3+[C.POINTER(C.c_float)]
 
@@ -74,6 +96,39 @@ int test_roundtrip(float x,float y,float z,float *out){
         self.c.test_command(x,y,z,rpm,ids,dirs)
         self.assertEqual(list(ids),[1,2,3,4])
         return list(rpm),list(dirs)
+
+    def test_key_y_reduces_only_stationary_wheel_reads(self):
+        tick=2**32-500
+        last_id=0
+        def run(supervised,gate,stopped,phase,slow,stale=False):
+            nonlocal tick,last_id
+            reads=[]
+            for elapsed in range(0,1000,2):
+                age=60 if stale else (elapsed+phase)%10
+                event=self.c.schedule(tick,age,supervised,gate,stopped)
+                tick+=2
+                if elapsed%10==0:
+                    self.assertEqual(event,10)  # all four velocity slots preserved
+                elif event:
+                    self.assertEqual(event,last_id%4+1)
+                    last_id=event
+                    reads.append(event)
+                    if slow and elapsed>=20:
+                        self.assertIn(age,range(3,8))
+                elif not slow:
+                    self.fail('normal wheel polling was suppressed')
+            for wheel in range(1,5):
+                self.assertAlmostEqual(reads.count(wheel),25 if slow else 100,delta=1)
+        for phase in range(10):
+            run(1,1,1,phase,True)
+            run(1,0,1,phase,False)  # X resumes, still stopped
+        run(1,1,0,0,False)  # moving base
+        run(0,1,1,0,False)  # runtime request
+        run(1,1,1,0,False,stale=True)
+        # Even if every sample misses the preferred slot, reads continue.
+        events=[self.c.schedule(tick+i,9,1,1,1) for i in range(0,200,2)]
+        self.assertEqual(events.count(10),20)
+        self.assertGreaterEqual(sum(1<=v<=4 for v in events),10)
 
     def test_forward_and_backward_reverse_only_longitudinal_direction(self):
         rpm,dirs=self.command(.1,0,0)
