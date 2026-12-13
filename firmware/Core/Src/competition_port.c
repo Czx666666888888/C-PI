@@ -43,7 +43,7 @@ volatile competition_fault_t g_competition_fault;
 static volatile uint8_t arm_last_stage;
 static uint8_t dispatched,qr_step,qr_locked,qr_task_sent,xy_started;
 static uint32_t work_hold,xy_stop,hold_at;
-static uint32_t nav_id,stable_at,stable_frames,qr_at,xy_wait_at,source_stable_at;
+static uint32_t nav_id,stable_at,stable_frames,qr_at,qr_session_at,xy_wait_at,source_stable_at;
 static uint32_t xy_id,expected_generation;
 static uint8_t expected_pi_task,pi_bound;
 static uint16_t stable_seq;
@@ -407,15 +407,19 @@ static void scan_poll(uint32_t now) {
     pi_qr_result_t qr;
     if(!qr_task_sent) {
         if(!request_pi(PI_TASK_QR)) {fault(ME_REQUEST,0x72001,now);return;}
-        qr_task_sent=1;qr_at=now;qr_step=0;qr_locked=0;return;
+        qr_task_sent=1;qr_session_at=qr_at=now;qr_step=0;qr_locked=0;return;
     }
     if(task_fault()) {fault(ME_LINK,0x72002,now);return;}
+    /* Bound each navigation request and Pi handshake, not the search session. */
+    if(now-qr_at>=30000U && (nav_id || !task_active(PI_TASK_QR))) {
+        fault(ME_TIMEOUT,0x7400B,now);return;
+    }
     if(!task_active(PI_TASK_QR)) return;
     g_mission.child_received=1;
     if(!qr_locked) {
         pi_link_get_qr(&qr);
         if(qr.valid && qr.length==15U && now-qr.last_rx_tick+qr.age_ms<=400U &&
-           (int32_t)(qr.last_rx_tick-qr.age_ms-qr_at)>0 && mission_parse_code(&g_mission,qr.text,qr.length)) {
+           (int32_t)(qr.last_rx_tick-qr.age_ms-qr_session_at)>0 && mission_parse_code(&g_mission,qr.text,qr.length)) {
             memcpy(locked_code,qr.text,15);locked_code[15]=0;qr_locked=1;
             /* Finish this same leg before going back to Q. No queued overwrite. */
         }
@@ -424,16 +428,19 @@ static void scan_poll(uint32_t now) {
     if(qr_locked) {
         float x,y;field_pose(&x,&y);
         if(fabsf(x-cfg()->points[CP_Q].x)>.005f || fabsf(y-cfg()->points[CP_Q].y)>.005f) {
+            qr_at=now;
             nav_id=move_field_slow(cfg()->points[CP_Q].x,cfg()->points[CP_Q].y,cfg()->chassis_yaw_deg);
-            if(!nav_id) fault(ME_REQUEST,0x72003,now);return;
+            if(!nav_id) fault(ME_REQUEST,0x72003,now);
+            return;
         }
         accepted(now,0,1,0);return;
     }
     if(now-qr_at>=1500U) {
         float x;
-        if(qr_step>=3U) {fault(ME_TARGET,0x72004,now);return;}
+        /* 未识别到有效任务码时，循环搜索两个端点并回 Q，不重复提交 Pi 任务。 */
         x=qr_step<2U?cfg()->qr_search_x[qr_step]:cfg()->points[CP_Q].x;
-        qr_step++;nav_id=move_field_slow(x,cfg()->points[CP_Q].y,cfg()->chassis_yaw_deg);
+        qr_step=(uint8_t)((qr_step+1U)%3U);qr_at=now;
+        nav_id=move_field_slow(x,cfg()->points[CP_Q].y,cfg()->chassis_yaw_deg);
         if(!nav_id) fault(ME_REQUEST,0x72005,now);
     }
 }
@@ -861,7 +868,7 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
     }
     if(!g_mission.awaiting) return;
     q=g_mission.request;
-    if(now-g_mission.submitted>=(q.kind==MC_ARM?cfg()->raw_wait_ms+12U*cfg()->action_timeout_ms:30000U)) {
+    if(q.kind!=MC_QR && now-g_mission.submitted>=(q.kind==MC_ARM?cfg()->raw_wait_ms+12U*cfg()->action_timeout_ms:30000U)) {
         fault(ME_TIMEOUT,0x7400B,now);return;
     }
     if(q.kind==MC_NAV || q.kind==MC_TURN) {

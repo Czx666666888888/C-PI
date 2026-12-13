@@ -44,6 +44,55 @@ void pi_link_get_raw_target(pi_target_t *t) {*t=target;}
 static void field_pose(float *x,float *y) {*x=g_mission.request.x;*y=g_mission.request.y;}
 #include "observe_actual.inc"
 
+static uint8_t qr_task_sent,qr_step,qr_locked;
+static uint32_t qr_at,qr_session_at,nav_id;
+static char locked_code[16];
+static pi_qr_result_t qr_frame;
+static unsigned qr_requests,qr_moves,qr_completed;
+static int arrived;
+static int request_pi(int task) {qr_requests++;active=task;return 1;}
+void pi_link_get_qr(pi_qr_result_t *qr) {*qr=qr_frame;}
+static int nav_done(uint32_t now) {(void)now;return arrived;}
+static uint32_t move_field_slow(float x,float y,float yaw) {
+    assert(!nav_id && y==settings.points[CP_Q].y && yaw==settings.chassis_yaw_deg);
+    g_mission.request.x=x;
+    return ++qr_moves;
+}
+static void accepted(uint32_t now,int error,int mechanical,int material) {
+    (void)now;assert(!error && mechanical && !material);qr_completed++;
+}
+#include "scan_actual.inc"
+static void scan_tests(void) {
+    uint32_t now=100;
+    settings=g_competition_config;
+    g_mission.state=M_RUNNING;
+    g_mission.request.x=settings.points[CP_Q].x;
+    g_mission.request.y=settings.points[CP_Q].y;
+    scan_poll(now);
+    qr_frame=(pi_qr_result_t){.valid=1,.length=15,.last_rx_tick=99,.text="156+123+516+231"};
+    scan_poll(++now);assert(!qr_locked);
+    qr_frame.text[14]='0';
+    for(unsigned i=0;i<12;i++) {
+        now+=1500;qr_frame.last_rx_tick=now;scan_poll(now);
+        assert(nav_id && !qr_locked && g_mission.state==M_RUNNING);
+        assert(g_mission.request.x==(i%3==2?settings.points[CP_Q].x:settings.qr_search_x[i%3]));
+        now+=2500;arrived=1;scan_poll(now);arrived=0;assert(!nav_id);
+    }
+    assert(now>30000 && qr_requests==1 && qr_moves==12 && !qr_completed);
+    now+=1500;scan_poll(now);
+    qr_frame.text[14]='1';qr_frame.last_rx_tick=++now;scan_poll(now);
+    assert(qr_locked && qr_moves==13 && !qr_completed);
+    memcpy(qr_frame.text,"234+312+423+213",16);
+    arrived=1;scan_poll(++now);assert(qr_moves==14 && !qr_completed);
+    scan_poll(++now);
+    assert(qr_completed==1 && qr_requests==1 && !strcmp(locked_code,"156+123+516+231"));
+    assert(g_mission.request.x==settings.points[CP_Q].x);
+    nav_id=1;arrived=0;scan_poll(qr_at+30000);
+    assert(g_mission.state==M_FAILED && g_mission.raw_error==0x7400B);
+    memset(&g_mission,0,sizeof(g_mission));active=nav_id=0;
+    puts("PASS QR retries past 30s, one session, fresh valid lock, return to Q, stalled leg timeout");
+}
+
 static void begin(uint8_t action,uint8_t phase,uint8_t batch,uint8_t slot,uint32_t at) {
     mission_request_t *q=&g_mission.request;
     g_mission.state=M_RUNNING;g_mission.at_view=g_mission.hand.known=g_mission.awaiting=1;
@@ -103,6 +152,7 @@ static void raw_tests(void) {
     puts("PASS raw wait/retry, forward/side/yaw compensation, delayed frames, pause and departure");
 }
 int main(void) {
+    scan_tests();
     raw_tests();
     settings=g_competition_config;
     const pi_ring_t ambiguous[]={{-90,-20},{30,-20}},far[]={{100,-20}},partial[]={{90,-20},{-30,-20}};

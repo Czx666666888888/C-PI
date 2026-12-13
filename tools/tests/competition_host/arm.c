@@ -79,6 +79,9 @@ int main(void) {
     for(int i=0;i<100 && !arm_result.done;i++) step();
     assert(arm_result.mechanical && angle==210 && lift_ref.valid && !lift_moves);
     assert(fabsf(lift_ref.zero+242.3f)<0.01f);
+    assert(grip_at && grip==settings.grip_open_deg && !closes);
+    assert(task04_tick-grip_at>=settings.grip_settle_ms);
+    puts("PASS ARM_HOME commands open and waits before departure");
     for(int slot=0;slot<3;slot++) for(int take=0;take<2;take++) {
         n=0;arm_box.id++;arm_box.slot=slot;arm_box.color=1;arm_box.action=take?TAKE:STOW;
         for(int i=0;i<250 && ast!=A_BACK_WORK;i++) step();
