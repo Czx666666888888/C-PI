@@ -50,12 +50,13 @@ class OpsRotationTests(unittest.TestCase):
             dy = -math.sin(yaw)*vx - math.cos(yaw)*vy
             self.assertLess(dx, 0); self.assertGreater(dy, 0)
             self.assertGreater(wz, 0)
-            self.assertLessEqual(math.hypot(vx, vy), .100001)
+            self.assertLessEqual(math.hypot(vx, vy), self.goal.speed + 1e-6)
             self.assertAlmostEqual(self.debug.target_x, .3)
             self.assertAlmostEqual(self.debug.target_y, -.2)
 
     def test_small_drift_deadband_and_speed_limits(self):
         self.prime(); self.c.ops_nav_rotate_90(); self.step(10)
+        self.assertAlmostEqual(self.goal.speed, .30)
         self.feed(packet(.003, .003), 20)
         self.assertEqual(self.step(20)[:2], (0, 0))
         self.feed(packet(.006, .006), 30)
@@ -65,11 +66,12 @@ class OpsRotationTests(unittest.TestCase):
         for t in range(40, 141, 10):
             self.feed(packet(.006 + (t-30)*.002, .006), t)
             vx, vy, wz = self.step(t)
-            self.assertLessEqual(math.hypot(vx, vy), .100001)
+            self.assertLessEqual(math.hypot(vx, vy), self.goal.speed + 1e-6)
             self.assertLessEqual(abs(wz), self.goal.wz + 1e-6)
 
     def test_ideal_rotation_with_drift_and_yaw_wrap_reaches_and_stops(self):
-        for angle, yaw in ((90, 0), (-90, 0), (90, math.radians(170)), (-90, math.radians(-170))):
+        for angle, yaw in ((90, 0), (-90, 0), (90, math.radians(170)), (-90, math.radians(-170)),
+                           (180, math.pi/2), (-180, math.pi), (-90, 3*math.pi/2)):
             self.c.test_reset(); self.prime(.3, -.2, yaw)
             self.assertGreater(self.c.ops_nav_rotate_in_place(angle), 0)
             self.step(10)
@@ -87,7 +89,7 @@ class OpsRotationTests(unittest.TestCase):
                     break
             self.assertEqual(self.debug.state, 3, (angle, x, y, yaw))
             self.assertLessEqual(math.hypot(x-.3, y+.2), .0051)
-            self.assertLessEqual(abs(yaw-target_yaw), math.radians(2.1))
+            self.assertLessEqual(abs(math.remainder(yaw-target_yaw, 2*math.pi)), math.radians(2.1))
             self.feed(packet(x+.02, y, yaw), t+10)
             self.assertEqual(self.step(t+10), (0, 0, 0))
 
@@ -102,11 +104,16 @@ class OpsRotationTests(unittest.TestCase):
             elif failure == 'ready':
                 result = self.step(20, ready=0)
             else:
-                for t in range(20, 10011, 10):
-                    self.feed(packet(), t); result = self.step(t)
+                self.assertEqual(self.goal.timeout, 20000)
+                for t in range(20, 10 + self.goal.timeout, 10):
+                    self.feed(packet(), t)
+                    self.assertGreater(self.step(t)[2], 0)
+                deadline = 10 + self.goal.timeout
+                self.feed(packet(), deadline)
+                result = self.step(deadline)
             self.assertEqual(result, (0, 0, 0))
             self.assertEqual(self.debug.state, expected)
-            for t in (10020, 10030):
+            for t in (20020, 20030):
                 self.feed(packet(), t)
                 self.assertEqual(self.step(t), (0, 0, 0))
 

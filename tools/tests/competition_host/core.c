@@ -19,15 +19,16 @@ static void complete(mission_request_t q,const char *code) {
 static void init(void) {mission_init(&m,tick);mission_ready(&m,tick);}
 static void whole(const char *code) {
     mission_request_t q,unused;float x=0,y=0,yaw=g_competition_config.chassis_yaw_deg;
+    static const float turn_yaw[]={90,270,180,90,270,180,0};
     unsigned surveys=0,checks=0;
     unsigned raw=0,cp[2]={0},ck[2]={0},flat=0,stack=0,qr=0,navs=0,turns=0;
     FILE *f=fopen(".local/competition-sequence.csv","w");assert(f);
-    fprintf(f,"request,batch,item,phase,kind,action,slot,color,x_m,y_m,picks,places\n");
+    fprintf(f,"request,batch,item,phase,kind,action,slot,color,x_m,y_m,yaw_deg,picks,places\n");
     init();
     for(unsigned n=0;n<224;n++) {
         if(!mission_next(&m,++tick,&q)) {assert(m.state==M_COMPLETE);break;}
         assert(!mission_next(&m,tick,&unused)); /* exactly one outstanding */
-        if(q.kind==MC_QR) {qr++;assert(qr==1);}
+        if(q.kind==MC_QR) {qr++;assert(qr==1 && yaw==0);}
         if(q.kind==MC_NAV) {
             assert(m.arm_stowed && m.hand.known && !m.hand.color);
             assert(fabsf(x-q.x)<.0001f || fabsf(y-q.y)<.0001f);x=q.x;y=q.y;navs++;
@@ -36,6 +37,7 @@ static void whole(const char *code) {
         if(q.kind==MC_TURN) {
             assert(m.arm_stowed && !m.hand.color);
             assert(fabsf(x+1.05f)<.0001f && fabsf(y-1.05f)<.0001f);
+            assert(turns<sizeof(turn_yaw)/sizeof(turn_yaw[0]) && q.yaw_deg==turn_yaw[turns]);
             yaw=q.yaw_deg;turns++;
         }
         if(q.kind==MC_OBSERVE) {
@@ -68,7 +70,7 @@ static void whole(const char *code) {
         unsigned pc=m.pc;mission_accept(&m,&wrong,tick);assert(m.pc==pc && m.awaiting);
         complete(q,code);assert(m.state==M_RUNNING && m.pc==pc+1);
         unsigned picks=m.picks,places=m.places;complete(q,code);assert(m.pc==pc+1 && m.picks==picks && m.places==places);
-        fprintf(f,"%lu,%u,%u,%u,%u,%u,%u,%u,%.3f,%.3f,%u,%u\n",(unsigned long)q.id,q.batch+1,q.item+1,q.phase,q.kind,q.action,q.slot+1,q.color,q.x,q.y,m.picks,m.places);
+        fprintf(f,"%lu,%u,%u,%u,%u,%u,%u,%u,%.3f,%.3f,%.1f,%u,%u\n",(unsigned long)q.id,q.batch+1,q.item+1,q.phase,q.kind,q.action,q.slot+1,q.color,q.x,q.y,yaw,m.picks,m.places);
     }
     fclose(f);
     assert(surveys==4 && checks==12);
@@ -77,7 +79,7 @@ static void whole(const char *code) {
     for(unsigned i=0;i<3;i++) assert(m.bottom[i].known && m.top[i].known && m.bottom[i].color==m.top[i].color && !m.car[i].color && !m.c[i].color);
     assert(m.log_count<MISSION_LOG_SIZE);
     for(unsigned i=0;i<m.log_count;i++) assert(!m.log[i].material);
-    if(g_competition_config.raw_yaw_deg!=g_competition_config.chassis_yaw_deg) assert(turns==7);
+    assert(yaw==0 && turns==(g_competition_config.raw_yaw_deg==0?0U:7U));
     printf("whole %s: %u requests, %u legs, %u J turns, P12/D12 PASS\n",code,m.length,navs,turns);
 }
 static mission_request_t advance_to(uint8_t action,uint8_t batch) {

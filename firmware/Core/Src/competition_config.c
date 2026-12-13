@@ -31,7 +31,7 @@ const competition_config_t g_competition_config={
     .raw_wait_ms=30000U, /* local alignment watchdog */
     .work_speed_mps=.05f,
     .origin_x=0, .origin_y=0, .field_yaw_deg=0, .chassis_yaw_deg=0,
-    .raw_yaw_deg=0,.c_yaw_deg=0,.t_yaw_deg=0, /* UNTAUGHT; J-only transitions */
+    .raw_yaw_deg=90,.c_yaw_deg=270,.t_yaw_deg=180, /* absolute OPS headings, turn at J */
     .start_tolerance_m=.02f, .start_yaw_tolerance_deg=2.0f,
     .body_front_m=.140f,.body_back_m=.140f,.body_left_m=.125f,.body_right_m=.125f, /* OPS at centre */
     .home_half_x_m=.15f,.home_half_y_m=.15f,
