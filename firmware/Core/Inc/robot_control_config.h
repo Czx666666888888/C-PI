@@ -1,7 +1,7 @@
 /* 实际编译参数见下方宏定义；运行调用参数及默认值在对应.c文件顶部。 */
 #ifndef ROBOT_CONTROL_CONFIG_H
 #define ROBOT_CONTROL_CONFIG_H
-/* KEY default: sequential XY. Set to 1 for standalone ID6 only.
+/* KEY default: simultaneous chassis XY. Set to 1 for standalone ID6 only.
  * Competition, when explicitly enabled, takes priority over every test. */
 #ifndef CPI_ID6_POSITION_TEST
 #define CPI_ID6_POSITION_TEST 0
@@ -15,10 +15,15 @@
 #ifndef CPI_PI_UART6_ENABLE
 #define CPI_PI_UART6_ENABLE 1
 #endif
-/* Restored with CPI_ID6_POSITION_TEST=0: visual X(chassis+OPS) and Y(ID6), 6020 holds 210deg. */
+/* KEY: camera held at 210 degrees. Both axes use chassis by default. */
 #ifndef CPI_VISUAL_XY_TEST
 #define CPI_VISUAL_XY_TEST 1
 #endif
+#ifndef CPI_KEY_CHASSIS_XY
+#define CPI_KEY_CHASSIS_XY 1
+#endif
+#define CPI_KEY_CHASSIS_DY_SIGN (+1) /* +dy -> left, mounting UNVERIFIED */
+#define CPI_KEY_CHASSIS_Y_MAX_MPS 0.04f
 #define CPI_VISUAL_XY_TASK 2U /* Pi BLOCK; 3=RING */
 #define CPI_KEY_XY_ID6_SIGN (-1) /* KEY XY only: -1 reverses dy to motor direction, +1 restores it. */
 #if CPI_KEY_XY_ID6_SIGN != 1 && CPI_KEY_XY_ID6_SIGN != -1

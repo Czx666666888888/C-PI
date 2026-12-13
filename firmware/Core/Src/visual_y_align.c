@@ -173,6 +173,8 @@ uint8_t visual_y_align_is_ready(void) { return ready; }
 uint32_t visual_y_align_stop(void) { return submit(2U); }
 void visual_y_align_init(void) {
     ready=1U;owned=0U;origin_set=0U;motor_enabled=0U;prepare_started=prepare_fault=prepare_holding=prepare_settling=0U;
+    gimbal_can_errors=g_6020_tx_drop_count;can_errors=g_chassis_can_tx_drop_count;
+    g_visual_y.hold_ready=0U;
     g_visual_y.hold_owned=0U;g_visual_y.state=VISUAL_Y_IDLE;
     g_visual_y.ack_id=g_visual_y_command.request_id; /* discard pre-KEY requests */
 }
@@ -203,6 +205,15 @@ uint8_t visual_y_align_prepare_hold(int16_t *voltage) {
     } else prepare_settling=0U;
     *voltage=gimbal_update(gm.rotor_angle,gm.rotor_speed);
     return 1U;
+}
+/* Task06 in chassis-only KEY mode never enters the ID6 command processor. */
+uint8_t visual_y_chassis_hold(int16_t *voltage) {
+    uint8_t status=visual_y_align_prepare_hold(voltage);
+    if(gimbal_can_errors!=g_6020_tx_drop_count || can_errors!=g_chassis_can_tx_drop_count)
+        status=4U;
+    g_visual_y.hold_ready=(uint8_t)(status==1U && prepare_holding);
+    g_visual_y.service_tick=HAL_GetTick();
+    return status;
 }
 void visual_y_align_release(void) {
     if(owned) { finish(VISUAL_Y_STOPPED); gimbal_stop(); }

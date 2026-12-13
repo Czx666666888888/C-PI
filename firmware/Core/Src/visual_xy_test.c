@@ -15,6 +15,9 @@ static pi_target_t binding;
 static uint32_t loss_at, last_publication, bound_rx_errors;
 static uint8_t enabled,xy_task;
 static uint32_t runtime_id;
+static uint8_t chassis_xy(void) {
+    return CPI_VISUAL_XY_TEST && CPI_KEY_CHASSIS_XY && !g_visual_xy.runtime_request;
+}
 static uint8_t running(void) {
     return (uint8_t)(g_visual_xy.state==VISUAL_XY_WAIT_HOLD || g_visual_xy.state==VISUAL_XY_RUNNING);
 }
@@ -26,7 +29,7 @@ static void latch_pi_fault(visual_xy_pi_fault_t fault, const pi_task_info_t *tas
 }
 uint8_t visual_xy_test_format_pi_fault(char rows[4][22]) {
     uint8_t fault=g_visual_xy.pi_fault;
-    if(g_visual_xy.state==VISUAL_XY_FAULT &&
+    if(!chassis_xy() && g_visual_xy.state==VISUAL_XY_FAULT &&
        (g_visual_xy.reason==100U+VISUAL_Y_MOTOR_LOST || g_visual_xy.reason==100U+VISUAL_Y_CAN_ERROR)) {
         snprintf(rows[0],22,"Q:%lu/%lu %lums",(unsigned long)g_visual_y.polls,
                  (unsigned long)g_visual_y.vel_polls,(unsigned long)g_visual_y.elapsed_ms);
@@ -63,7 +66,7 @@ static void finish(visual_xy_state_t state, uint32_t reason) {
     g_visual_y_supervised=0U;
     ops_nav_visual_supervise(0U,0U);
     (void)ops_nav_stop();
-    (void)visual_y_align_stop();
+    if(!chassis_xy()) (void)visual_y_align_stop();
     g_visual_xy.reason=reason;g_visual_xy.state=(uint32_t)state;
 }
 void visual_xy_test_init(uint32_t now) {
@@ -98,7 +101,7 @@ void visual_xy_runtime_cancel(void) {
     enabled=0U;
 }
 uint8_t visual_xy_test_y_permitted(uint32_t now) {
-    return (uint8_t)(enabled && running() &&
+    return (uint8_t)(!chassis_xy() && enabled && running() &&
       (uint32_t)(now-g_visual_xy.service_tick)<CPI_VISUAL_XY_SERVICE_TIMEOUT_MS);
 }
 uint8_t visual_xy_test_drive_permitted(uint32_t now) {
@@ -160,7 +163,7 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
       ((task.state==PI_TASK_ACTIVE && task.active_task==xy_task)?2U:0U) |
       (target.valid?4U:0U) | (chassis_ready?8U:0U) | (g_ops_pose.valid?16U:0U) |
       (gm6020_get_feedback(0,0)?32U:0U) | (visual_y_align_is_ready()?64U:0U);
-    if(g_visual_xy.hold_fault) { finish(VISUAL_XY_FAULT,g_visual_xy.hold_fault==3U?109U:107U);return; }
+    if(g_visual_xy.hold_fault) { finish(VISUAL_XY_FAULT,g_visual_xy.hold_fault==4U?111U:g_visual_xy.hold_fault==3U?109U:107U);return; }
     g_visual_xy.elapsed_ms=(uint32_t)(now-(active?started:armed_at));
     if(!active) {
         if(g_visual_xy.elapsed_ms>=CPI_VISUAL_XY_ARM_TIMEOUT_MS) { finish(VISUAL_XY_TIMEOUT,1U);return; }
@@ -194,8 +197,10 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
         bound_rx_errors=g_pi_rx_errors;
         g_visual_y_expected_color=binding.color;
         g_visual_y_supervised=(uint8_t)(CPI_VISUAL_XY_TEST && !g_visual_xy.runtime_request);
-        g_visual_xy.y_request=visual_y_align_start_continuous();
-        if(!g_visual_xy.y_request) { finish(VISUAL_XY_FAULT,6U);return; }
+        if(!chassis_xy()) {
+            g_visual_xy.y_request=visual_y_align_start_continuous();
+            if(!g_visual_xy.y_request) { finish(VISUAL_XY_FAULT,6U);return; }
+        }
         g_visual_xy.state=VISUAL_XY_WAIT_HOLD;return;
     }
     if(!chassis_ready || !g_ops_pose.valid) { finish(VISUAL_XY_FAULT,7U);return; }
@@ -219,10 +224,12 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
     if(g_visual_xy.runtime_request && g_visual_xy.elapsed_ms>=CPI_VISUAL_Y_TIMEOUT_MS) {
         finish(VISUAL_XY_TIMEOUT,9U);return;
     }
-    if(g_visual_y_command.request_id!=g_visual_xy.y_request) { finish(VISUAL_XY_STOPPED,10U);return; }
-    if(g_visual_y.ack_id!=g_visual_xy.y_request) return;
-    if(g_visual_y.state!=VISUAL_Y_WAIT_HOLD && g_visual_y.state!=VISUAL_Y_ALIGNING &&
-       g_visual_y.state!=VISUAL_Y_REACHED) { finish(VISUAL_XY_FAULT,100U+g_visual_y.state);return; }
+    if(!chassis_xy()) {
+        if(g_visual_y_command.request_id!=g_visual_xy.y_request) { finish(VISUAL_XY_STOPPED,10U);return; }
+        if(g_visual_y.ack_id!=g_visual_xy.y_request) return;
+        if(g_visual_y.state!=VISUAL_Y_WAIT_HOLD && g_visual_y.state!=VISUAL_Y_ALIGNING &&
+           g_visual_y.state!=VISUAL_Y_REACHED) { finish(VISUAL_XY_FAULT,100U+g_visual_y.state);return; }
+    }
     if((uint32_t)(now-g_visual_y.service_tick)>=CPI_VISUAL_XY_SERVICE_TIMEOUT_MS) {
         finish(VISUAL_XY_FAULT,11U);return;
     }
@@ -237,6 +244,11 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
     if(g_ops_nav.ack_id!=g_visual_xy.x_request) return;
     if(g_ops_nav.state!=OPS_NAV_RUNNING && g_ops_nav.state!=OPS_NAV_HOLDING) {
         finish(VISUAL_XY_FAULT,200U+g_ops_nav.state);return;
+    }
+    if(chassis_xy()) {
+        g_visual_xy.aligned=(uint8_t)(!g_visual_xy.loss && g_visual_y.hold_ready &&
+                                      g_ops_nav.state==OPS_NAV_HOLDING);
+        return;
     }
     /* Task04 polls again after ops_nav_step, before publishing chassis output.
      * On loss of X hold, Task06 must first stop Y and report standstill. */

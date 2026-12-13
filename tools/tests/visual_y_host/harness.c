@@ -54,6 +54,9 @@ int HAL_CAN_AddTxMessage(CAN_HandleTypeDef *c,CAN_TxHeaderTypeDef *h,uint8_t *d,
  if(h->IDE==CAN_ID_STD) { assert(h->StdId==0x1ff);gm_voltage=(int16_t)((d[6]<<8)|d[7]);return HAL_OK; }
  assert(suspended && !host_primask);
 #ifdef REAL_XY
+#if CPI_KEY_CHASSIS_XY
+ assert(!"Unexpected extended CAN command in chassis XY");
+#endif
  if(d[0]==0xFD) {
    assert(g_visual_y_supervised && h->DLC==8 && tick!=query_tick);
    if(h->ExtId==0x600) {

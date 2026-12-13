@@ -21,7 +21,7 @@ typedef struct {
  * command=3: debugger/resume goal, wait <=2 s for 200 ms fresh pose stream.
  * command=4: immediate relative body move; command=5: debugger relative move.
  * command=7: relative yaw only, lock starting XY throughout rotation.
- * command=8: explicit visual X alignment, OPS lateral/yaw hold; use API below.
+ * command=8: visual alignment, KEY can use dy instead of OPS lateral hold; use API below.
  * Relative commands use forward_m/left_m/delta_yaw_deg, captured ONCE at start.
  * No automatic boot motion; only a NEW request_id authorizes a goal.
  * Axes at software origin: +X forward, +Y right; yaw CCW positive.

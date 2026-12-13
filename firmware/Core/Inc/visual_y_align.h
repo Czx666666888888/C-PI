@@ -51,6 +51,7 @@ extern volatile uint32_t g_visual_y_trigger, g_visual_y_request_id; /* 1=start, 
 void visual_y_align_init(void);
 /* Task06 only: hold 210deg while XY waits for Pi/OPS. 0=waiting feedback,
  * 1=healthy hold, 2=latched feedback fault, 3=arrival/correction timeout; never rearms after a gap. */
+uint8_t visual_y_chassis_hold(int16_t *voltage);
 uint8_t visual_y_align_prepare_hold(int16_t *voltage);
 uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage);
 void visual_y_align_release(void);

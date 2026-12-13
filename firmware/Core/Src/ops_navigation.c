@@ -62,6 +62,7 @@
 /* ===== 参数区结束；以下为接口依赖和实现 ===== */
 
 #include "ops_navigation.h"
+#include "robot_control_config.h"
 #include "pi_link.h"
 #include "stm32f4xx.h"
 #include "FreeRTOS.h"
@@ -486,13 +487,14 @@ void ops_nav_step(uint32_t now, uint8_t ready, float *vx, float *vy, float *wz) 
     if(goal.command==8U) {
         pi_target_t target;
         float lateral, side_speed, forward, start_s, start_c;
+        uint8_t chassis_xy=CPI_VISUAL_XY_TEST && CPI_KEY_CHASSIS_XY &&
+                           goal.hold_position && supervised_request==goal.request_id;
         pi_link_get_alignment_target(&target, goal.hold_position && supervised_request==goal.request_id);
         /* Only the KEY XY coordinator supervises this exact continuous request. */
         if(!(goal.hold_position && supervised_request==goal.request_id) &&
            (uint32_t)(now-goal_at)>=goal.timeout_ms) { stop(OPS_NAV_GOAL_TIMEOUT); goto done; }
         if(goal.hold_position && supervised_request==goal.request_id && pi_link_heartbeat_online() &&
            (visual_paused || !target.valid || target.color!=visual_binding.color)) {
-            /* Zero output. Require a new stable X interval before reopening Y. */
             settling=0U;g_ops_nav.state=OPS_NAV_RUNNING;goto done;
         }
         if(!pi_link_heartbeat_online() || !target.valid || target.source_type!=7U ||
@@ -506,7 +508,8 @@ void ops_nav_step(uint32_t now, uint8_t ready, float *vx, float *vy, float *wz) 
         ea=wrap(goal.yaw_deg*(PI_F/180.0f)-g_ops_pose.yaw_rad);
         g_ops_nav.error_x_m=ex; g_ops_nav.error_y_m=ey;
         g_ops_nav.error_yaw_deg=ea*(180.0f/PI_F);
-        if(abs(target.dx)<NAV_VISUAL_LIMIT_PX && fabsf(lateral)<=POSITION_TOLERANCE_M &&
+        if(abs(target.dx)<NAV_VISUAL_LIMIT_PX &&
+           (chassis_xy ? abs(target.dy)<NAV_VISUAL_LIMIT_PX : fabsf(lateral)<=POSITION_TOLERANCE_M) &&
            fabsf(ea)<=NAV_YAW_TOLERANCE_DEG*(PI_F/180.0f)) {
             if(!settling) { settling=1U; settle_at=now; settle_frame=g_ops_pose.frames; }
             if((uint32_t)(now-settle_at)>=NAV_STABLE_MS && g_ops_pose.frames-settle_frame>=NAV_STABLE_FRAMES) {
@@ -520,11 +523,15 @@ void ops_nav_step(uint32_t now, uint8_t ready, float *vx, float *vy, float *wz) 
         *wz=limit(NAV_YAW_KP*ea,goal.max_wz_radps);
         if(fabsf(ea)>NAV_TRANSLATION_YAW_LIMIT_DEG*(PI_F/180.0f)) goto done;
         forward=abs(target.dx)<NAV_VISUAL_LIMIT_PX?0.0f:limit(NAV_VISUAL_KP*target.dx,goal.max_speed_mps);
-        side_speed=fabsf(lateral)<=POSITION_TOLERANCE_M?0.0f:limit(NAV_POSITION_KP*lateral,goal.max_speed_mps);
-        if(side_speed!=0.0f && fabsf(side_speed)<MIN_TRANSLATION_MPS)
-            side_speed=side_speed>0.0f?MIN_TRANSLATION_MPS:-MIN_TRANSLATION_MPS;
-        /* Hold the OPS line perpendicular to the latched heading. Image X is
-         * the package's camera-dependent forward error, never OPS world X. */
+        if(chassis_xy) {
+            /* KEY: both errors refer to the gripper. OPS holds heading only. */
+            side_speed=abs(target.dy)<NAV_VISUAL_LIMIT_PX?0.0f:limit(
+                CPI_KEY_CHASSIS_DY_SIGN*NAV_VISUAL_KP*target.dy,CPI_KEY_CHASSIS_Y_MAX_MPS);
+        } else {
+            side_speed=fabsf(lateral)<=POSITION_TOLERANCE_M?0.0f:limit(NAV_POSITION_KP*lateral,goal.max_speed_mps);
+            if(side_speed!=0.0f && fabsf(side_speed)<MIN_TRANSLATION_MPS)
+                side_speed=side_speed>0.0f?MIN_TRANSLATION_MPS:-MIN_TRANSLATION_MPS;
+        }
         s=sinf(ea); c=cosf(ea);
         *vx=c*forward-s*side_speed; *vy=s*forward+c*side_speed;
         speed=sqrtf((*vx)*(*vx)+(*vy)*(*vy));

@@ -394,8 +394,10 @@ void StartDefaultTask(void const * argument)
       }
       snprintf(pi_rows[3], 22, "XY:%lu %s E:%lu", (unsigned long)g_visual_xy.state,
                g_visual_xy.loss && (g_visual_xy.state==VISUAL_XY_WAIT_HOLD || g_visual_xy.state==VISUAL_XY_RUNNING) ? "WAIT" :
+               g_visual_xy.state==VISUAL_XY_WAIT_HOLD ? "210" :
                g_visual_xy.state==VISUAL_XY_RUNNING ?
-                 (!g_visual_y.hold_ready ? "210" : g_visual_xy.aligned ? "HOLD" : g_visual_y_motion_gate ? "Y" :
+                 (!g_visual_y.hold_ready ? "210" : g_visual_xy.aligned ? "HOLD" :
+                  CPI_KEY_CHASSIS_XY ? "XY" : g_visual_y_motion_gate ? "Y" :
                   g_visual_y.y_busy ? "STOP Y" : "X") :
                g_visual_xy.state==VISUAL_XY_REACHED ? "DONE" : "-",
                (unsigned long)g_visual_xy.reason);
@@ -405,6 +407,13 @@ void StartDefaultTask(void const * argument)
 #endif
       for (i = 4U; i < 8U; ++i) pi_rows[i][0] = '\0';
 #if CPI_VISUAL_Y_ALIGN_ENABLE
+#if CPI_VISUAL_XY_TEST && CPI_KEY_CHASSIS_XY
+      snprintf(pi_rows[4],22,"dx:%+d dy:%+d",(int)g_visual_xy.dx,(int)g_visual_xy.dy);
+      snprintf(pi_rows[5],22,"VX:%+.0f VY:%+.0f mm/s",(double)(1000.0f*g_ops_nav.vx_forward_mps),
+               (double)(1000.0f*g_ops_nav.vy_left_mps));
+      snprintf(pi_rows[6],22,"OPS:%u GM:%u",(unsigned)g_ops_pose.valid,(unsigned)g_visual_y.hold_ready);
+      snprintf(pi_rows[7],22,"BASE XY %lu ms",(unsigned long)g_visual_xy.elapsed_ms);
+#else
       if (g_visual_y.state != VISUAL_Y_IDLE) {
 #if CPI_VISUAL_XY_TEST
         snprintf(pi_rows[4],22,"dx:%+d dy:%+d",(int)g_visual_xy.dx,(int)g_visual_xy.dy);
@@ -429,6 +438,7 @@ void StartDefaultTask(void const * argument)
         snprintf(pi_rows[7], 22, "Y TIME:%lu ms", (unsigned long)g_visual_y.elapsed_ms);
 #endif
       }
+#endif
 #endif
 #if CPI_VISUAL_XY_TEST
       if (g_visual_xy.state == VISUAL_XY_WAIT_LINK ||
@@ -1007,6 +1017,11 @@ void StartTask06(void const * argument)
   g_tower_mode_active = 0U;
   for (;;)
   {
+#if CPI_KEY_CHASSIS_XY
+    int16_t visual_voltage = 0;
+    uint8_t hold_status = visual_y_chassis_hold(&visual_voltage);
+    if (hold_status >= 2U) g_visual_xy.hold_fault = hold_status;
+#else
     int16_t visual_voltage = 0, prepared_voltage = 0;
     uint8_t visual_owned, hold_status = 0U;
     if (!g_visual_y.hold_owned) hold_status = visual_y_align_prepare_hold(&prepared_voltage);
@@ -1014,6 +1029,7 @@ void StartTask06(void const * argument)
     visual_owned = visual_y_align_step(HAL_GetTick(),
       (uint8_t)(visual_xy_test_y_permitted(HAL_GetTick()) && !g_visual_xy.hold_fault), &visual_voltage);
     if (!visual_owned) visual_voltage = prepared_voltage;
+#endif
     g_6020_voltage_cmd = visual_voltage;
     set_GM6020_motor_voltage(&hcan1, visual_voltage);
     osDelay(TASK_TOWER_PERIOD_MS);

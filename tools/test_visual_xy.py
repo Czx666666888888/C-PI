@@ -16,6 +16,13 @@ sources += [root / 'firmware/Core/Src' / f for f in ('pi_link.c','ops_navigation
 sources += [root / 'firmware/Lib' / n / 'Src' / f for n,f in (('6020','bsp_can.c'),('6020_pid','6020_pid.c'),('chassis_can','chassis_can.c'),('X_V2','X_V2.c'))]
 cmd = [gcc, '-DCPI_PI_UART6_ENABLE=0','-include','main.h','-std=c99','-Wall','-Wextra','-Wno-unused-function','-Wno-unused-parameter','-Wno-old-style-declaration']
 for p in includes:cmd+=['-I',str(p)]
+exe = out / 'chassis_xy.exe'
+subprocess.run(cmd+list(map(str,sources))+['-lm','-o',str(exe)],check=True)
+base_cases=('hold_first','wait_hold','arm_timeout','chassis_xy','base_can_loss','base_pause','gimbal_loss','ops_loss','usb_loss','stop','target_loss','color',
+            'wait_disconnect','wait_ops_loss','crc','sequence','age','y_watchdog')
+for case in base_cases:
+    subprocess.run([str(exe),case],check=True)
+cmd+=['-DCPI_KEY_CHASSIS_XY=0']
 exe = out / 'visual_xy.exe'
 subprocess.run(cmd+list(map(str,sources))+['-lm','-o',str(exe)],check=True)
 cases = ('late_start','no_motion','flat_dy','wrong_way','overshoot','step_wait','step_stall','step_limit','step_cancel','id6_ack','recover_x','recover_y','wait_disconnect','wait_ops_loss','wait_wrap','wait_hold','prior_disconnect','pending_disconnect','hold_first','y_loss','limited_goal','selection','ring_order','ring_station','stack_station','runtime_repeat','pi_reject1','pi_reject2','pi_ack_timeout','pi_disconnect','pi_heartbeat_loss',
@@ -32,4 +39,4 @@ for gm,straight in ((0,0),(0,1),(1,0),(1,1)):
                       '-DCPI_VISUAL_XY_TEST=1',f'-DCPI_GM6020_POSITION_TEST={gm}',f'-DCPI_CHASSIS_STRAIGHT_TEST={straight}','-'],
                      input='#include "robot_control_config.h"\n'+selection,text=True,capture_output=True,check=True)
     assert 'ops_nav_test_route()' not in p.stdout and 'chassis_forward_for(' not in p.stdout
-print(f'PASS: {len(cases)} combined scenarios + 4 boot combinations; hardware UNVERIFIED')
+print(f'PASS: {len(base_cases)} chassis + {len(cases)} combined scenarios + 4 boot combinations; hardware UNVERIFIED')
