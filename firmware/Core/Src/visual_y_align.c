@@ -29,6 +29,9 @@ static volatile uint32_t velocity_tick,velocity_epoch;
 static volatile uint32_t rx6, vel6;
 static volatile uint32_t raw35;
 static volatile uint32_t enable_replies, velocity_replies;
+static volatile uint8_t flags_seen, drive_flags;
+static volatile uint32_t flags_tick;
+static uint32_t flags_query_at;
 static volatile uint8_t enable_status, velocity_status;
 static uint32_t raw35_base;
 static uint8_t poll_velocity;
@@ -58,6 +61,10 @@ void visual_y_align_can_feedback(CAN_HandleTypeDef *can, const CAN_RxHeaderTypeD
         if(d[0]==0xF3U) { enable_status=d[1];enable_replies++; }
         if(d[0]==0xF6U) { velocity_status=d[1];velocity_replies++; }
         if(d[1]!=2U) motor_error_count++;
+        return;
+    }
+    if(h->DLC==3U && d[0]==0x3AU && d[2]==0x6BU) {
+        drive_flags=d[1];flags_tick=HAL_GetTick();flags_seen=1U;
         return;
     }
     if(h->DLC && d[0]==0x35U) {
@@ -94,6 +101,9 @@ static uint8_t motor_snapshot(float *pos, uint32_t *epoch, uint32_t *frames, spe
     if(owned && active()) {
         g_visual_y.rx6=rx6-rx_base;
         g_visual_y.raw35=raw35-raw35_base;
+        g_visual_y.flags_seen=flags_seen;
+        g_visual_y.flags_tick=flags_tick;
+        g_visual_y.drive_flags=drive_flags;
         g_visual_y.enable_replies=enable_replies;
         g_visual_y.velocity_replies=velocity_replies;
         g_visual_y.enable_status=enable_status;
@@ -262,6 +272,8 @@ uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage)
                     __disable_irq();
                     rx_base=rx6;pos_base=position_frames;vel_base=vel6;
                     raw35_base=raw35;
+                    flags_seen=g_visual_y.flags_seen=0U;
+                    flags_query_at=now;g_visual_y.flags_queries=0U;
                     enable_replies=velocity_replies=0U;
                     g_visual_y.enable_replies=g_visual_y.velocity_replies=0U;
                     bad_base=g_visual_y.position_errors+motor_error_count;
@@ -306,14 +318,22 @@ uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage)
        (uint32_t)(now-poll_at)>=(continuous ? CPI_VISUAL_Y_POLL_MS/2U : CPI_VISUAL_Y_POLL_MS)) {
         poll_at=now;
         vTaskSuspendAll();
-        if(poll_velocity) {
-            g_visual_y.vel_polls++;
-            X_V2_Read_Sys_Params(6U,S_VEL);
+        /* One read per slot. For a stationary KEY drive, interleave a read-only
+         * status query without skipping either pending feedback request. */
+        if(continuous && g_visual_y_supervised && motor_valid && motor_enabled &&
+           g_visual_y.motor_rpm!=0.0f && speed.rpm==0.0f && now-flags_query_at>=500U) {
+            flags_query_at=now;g_visual_y.flags_queries++;
+            X_V2_Read_Sys_Params(6U,S_FLAG);
         } else {
-            g_visual_y.polls++;
-            X_V2_Read_Sys_Params(6U,S_CPOS);
+            if(poll_velocity) {
+                g_visual_y.vel_polls++;
+                X_V2_Read_Sys_Params(6U,S_VEL);
+            } else {
+                g_visual_y.polls++;
+                X_V2_Read_Sys_Params(6U,S_CPOS);
+            }
+            if(continuous) poll_velocity^=1U;
         }
-        if(continuous) poll_velocity^=1U;
         (void)xTaskResumeAll();
     }
     if(motor_valid) {

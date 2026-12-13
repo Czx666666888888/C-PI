@@ -25,6 +25,8 @@ typedef struct {
     uint32_t polls, rx6, pos6, vel6, bad6, pos_age_ms, vel_age_ms;
     uint32_t vel_polls, raw35;
     uint32_t enable_replies, velocity_replies;
+    uint32_t flags_queries, flags_tick;
+    uint8_t flags_seen, drive_flags;
     uint8_t enable_status, velocity_status; /* Last F3/F6 payload, not actual enable/speed. */
 } visual_y_debug_t;
 extern volatile visual_y_command_t g_visual_y_command;

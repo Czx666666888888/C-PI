@@ -354,7 +354,13 @@ int main(int argc,char **argv) {
   for(unsigned i=0;i<80;i++)cycle(2,-49,1);
   assert(motor_signed_rpm10==98 && !g_visual_y.enable_replies && !g_visual_y.velocity_replies);
   visual_y_align_can_feedback(&hcan1,&h,d);
-  d[0]=0xF6;d[2]=0;
+  assert(g_visual_y.flags_queries && !g_visual_y.flags_seen);
+  d[0]=0x3A;d[1]=13;d[2]=0;
+  visual_y_align_can_feedback(&hcan1,&h,d);cycle(2,-49,1);
+  assert(!g_visual_y.flags_seen);
+  d[2]=0x6b;visual_y_align_can_feedback(&hcan1,&h,d);cycle(2,-49,1);
+  assert(g_visual_y.flags_seen && g_visual_y.drive_flags==13 && g_visual_y.flags_tick==tick-10);
+  d[0]=0xF6;d[1]=2;d[2]=0;
   visual_y_align_can_feedback(&hcan1,&h,d);
   d[2]=0x6b;h.ExtId=0x500;visual_y_align_can_feedback(&hcan1,&h,d);
   h.ExtId=0x600;visual_y_align_can_feedback(&hcan1,&h,d);

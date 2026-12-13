@@ -379,10 +379,18 @@ void StartDefaultTask(void const * argument)
       snprintf(pi_rows[2], 22, "RX:%lu", (unsigned long)g_ops_nav.rx_errors);
       if(!g_ops_nav.rx_errors && g_visual_y.state!=VISUAL_Y_IDLE) {
         char en[3]="--", vel[3]="--";
-        if(g_visual_y.enable_replies) snprintf(en,sizeof(en),"%02X",(unsigned)g_visual_y.enable_status);
-        if(g_visual_y.velocity_replies) snprintf(vel,sizeof(vel),"%02X",(unsigned)g_visual_y.velocity_status);
-        snprintf(pi_rows[2],22,"RX:0 F3:%s F6:%s %04lu",en,vel,
-                 (unsigned long)(g_visual_y.velocity_replies%10000U));
+        if(g_visual_y.flags_queries && g_visual_y.motor_rpm!=0.0f && g_visual_y.feedback_rpm==0.0f) {
+          uint8_t flags=g_visual_y.drive_flags;
+          if(g_visual_y.flags_seen && HAL_GetTick()-g_visual_y.flags_tick<750U)
+            snprintf(pi_rows[2],22,"3A:%02X EN:%u ST:%u P:%u",(unsigned)flags,
+                     (unsigned)(flags&1U),(unsigned)((flags>>2)&1U),(unsigned)((flags>>3)&1U));
+          else snprintf(pi_rows[2],22,"3A:-- Q:%lu",(unsigned long)g_visual_y.flags_queries);
+        } else {
+          if(g_visual_y.enable_replies) snprintf(en,sizeof(en),"%02X",(unsigned)g_visual_y.enable_status);
+          if(g_visual_y.velocity_replies) snprintf(vel,sizeof(vel),"%02X",(unsigned)g_visual_y.velocity_status);
+          snprintf(pi_rows[2],22,"RX:0 F3:%s F6:%s %04lu",en,vel,
+                   (unsigned long)(g_visual_y.velocity_replies%10000U));
+        }
       }
       snprintf(pi_rows[3], 22, "XY:%lu %s E:%lu", (unsigned long)g_visual_xy.state,
                g_visual_xy.loss && (g_visual_xy.state==VISUAL_XY_WAIT_HOLD || g_visual_xy.state==VISUAL_XY_RUNNING) ? "WAIT" :
