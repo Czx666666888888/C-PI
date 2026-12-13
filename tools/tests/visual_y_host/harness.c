@@ -30,6 +30,10 @@ volatile ops_nav_debug_t g_ops_nav;
 static pi_target_t target={.valid=1,.source_type=7,.task=PI_TASK_BLOCK,.color=1,.task_generation=1,.dy=100};
 static uint8_t online=1,pending,auto_position=1,auto_gimbal=1;
 static int suspended, motor_signed_rpm10, speed_calls,stop_calls,read_calls;
+#ifdef REAL_XY
+static int step_calls, step_deci, pending_limit;
+static uint32_t query_tick;
+#endif
 static int16_t gm_voltage;
 static unsigned gm_raw=4779;
 static int32_t motor_pos;
@@ -48,7 +52,25 @@ uint32_t HAL_CAN_GetTxMailboxesFreeLevel(CAN_HandleTypeDef *c) {(void)c;return 3
 int HAL_CAN_AddTxMessage(CAN_HandleTypeDef *c,CAN_TxHeaderTypeDef *h,uint8_t *d,uint32_t *box) {
  (void)c;(void)box;
  if(h->IDE==CAN_ID_STD) { assert(h->StdId==0x1ff);gm_voltage=(int16_t)((d[6]<<8)|d[7]);return HAL_OK; }
- assert(h->ExtId==0x600 && suspended && !host_primask);
+ assert(suspended && !host_primask);
+#ifdef REAL_XY
+ if(d[0]==0xFD) {
+   assert(g_visual_y_supervised && h->DLC==8 && tick!=query_tick);
+   if(h->ExtId==0x600) {
+    assert(!pending_limit && d[1]<=1 && ((d[2]<<8)|d[3])==100 && ((d[4]<<8)|d[5])==100);
+    pending_limit=((d[6]<<8)|d[7])*(d[1]?-1:1);
+    assert(pending_limit && abs(pending_limit)<=200);
+   } else {
+    assert(h->ExtId==0x601 && pending_limit && !d[1] && !d[2] && !d[3]);
+    assert(d[4]>=30 && d[4]<=180 && d[5]==2 && d[6]==0 && d[7]==0x6b);
+    step_deci=d[4]*(pending_limit<0?-1:1);
+    motor_signed_rpm10=pending_limit;pending_limit=0;step_calls++;
+   }
+   return HAL_OK;
+ }
+ if(d[0]==0xF6) assert(!g_visual_y_supervised);
+#endif
+ assert(h->ExtId==0x600);
  if(d[0]==0xF6) {
    assert(h->DLC==8 && d[7]==0x6b && d[1]<=1 && ((d[2]<<8)|d[3])==100);
    motor_signed_rpm10=((d[4]<<8)|d[5])*(d[1]?-1:1);speed_calls++;
@@ -59,7 +81,7 @@ int HAL_CAN_AddTxMessage(CAN_HandleTypeDef *c,CAN_TxHeaderTypeDef *h,uint8_t *d,
 #ifdef REAL_XY
    static uint32_t last_query;
    if(read_calls) assert((uint32_t)(tick-last_query)>=10U);
-   last_query=tick;
+   query_tick=last_query=tick;
    if(d[0]==0x3A) assert(g_visual_y.flags_queries && g_visual_y_supervised);
    else assert(d[0]==(g_visual_y.polls>g_visual_y.vel_polls ? 0x36 : 0x35));
 #endif

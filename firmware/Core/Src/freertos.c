@@ -378,7 +378,7 @@ void StartDefaultTask(void const * argument)
       snprintf(pi_rows[0], 22, "FE:%lu GM:%s", (unsigned long)g_ops_nav.frame_errors, valid ? "OK" : "LOST");
       snprintf(pi_rows[2], 22, "RX:%lu", (unsigned long)g_ops_nav.rx_errors);
       if(!g_ops_nav.rx_errors && g_visual_y.state!=VISUAL_Y_IDLE) {
-        char en[3]="--", vel[3]="--";
+        char en[3]="--", fd[3]="--";
         if(g_visual_y.flags_queries && g_visual_y.motor_rpm!=0.0f && g_visual_y.feedback_rpm==0.0f) {
           uint8_t flags=g_visual_y.drive_flags;
           if(g_visual_y.flags_seen && HAL_GetTick()-g_visual_y.flags_tick<750U)
@@ -387,9 +387,9 @@ void StartDefaultTask(void const * argument)
           else snprintf(pi_rows[2],22,"3A:-- Q:%lu",(unsigned long)g_visual_y.flags_queries);
         } else {
           if(g_visual_y.enable_replies) snprintf(en,sizeof(en),"%02X",(unsigned)g_visual_y.enable_status);
-          if(g_visual_y.velocity_replies) snprintf(vel,sizeof(vel),"%02X",(unsigned)g_visual_y.velocity_status);
-          snprintf(pi_rows[2],22,"RX:0 F3:%s F6:%s %04lu",en,vel,
-                   (unsigned long)(g_visual_y.velocity_replies%10000U));
+          if(g_visual_y.position_replies) snprintf(fd,sizeof(fd),"%02X",(unsigned)g_visual_y.position_status);
+          snprintf(pi_rows[2],22,"RX:0 F3:%s FD:%s %04lu",en,fd,
+                   (unsigned long)(g_visual_y.step_commands%10000U));
         }
       }
       snprintf(pi_rows[3], 22, "XY:%lu %s E:%lu", (unsigned long)g_visual_xy.state,
@@ -410,10 +410,10 @@ void StartDefaultTask(void const * argument)
         snprintf(pi_rows[4],22,"dx:%+d dy:%+d",(int)g_visual_xy.dx,(int)g_visual_xy.dy);
         if(g_visual_y.feedback_seen &&
            (uint32_t)(HAL_GetTick()-g_visual_y.feedback_tick)<CPI_VISUAL_Y_MOTOR_TIMEOUT_MS)
-          snprintf(pi_rows[5],22,"CMD:%+.1f FB:%+.1f",(double)g_visual_y.motor_rpm,
+          snprintf(pi_rows[5],22,"STEP:%+.0f FB:%+.1f",(double)g_visual_y.step_deg,
                    (double)g_visual_y.feedback_rpm);
         else
-          snprintf(pi_rows[5],22,"CMD:%+.1f FB:--",(double)g_visual_y.motor_rpm);
+          snprintf(pi_rows[5],22,"STEP:%+.0f FB:--",(double)g_visual_y.step_deg);
         if(g_visual_y.zero_valid) {
           snprintf(pi_rows[6],22,"ZERO %+.1f deg",(double)g_visual_y.zero_deg);
           snprintf(pi_rows[7],22,"REL %+.1f deg",(double)g_visual_y.relative_deg);

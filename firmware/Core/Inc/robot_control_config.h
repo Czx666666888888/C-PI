@@ -24,6 +24,10 @@
 #if CPI_KEY_XY_ID6_SIGN != 1 && CPI_KEY_XY_ID6_SIGN != -1
 #error "CPI_KEY_XY_ID6_SIGN must be +1 or -1"
 #endif
+/* KEY only. Bounded motor degrees per fresh observation, not a distance calibration. */
+#define CPI_KEY_ID6_DEG_PER_PX 0.30f
+#define CPI_KEY_ID6_STEP_MAX_DEG 18.0f
+#define CPI_KEY_ID6_STEP_TIMEOUT_MS 1500U
 #define CPI_VISUAL_XY_ARM_TIMEOUT_MS 10000U
 #define CPI_VISUAL_XY_SERVICE_TIMEOUT_MS 50U
 #define CPI_VISUAL_XY_STREAM_GAP_MS 2000U /* No accepted localization packets, including empty ones. */

@@ -16,7 +16,7 @@ volatile visual_y_debug_t g_visual_y;
 volatile uint32_t g_visual_y_trigger, g_visual_y_request_id;
 volatile uint8_t g_visual_y_motion_gate;
 volatile uint8_t g_visual_y_supervised, g_visual_y_expected_color;
-static uint8_t continuous;
+static uint8_t continuous, key_position_mode;
 static int8_t id6_command_sign;
 static uint8_t prepare_started, prepare_fault, prepare_holding, prepare_settling;
 static uint32_t prepare_at, prepare_settle_at;
@@ -28,7 +28,13 @@ static volatile int32_t velocity_deci;
 static volatile uint32_t velocity_tick,velocity_epoch;
 static volatile uint32_t rx6, vel6;
 static volatile uint32_t raw35;
-static volatile uint32_t enable_replies, velocity_replies;
+static volatile uint32_t enable_replies, velocity_replies, position_replies;
+static volatile uint8_t position_status;
+static struct {
+    uint8_t reserve, settling, wait_frame;
+    uint32_t issued, stable_at, after;
+    float goal;
+} step;
 static volatile uint8_t flags_seen, drive_flags;
 static volatile uint32_t flags_tick;
 static uint32_t flags_query_at;
@@ -57,6 +63,12 @@ void visual_y_align_can_feedback(CAN_HandleTypeDef *can, const CAN_RxHeaderTypeD
         if(h->RTR==CAN_RTR_DATA && h->DLC && d[0]==0x35U) raw35++;
     }
     if(can->Instance!=CAN1 || h->IDE!=CAN_ID_EXT || h->RTR!=CAN_RTR_DATA || h->ExtId!=0x600U) return;
+    if(h->DLC==3U && d[0]==0xFDU && d[2]==0x6BU) {
+        position_status=d[1];position_replies++;
+        /* Receipt and optional arrival replies are diagnostics, never proof of travel. */
+        if(d[1]!=0x02U && d[1]!=0x9FU) motor_error_count++;
+        return;
+    }
     if(h->DLC==3U && (d[0]==0xF3U || d[0]==0xF6U || d[0]==0xFEU) && d[2]==0x6BU) {
         if(d[0]==0xF3U) { enable_status=d[1];enable_replies++; }
         if(d[0]==0xF6U) { velocity_status=d[1];velocity_replies++; }
@@ -104,6 +116,8 @@ static uint8_t motor_snapshot(float *pos, uint32_t *epoch, uint32_t *frames, spe
         g_visual_y.flags_seen=flags_seen;
         g_visual_y.flags_tick=flags_tick;
         g_visual_y.drive_flags=drive_flags;
+        g_visual_y.position_replies=position_replies;
+        g_visual_y.position_status=position_status;
         g_visual_y.enable_replies=enable_replies;
         g_visual_y.velocity_replies=velocity_replies;
         g_visual_y.enable_status=enable_status;
@@ -125,6 +139,11 @@ static uint8_t active(void) {
                      (continuous && g_visual_y.state==VISUAL_Y_REACHED));
 }
 static void motor_stop(void) {
+    if(g_visual_y.step_deg!=0.0f) {
+        step.wait_frame=1U;step.after=HAL_GetTick();
+    }
+    step.reserve=step.settling=0U;
+    g_visual_y.step_deg=0.0f;
     if(owned) {
         vTaskSuspendAll(); X_V2_Stop_Now(6U,false); (void)xTaskResumeAll();
     }
@@ -197,7 +216,7 @@ static uint8_t target_ok(const pi_target_t *t) {
       (uint32_t)(HAL_GetTick()-t->last_rx_tick)<=CPI_PI_LOC_CONTROL_TIMEOUT_MS-t->age_ms);
 }
 /* Task06 only. One enable and software zero per XY request. Reacquiring X
- * pauses the visual speed loop without resetting the travel reference. */
+ * pauses the visual loop without resetting the travel reference. */
 static uint8_t id6_visual_ready(float pos,const speed_sample_t *speed) {
     int status;
     if(!g_visual_y_motion_gate || stopping) return 0U;
@@ -217,13 +236,64 @@ static uint8_t id6_visual_ready(float pos,const speed_sample_t *speed) {
     g_visual_y.relative_deg=id6_relative_deg(&y_ref,pos);
     return 1U;
 }
+/* Only the supervised KEY request uses FD. One outstanding trajectory, relative
+ * to measured position (raf=2), with no retry on missing ACK or stalled travel. */
+static void key_position_step(uint32_t now, float pos, const speed_sample_t *s,
+                              const pi_target_t *target, float rpm, uint8_t reserved) {
+    float delta, limit, projected;
+    if(g_visual_y.step_deg!=0.0f) {
+        if(rpm*g_visual_y.step_deg<0.0f) { motor_stop();return; }
+        if(now-step.issued>=CPI_KEY_ID6_STEP_TIMEOUT_MS) {
+            finish(VISUAL_Y_STEP_TIMEOUT);return;
+        }
+        if((int32_t)(s->pos_at-step.issued)<=0 || (int32_t)(s->vel_at-step.issued)<=0 ||
+           fabsf(pos-step.goal)>1.0f || fabsf(s->rpm)>2.0f) {
+            step.settling=0U;return;
+        }
+        if(!step.settling) { step.settling=1U;step.stable_at=now;return; }
+        if((int32_t)(s->pos_at-step.stable_at)<60 || (int32_t)(s->vel_at-step.stable_at)<60) return;
+        g_visual_y.step_deg=g_visual_y.motor_rpm=0.0f;
+        step.wait_frame=1U;step.after=now;step.settling=0U;
+        return;
+    }
+    if(fabsf(s->rpm)>2.0f) return;
+    /* A delayed pre-arrival frame cannot launch another relative move. */
+    if(step.wait_frame && ((int32_t)(target->last_rx_tick-target->age_ms-step.after)<=0 ||
+       (int32_t)(s->pos_at-step.after)<=0 || (int32_t)(s->vel_at-step.after)<=0)) return;
+    delta=fabsf((float)target->dy)*CPI_KEY_ID6_DEG_PER_PX;
+    if(delta>CPI_KEY_ID6_STEP_MAX_DEG) delta=CPI_KEY_ID6_STEP_MAX_DEG;
+    delta=(float)((uint32_t)(delta+0.5f));
+    if(rpm<0.0f) delta=-delta;
+    limit=CPI_VISUAL_Y_TRAVEL_DEG-CPI_VISUAL_Y_STOP_MARGIN_DEG;
+    projected=pos-origin+delta;
+    if((delta>0.0f && projected>limit) || (delta<0.0f && projected<-limit) ||
+       g_visual_y.motor_total_deg+fabsf(delta)>=CPI_VISUAL_Y_TOTAL_DEG) {
+        finish(VISUAL_Y_TRAVEL_LIMIT);return;
+    }
+    /* Use the next poll slot for the two FD fragments. Recheck all gates there. */
+    if(!reserved) { step.reserve=1U;return; }
+    step.wait_frame=step.settling=0U;
+    step.goal=pos+delta;
+    vTaskSuspendAll();
+    if(!g_visual_y_motion_gate || !g_visual_y_supervised ||
+       g_visual_y_command.request_id!=g_visual_y.ack_id || !target_ok(target)) {
+        (void)xTaskResumeAll();return;
+    }
+    X_V2_Traj_Pos_Control(6U,delta<0.0f?1U:0U,CPI_VISUAL_Y_ACC_RPMPS,CPI_VISUAL_Y_ACC_RPMPS,
+                          fabsf(rpm),fabsf(delta),2U,false);
+    (void)xTaskResumeAll();
+    g_visual_y.step_commands++;
+    g_visual_y.step_deg=delta;g_visual_y.motor_rpm=rpm;
+    step.issued=HAL_GetTick();
+    if(g_chassis_can_tx_drop_count!=can_errors) finish(VISUAL_Y_CAN_ERROR);
+}
 uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage) {
     pi_target_t target;
     moto_info_t gm;
     float pos;
     speed_sample_t speed;
     uint32_t id, command, epoch, frames, current_gm_epoch;
-    uint8_t gm_valid, motor_valid, reached, vision_pause;
+    uint8_t gm_valid, motor_valid, reached, vision_pause, reserved;
     *voltage=0;g_visual_y.service_tick=now;
     if(!CPI_VISUAL_Y_ALIGN_ENABLE || !CPI_OPS_NAV_ENABLE || !ready) return 0U;
     if(g_visual_y_trigger==1U || g_visual_y_trigger==2U) {
@@ -261,9 +331,12 @@ uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage)
                 hold_settling=aligned_settling=have_position=motor_enabled=0U;
                 stopping=y_ref.valid=g_visual_y.zero_valid=g_visual_y.y_busy=0U;
                 g_visual_y.relative_deg=0.0f;
+                step.wait_frame=step.reserve=step.settling=0U;
+                g_visual_y.step_commands=0U;
                 started=poll_at=now;gm_epoch=current_gm_epoch;binding=target;continuous=(uint8_t)(command==3U);
                 /* Latch direction for this request. Position/velocity feedback stays in motor coordinates. */
-                id6_command_sign=(continuous && g_visual_y_supervised) ? CPI_KEY_XY_ID6_SIGN : 1;
+                key_position_mode=(uint8_t)(continuous && g_visual_y_supervised);
+                id6_command_sign=key_position_mode ? CPI_KEY_XY_ID6_SIGN : 1;
                 gimbal_can_errors=g_6020_tx_drop_count;
                 can_errors=g_chassis_can_tx_drop_count;pi_errors=g_pi_rx_errors;drive_errors=motor_error_count;
                 g_visual_y.elapsed_ms=0U;g_visual_y.motor_total_deg=0.0f;
@@ -274,6 +347,7 @@ uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage)
                     raw35_base=raw35;
                     flags_seen=g_visual_y.flags_seen=0U;
                     flags_query_at=now;g_visual_y.flags_queries=0U;
+                    position_replies=g_visual_y.position_replies=0U;
                     enable_replies=velocity_replies=0U;
                     g_visual_y.enable_replies=g_visual_y.velocity_replies=0U;
                     bad_base=g_visual_y.position_errors+motor_error_count;
@@ -314,7 +388,8 @@ uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage)
     }
     /* Alternate XY queries across Task06 cycles. Never burst to catch up.
      * Standalone Y only reads position. Competition owns its own polling. */
-    if(!(continuous && CPI_COMPETITION_ENABLE) &&
+    reserved=step.reserve;step.reserve=0U;
+    if(!reserved && !(continuous && CPI_COMPETITION_ENABLE) &&
        (uint32_t)(now-poll_at)>=(continuous ? CPI_VISUAL_Y_POLL_MS/2U : CPI_VISUAL_Y_POLL_MS)) {
         poll_at=now;
         vTaskSuspendAll();
@@ -396,6 +471,10 @@ uint8_t visual_y_align_step(uint32_t now, uint8_t allow_start, int16_t *voltage)
         }
         if(rpm>CPI_VISUAL_Y_MAX_RPM) rpm=CPI_VISUAL_Y_MAX_RPM;
         if(rpm<-CPI_VISUAL_Y_MAX_RPM) rpm=-CPI_VISUAL_Y_MAX_RPM;
+        if(key_position_mode) {
+            key_position_step(now,pos,&speed,&target,rpm,reserved);
+            return 1U;
+        }
         /* Vendor X_V2 functions use shared static command buffers. Prevent
          * task preemption during encoding/send, but keep IRQs/ticks running so
          * the existing bounded CAN waits cannot deadlock. */

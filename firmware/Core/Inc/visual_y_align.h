@@ -6,7 +6,7 @@
 typedef enum {
     VISUAL_Y_IDLE=0, VISUAL_Y_WAIT_HOLD, VISUAL_Y_ALIGNING, VISUAL_Y_REACHED,
     VISUAL_Y_STOPPED, VISUAL_Y_BUSY, VISUAL_Y_TARGET_LOST, VISUAL_Y_GIMBAL_LOST,
-    VISUAL_Y_MOTOR_LOST, VISUAL_Y_TIMEOUT, VISUAL_Y_TRAVEL_LIMIT, VISUAL_Y_CAN_ERROR, VISUAL_Y_UNSTABLE
+    VISUAL_Y_MOTOR_LOST, VISUAL_Y_TIMEOUT, VISUAL_Y_TRAVEL_LIMIT, VISUAL_Y_CAN_ERROR, VISUAL_Y_UNSTABLE, VISUAL_Y_STEP_TIMEOUT
 } visual_y_state_t;
 typedef struct {
     uint32_t request_id, command; /* 1=start, 2=stop; write request_id LAST. */
@@ -24,6 +24,9 @@ typedef struct {
     /* ID6 diagnostics for this attempt, frozen on exit from active control. */
     uint32_t polls, rx6, pos6, vel6, bad6, pos_age_ms, vel_age_ms;
     uint32_t vel_polls, raw35;
+    uint32_t step_commands, position_replies;
+    float step_deg; /* signed active KEY increment, zero when idle */
+    uint8_t position_status;
     uint32_t enable_replies, velocity_replies;
     uint32_t flags_queries, flags_tick;
     uint8_t flags_seen, drive_flags;

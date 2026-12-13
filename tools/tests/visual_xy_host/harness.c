@@ -348,11 +348,55 @@ int main(int argc,char **argv) {
  if(!strcmp(mode,"wait_wrap"))tick=UINT32_MAX-1800;
  setup_xy();
  if(!strcmp(mode,"wait_wrap"))while(tick<UINT32_MAX-50)cycle(50,40,1);
- if(!strcmp(mode,"id6_ack")) {
+ if(!strcmp(mode,"step_wait") || !strcmp(mode,"step_stall") ||
+    !strcmp(mode,"step_limit") || !strcmp(mode,"step_cancel")) {
+  for(unsigned i=0;i<100 && !step_calls;i++)cycle(0,-117,1);
+  assert(step_calls==1 && step_deci==180 && motor_signed_rpm10==200 && !speed_calls);
+  if(!strcmp(mode,"step_stall")) {
+   for(unsigned i=0;i<155;i++)cycle(0,-117,1);
+   assert(terminal() && g_visual_xy.reason==113 && step_calls==1);
+   verify_stopped();
+  } else if(!strcmp(mode,"step_cancel")) {
+   const uint8_t empty[4]={0};
+   wire_pi=0;hb();send_frame(7,empty,4,0);cycle(0,-117,1);
+   assert(!motor_signed_rpm10 && !g_visual_y.step_deg && g_visual_xy.loss);
+   for(unsigned i=0;i<250;i++){hb();send_frame(7,empty,4,0);cycle(0,-117,1);}
+   assert(!terminal() && step_calls==1 && !vx);
+   wire_pi=1;
+   for(unsigned i=0;i<100 && step_calls==1;i++)cycle(0,10,1);
+   assert(step_calls==2 && step_deci==-30 && !speed_calls);
+   g_visual_xy_stop=1;cycle(0,10,1);verify_stopped();
+  } else {
+   for(unsigned i=0;i<40;i++)cycle(0,-117,1);
+   assert(step_calls==1);
+   motor_pos=180;rpm10=40;
+   for(unsigned i=0;i<10;i++)cycle(0,-117,1);
+   assert(g_visual_y.step_deg==18 && step_calls==1);
+   wire_pi=0;rpm10=0;
+   for(unsigned i=0;i<20;i++){hb();cycle(0,-117,1);}
+   assert(!g_visual_y.step_deg && step_calls==1 && !terminal());
+   /* New packets from captures before arrival cannot trigger a second step. */
+   for(unsigned i=0;i<6;i++){
+    uint8_t p[9]={250,0,1,0,1,226,255,119,255};
+    hb();send_frame(7,p,9,0);cycle(0,-117,1);
+   }
+   assert(step_calls==1);
+   wire_pi=1;
+   if(!strcmp(mode,"step_limit")) motor_pos=6950;
+   for(unsigned i=0;i<12;i++)cycle(0,-117,1);
+   if(!strcmp(mode,"step_limit")) {
+    assert(step_calls==1 && terminal() && g_visual_xy.reason==110);
+   } else {
+    assert(step_calls==2 && step_deci==180 && !speed_calls);
+    g_visual_xy_stop=1;cycle(0,-117,1);
+   }
+   verify_stopped();
+  }
+ } else if(!strcmp(mode,"id6_ack")) {
   CAN_RxHeaderTypeDef h={.ExtId=0x600,.IDE=CAN_ID_EXT,.RTR=CAN_RTR_DATA,.DLC=3};
   uint8_t d[8]={0xF3,2,0x6b};
   for(unsigned i=0;i<80;i++)cycle(2,-49,1);
-  assert(motor_signed_rpm10==98 && !g_visual_y.enable_replies && !g_visual_y.velocity_replies);
+  assert(motor_signed_rpm10==98 && !g_visual_y.enable_replies && !g_visual_y.position_replies);
   visual_y_align_can_feedback(&hcan1,&h,d);
   assert(g_visual_y.flags_queries && !g_visual_y.flags_seen);
   d[0]=0x3A;d[1]=13;d[2]=0;
@@ -360,16 +404,18 @@ int main(int argc,char **argv) {
   assert(!g_visual_y.flags_seen);
   d[2]=0x6b;visual_y_align_can_feedback(&hcan1,&h,d);cycle(2,-49,1);
   assert(g_visual_y.flags_seen && g_visual_y.drive_flags==13 && g_visual_y.flags_tick==tick-10);
-  d[0]=0xF6;d[1]=2;d[2]=0;
+  d[0]=0xFD;d[1]=2;d[2]=0;
   visual_y_align_can_feedback(&hcan1,&h,d);
   d[2]=0x6b;h.ExtId=0x500;visual_y_align_can_feedback(&hcan1,&h,d);
   h.ExtId=0x600;visual_y_align_can_feedback(&hcan1,&h,d);
   cycle(2,-49,1);
   assert(g_visual_y.enable_replies==1 && g_visual_y.enable_status==2);
-  assert(g_visual_y.velocity_replies==1 && g_visual_y.velocity_status==2 && motor_signed_rpm10==98);
-  d[1]=0;visual_y_align_can_feedback(&hcan1,&h,d);
+  assert(g_visual_y.position_replies==1 && g_visual_y.position_status==2 && motor_signed_rpm10==98);
+  d[1]=0x9f;visual_y_align_can_feedback(&hcan1,&h,d);cycle(2,-49,1);
+  assert(!terminal() && step_calls==1 && g_visual_y.position_status==0x9f);
+  d[1]=0xe2;visual_y_align_can_feedback(&hcan1,&h,d);
   cycle(2,-49,1);cycle(2,-49,1);
-  assert(g_visual_xy.reason==111 && g_visual_y.velocity_replies==2 && !g_visual_y.velocity_status);
+  assert(g_visual_xy.reason==111 && g_visual_y.position_replies==3 && g_visual_y.position_status==0xe2);
   verify_stopped();
  } else if(!strcmp(mode,"gripper")) {
   pi_target_t raw, corrected;
@@ -533,12 +579,14 @@ int main(int argc,char **argv) {
   assert(!terminal() && vx>0 && !motor_signed_rpm10);
   for(unsigned i=0;i<90;i++)cycle(0,-13,1);
   assert(!terminal() && !vx && motor_signed_rpm10>0);
-  rpm10=26;
   for(unsigned i=0;i<1100;i++) {
-   motor_pos+=1;
+   /* Each distinct command finishes once, never integrate a repeated target. */
+   if(g_visual_y.step_deg && i%40==0) motor_pos+=step_deci;
    cycle(0,-13,1);
+   assert(!terminal());
   }
-  assert(!terminal() && motor_signed_rpm10>0 && fabsf(g_visual_y.feedback_rpm-2.6f)<.01f);
+  rpm10=26;cycle(0,-13,1);
+  assert(step_calls>20 && g_visual_y.motor_total_deg>=100.f && fabsf(g_visual_y.feedback_rpm-2.6f)<.01f);
   if(!strcmp(mode,"long_loss")) {
    wire_speed=0;
    for(unsigned i=0;i<15;i++)cycle(0,-13,1);
