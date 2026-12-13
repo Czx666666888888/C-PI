@@ -1,11 +1,13 @@
 # ID5 升降教点与单次 KEY 测试
 
-**实机 UNVERIFIED。按 KEY 后 6020 会转向 210°，随后 ID5 自动运动，到位后夹爪闭合。** 首次空载，断电对准机械标记，确认旋转空间、升降双向余量和线束，避开夹点。下降方向依据旧 Lift 默认映射，尚未实测。丝杠导程未知，不推算毫米。
+**实机 UNVERIFIED。按 KEY 后 6020 会转向 210°，随后 ID5 自动运动，到位后夹爪闭合，ID5 自动回升到本次软件零点。** 首次空载，断电对准机械标记，确认旋转空间、升降双向余量和线束，避开夹点。下降方向依据旧 Lift 默认映射，尚未实测。丝杠导程未知，不推算毫米。
 
 1. 在 `firmware/Core/Inc/robot_control_config.h` 保持 `CPI_ID5_POSITION_TEST=1`、`CPI_ID6_POSITION_TEST=0`、`CPI_COMPETITION_ENABLE=0`。驱动 6020、ID5 和 SG90 夹爪，无需 Pi 或 OPS 数据。两个单轴开关都置 0 可恢复底盘 XY。
-2. 在 `firmware/Core/Inc/id5_teach.h` 调整 `CPI_ID5_TARGET_DEG`。初值 −360°，dir=1，反向用正角。测试速度 `CPI_ID5_TEST_RPM` 为 20 RPM，加减速 `CPI_ID5_TEST_ACC_RPMPS` 为 100 RPM/s。大角度测试需留够 `CPI_ID5_MOVE_TIMEOUT_MS`，当前 10 秒。比赛沿用原独立速度和超时。
-3. 从根目录运行 `./tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe`。由用户烧录。按一次 KEY，夹爪先张开，观察 GM 到 210° 并保持 200 ms。ID5 静止使能后再稳定 200 ms 取零，发一次相对命令。位置误差 ≤2° 且速度绝对值 ≤2 RPM 持续 200 ms 后进入 HOLD，随后下发一次夹爪闭合命令，保持当前位置，不自动升回或松爪。夹爪沿用比赛配置的张开 0°、闭合 −80°。OLED 显示 GRIP CLOSE CMD 仅表示已发命令，实物夹紧需现场确认。到位前故障不闭合。复位再按 KEY 会从当前位置再次运动。
-4. 记录 OLED 的 ZERO（起点）、POS（驱动器角度）、REL（POS 减 ZERO）。首次预期 CMD1、REL 约 −360°。核对真实方向。每次从同一收拢标记重新测试，达到实际需要的高度后将带符号 REL 填入下表。测试不会自动改写比赛数据。
+2. 在 `firmware/Core/Inc/id5_teach.h` 调整 `CPI_ID5_TARGET_DEG`。初值 −720°，dir=1，反向用正角。往返速度上限 `CPI_ID5_TEST_RPM` 为 1000 RPM，实际峰值受行程和加减速限制，加减速 `CPI_ID5_TEST_ACC_RPMPS` 为 100 RPM/s。大角度测试需留够 `CPI_ID5_MOVE_TIMEOUT_MS`，当前 10 秒。比赛沿用原独立速度和超时。
+3. 从根目录运行 `./tools/build_firmware.ps1 -KeilPath D:/Keil_v5/UV4/UV4.exe`。由用户烧录。按一次 KEY，夹爪先张开，观察 GM 到 210° 并保持 200 ms。ID5 静止使能后再稳定 200 ms 取零，发一次相对命令。位置误差 ≤2° 且速度绝对值 ≤2 RPM 持续 200 ms 后进入 GRIP 并发一次闭爪命令。比赛夹爪等待时间未填时，测试使用 `robot_control_config.h` 的 `CPI_ID5_GRIP_WAIT_MS`（500 ms）。此后用新反馈计算回程位移，进入 RETURN，回到起始位置稳定 200 ms 后进入 HOLD，保持闭爪。到位前故障不闭爪，回升故障锁定，复位后重新对标。SG90 没有夹紧反馈，等待结束后即使未夹住也会回升。
+4. OLED 的 PICK 是闭爪时锁定的相对角度。ZERO 为起点，POS 为驱动器角度，REL 为 POS 减 ZERO。最终应见 CMD2、PICK 约 −720°、REL 约 0°。每次从同一收拢标记重新测试，将实际合适的带符号 PICK 填入下表。测试不会自动改写比赛数据。
+
+夹爪共用比赛配置，张开 0°，闭合命令 −120°。未测更小脉宽，`firmware/Core/Inc/sg90_pulse.h` 保留 500 μs 下限。−90° 至 −120° 输出相同，不能据此认定实际行程增加。需核对舵盘安装和可用端点。
 
 | 同一头文件中的参数 | 填写内容 |
 |---|---|

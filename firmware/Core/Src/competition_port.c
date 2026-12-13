@@ -121,6 +121,14 @@ static void axis_fail(uint32_t error) {
     g_axis_test.state=ID6_FAULT;
     X_V2_Stop_Now(AXIS_ADDR,false);
 }
+static void axis_submit_delta(float delta,id6_state_t state) {
+    /* raf=2: relative to actual feedback. Each leg gets its own timeout. */
+    X_V2_Traj_Pos_Control(AXIS_ADDR,delta<0?1U:0U,AXIS_ACC,AXIS_ACC,
+                          AXIS_RPM,fabsf(delta),2U,false);
+    g_axis_test.commands++;
+    axis_at=HAL_GetTick();axis_stable=0U;
+    g_axis_test.state=state;
+}
 void axis_test_init(void) {
 #if CPI_ID5_POSITION_TEST
     SG90_Init();
@@ -142,7 +150,7 @@ void axis_test_poll(uint8_t gm_status,uint8_t gm_ready) {
     if(gm_status>=2U || (!gm_ready && g_axis_test.state!=ID6_WAIT)) {axis_fail(8);return;}
 #if CPI_ID5_POSITION_TEST
     if(!(fabsf(g_axis_test.target_deg)>0.0f && fabsf(g_axis_test.target_deg)<ID5_UNSET &&
-         AXIS_RPM>0.0f && AXIS_RPM<=300.0f && AXIS_ACC>0U && AXIS_ACC<=800U && AXIS_MOVE_MS>0U)) {
+         AXIS_RPM>0.0f && AXIS_RPM<=1000.0f && AXIS_ACC>0U && AXIS_ACC<=800U && AXIS_MOVE_MS>0U)) {
         axis_fail(9);return;
     }
 #endif
@@ -180,28 +188,48 @@ void axis_test_poll(uint8_t gm_status,uint8_t gm_ready) {
         if(!status) return;
         g_axis_test.zero_deg=axis_ref.zero;
         g_axis_test.zero_valid=1U;
-        /* raf=2: relative to actual feedback. Do not resend on HOLD or drift. */
-        X_V2_Traj_Pos_Control(AXIS_ADDR,delta<0?1U:0U,AXIS_ACC,AXIS_ACC,
-                              AXIS_RPM,fabsf(delta),2U,false);
-        g_axis_test.commands++;axis_at=HAL_GetTick();g_axis_test.state=ID6_MOVE;
+        axis_submit_delta(delta,ID6_MOVE);
     } else {
-        if(fabsf(id6_relative_deg(&axis_ref,f.pos)-g_axis_test.target_deg)<=2.0f && fabsf(f.rpm)<=2.0f &&
+        float rel=id6_relative_deg(&axis_ref,f.pos);
+        float goal=g_axis_test.target_deg;
+#if CPI_ID5_POSITION_TEST
+        if(g_axis_test.state==ID5_GRIP) {
+            uint32_t wait=g_competition_config.grip_settle_ms;
+            if(!wait) wait=CPI_ID5_GRIP_WAIT_MS;
+            if(fabsf(rel-goal)>2.0f || fabsf(f.rpm)>2.0f) {axis_fail(7);return;}
+            /* Require samples taken after the dwell, not just elapsed time. */
+            if(now-axis_at>=AXIS_MOVE_MS) {axis_fail(6);return;}
+            if((int32_t)(f.pos_tick-axis_at)<(int32_t)wait ||
+               (int32_t)(f.vel_tick-axis_at)<(int32_t)wait) return;
+            if(fabsf(rel)<=2.0f) g_axis_test.state=ID6_HOLD;
+            else axis_submit_delta(-rel,ID5_RETURN);
+            if(g_chassis_can_tx_drop_count!=axis_drops) axis_fail(2);
+            return;
+        }
+        if(g_axis_test.close_sent) goal=0.0f;
+#endif
+        if(g_axis_test.state!=ID6_HOLD && now-axis_at>=AXIS_MOVE_MS) {axis_fail(6);return;}
+        if(fabsf(rel-goal)<=2.0f && fabsf(f.rpm)<=2.0f &&
            (int32_t)(f.pos_tick-axis_at)>0 && (int32_t)(f.vel_tick-axis_at)>0) {
             if(!axis_stable) {axis_stable=1;axis_stable_at=now;}
-            if(now-axis_stable_at>=200U) g_axis_test.state=ID6_HOLD;
+            if(now-axis_stable_at>=200U && g_axis_test.state!=ID6_HOLD) {
+#if CPI_ID5_POSITION_TEST
+                if(g_axis_test.state==ID6_MOVE) {
+                    g_axis_test.grip_rel_deg=rel;
+                    g_axis_test.state=ID5_GRIP;
+                    SG90_SetAngle(g_competition_config.grip_close_deg);
+                    g_axis_test.close_sent=1U;
+                    axis_at=HAL_GetTick();
+                } else
+#endif
+                g_axis_test.state=ID6_HOLD;
+            }
         } else {
             axis_stable=0;
             if(g_axis_test.state==ID6_HOLD) {axis_fail(7);return;}
         }
-        if(g_axis_test.state==ID6_MOVE && now-axis_at>=AXIS_MOVE_MS) {axis_fail(6);return;}
     }
-    if(g_chassis_can_tx_drop_count!=axis_drops) {axis_fail(2);return;}
-#if CPI_ID5_POSITION_TEST
-    if(g_axis_test.state==ID6_HOLD && !g_axis_test.close_sent) {
-        SG90_SetAngle(g_competition_config.grip_close_deg);
-        g_axis_test.close_sent=1U;
-    }
-#endif
+    if(g_chassis_can_tx_drop_count!=axis_drops) axis_fail(2);
 }
 static const char *axis_reason(const id6_debug_t *d) {
     switch(d->error) {
@@ -224,7 +252,7 @@ static const char *axis_reason(const id6_debug_t *d) {
     }
 }
 void axis_format_oled(char rows[8][22]) {
-    static const char *const names[]={"WAIT","ENABLE","MOVE","HOLD","FAULT"};
+    static const char *const names[]={"WAIT","ENABLE","MOVE","HOLD","FAULT","GRIP","RETURN"};
     id6_debug_t d;
     taskENTER_CRITICAL();d=g_axis_test;taskEXIT_CRITICAL();
     if(d.state==ID6_FAULT)
@@ -244,7 +272,8 @@ void axis_format_oled(char rows[8][22]) {
                  d.pos_payload[1],d.pos_payload[2],d.pos_payload[3],d.pos_payload[4]);
         snprintf(rows[7],22,"35 %02X %02X%02X 6B",d.vel_payload[0],d.vel_payload[1],d.vel_payload[2]);
     } else {
-        snprintf(rows[5],22,"GOAL %+.1f deg",(double)d.target_deg);
+        if(d.close_sent) snprintf(rows[5],22,"PICK %+.1f deg",(double)d.grip_rel_deg);
+        else snprintf(rows[5],22,"GOAL %+.1f deg",(double)d.target_deg);
         if(d.zero_valid) {
             snprintf(rows[6],22,"ZERO %+.1f deg",(double)d.zero_deg);
             snprintf(rows[7],22,"REL %+.1f deg",(double)(d.position_deg-d.zero_deg));

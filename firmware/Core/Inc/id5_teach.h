@@ -3,8 +3,8 @@
 
 /* ID5 motor degrees. Start each test from the same folded mechanical mark.
  * Trial only: dir=1 is down in Lift.c. No automatic write to the match table. */
-#define CPI_ID5_TARGET_DEG       (-360.0f)
-#define CPI_ID5_TEST_RPM         20.0f
+#define CPI_ID5_TARGET_DEG       (-720.0f)
+#define CPI_ID5_TEST_RPM         1000.0f
 #define CPI_ID5_TEST_ACC_RPMPS   100U
 #define CPI_ID5_MOVE_TIMEOUT_MS  10000U
 

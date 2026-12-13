@@ -1,5 +1,6 @@
 #include "competition_config.h"
 #include "id5_teach.h"
+#include "sg90_pulse.h"
 #include <math.h>
 
 /* Shared teaching sheet. Motor5/6 signed encoder degrees, NOT mm.
@@ -55,7 +56,7 @@ const competition_config_t g_competition_config={
     .home_half_x_m=.15f,.home_half_y_m=.15f,
     .gray_count=0U,.gray={{0}}, /* teach legal gray/S2 corridors incl. blue exit overlap; never infer from point centres */
     .retract_deg=REACH_HOME, .clearance_lift_deg=LIFT_SAFE,
-    .grip_open_deg=0, .grip_close_deg=-80, .grip_settle_ms=0U,
+    .grip_open_deg=0, .grip_close_deg=-120, .grip_settle_ms=0U,
     .points={
         /* S2, E2, Q, K, R (teach actual turntable Y), W */
         {0,0},{0,.05f},{-1.05f,.05f},{-2,.05f},{-2,1.05f},{-.20f,1.05f},
@@ -103,8 +104,10 @@ uint32_t competition_config_error(void) {
        c->start_tolerance_m<=0 || c->start_tolerance_m>.02f || c->start_yaw_tolerance_deg<=0 ||
        c->start_yaw_tolerance_deg>3) return 0x20002;
     if(!finite_value(c->retract_deg)||!finite_value(c->clearance_lift_deg)) return 0x20003;
-    if(c->grip_open_deg==c->grip_close_deg || c->grip_open_deg < -90 || c->grip_open_deg>90 ||
-       c->grip_close_deg < -90 || c->grip_close_deg>90 || c->grip_settle_ms<200U || c->grip_settle_ms>3000U) return 0x20004;
+    if(c->grip_open_deg<SG90_MIN_ANGLE_DEG || c->grip_open_deg>SG90_MAX_ANGLE_DEG ||
+       c->grip_close_deg<SG90_MIN_ANGLE_DEG || c->grip_close_deg>SG90_MAX_ANGLE_DEG ||
+       sg90_pulse_us(c->grip_open_deg)==sg90_pulse_us(c->grip_close_deg) ||
+       c->grip_settle_ms<200U || c->grip_settle_ms>3000U) return 0x20004;
     if(!finite_value(c->body_front_m)||!finite_value(c->body_back_m)||!finite_value(c->body_left_m)||
        !finite_value(c->body_right_m)||!finite_value(c->home_half_x_m)||!finite_value(c->home_half_y_m)||
        c->body_front_m<=0 || c->body_back_m<=0 || c->body_left_m<=0 || c->body_right_m<=0 ||

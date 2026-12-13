@@ -88,7 +88,7 @@ int main(void) {
         reached=1;
         for(int i=0;i<15 && arm_result.id!=arm_box.id;i++) step();
         assert(arm_result.id==arm_box.id && arm_result.material && arm_result.mechanical);
-        assert(grip==(take?-80:0) && angle==210 && ast==A_IDLE);
+        assert(grip==(take?settings.grip_close_deg:settings.grip_open_deg) && angle==210 && ast==A_IDLE);
         assert(n==(slot?4:2) && commands[0]==0 && commands[n-1]==210);
         if(slot) assert(commands[1]==slot*30 && commands[2]==0);
         float travel=0;

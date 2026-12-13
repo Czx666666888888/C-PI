@@ -1,12 +1,14 @@
 /* 实际编译参数见下方宏定义；运行调用参数及默认值在对应.c文件顶部。 */
 #ifndef ROBOT_CONTROL_CONFIG_H
 #define ROBOT_CONTROL_CONFIG_H
-/* KEY default: ID5 lift down once. Set both single-axis switches to 0 for XY.
+/* KEY default: ID5 down, close and return. Set both single-axis switches to 0 for XY.
  * Competition, when explicitly enabled, takes priority over every test. */
 #ifndef CPI_ID5_POSITION_TEST
 #define CPI_ID5_POSITION_TEST 1
 #endif
 #include "id5_teach.h"
+/* SG90 has no position feedback. Test only, until grip_settle_ms is taught. */
+#define CPI_ID5_GRIP_WAIT_MS 500U
 #ifndef CPI_ID6_POSITION_TEST
 #define CPI_ID6_POSITION_TEST 0
 #endif
