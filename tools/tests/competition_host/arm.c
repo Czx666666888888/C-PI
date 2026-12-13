@@ -1,5 +1,6 @@
 /* Task06 state machine with synthetic encoder and moving-camera feedback only. */
 #include "competition.h"
+#include "ops_navigation.h"
 #include "robot_control_config.h"
 #include "id6_relative.h"
 #include "competition_config.h"
@@ -13,7 +14,8 @@
 #define taskEXIT_CRITICAL()
 #define vTaskSuspendAll()
 #define xTaskResumeAll() 0
-#define X_V2_Stop_Now(addr,...) assert((addr)==5U)
+static unsigned stops,closes;
+#define X_V2_Stop_Now(addr,...) do {assert((addr)==5U);stops++;} while(0)
 #define X_V2_En_Control(addr,...) assert((addr)==5U)
 #define X_V2_Read_Sys_Params(addr,...) assert((addr)==5U)
 static float raw_lift=-242.3f;
@@ -43,7 +45,12 @@ static int gimbal_update(int a,int b) {assert(angle>=0);return 42;}
 static uint32_t grip_at;
 static void SG90_SetAngle(int a);
 #include "arm_actual.inc"
-static void SG90_SetAngle(int a) {grip=a;grip_at=task04_tick;}
+static int raw_drift;
+void pi_link_get_raw_target(pi_target_t *t) {
+    *t=(pi_target_t){.valid=1,.task=PI_TASK_BLOCK,.task_generation=raw_generation,
+        .color=aq.color,.dx=PI_GRIP_DX+raw_drift,.dy=PI_GRIP_DY,.last_rx_tick=task04_tick};
+}
+static void SG90_SetAngle(int a) {grip=a;grip_at=task04_tick;if(a==settings.grip_close_deg) closes++;}
 static void step(void) {
     task04_tick+=20;
     {
@@ -53,7 +60,7 @@ static void step(void) {
     }
     arm_state_t previous=ast;
     int v=competition_arm_poll(task04_tick);
-    if((previous==A_GRIP || previous==A_STOWED) && ast!=previous)
+    if((previous==A_GRIP || previous==A_STOWED) && ast!=previous && ast!=A_RAW_BRAKE)
         assert(task04_tick-grip_at>=CPI_ID5_GRIP_WAIT_MS);
     assert(!arm_fault && v==42);
 }
@@ -111,6 +118,23 @@ int main(void) {
             assert(need_align && align_released==2 && ast==A_ALIGN);
             align_released=0;align_finished=1;step();
             assert(align_released==1 && !need_align);
+        }
+        if(arm_box.action==PICK_RAW) {
+            unsigned before=closes;
+            for(int late=0;late<2;late++) {
+                step();assert(ast==A_LOWER);
+                if(late) {
+                    for(int i=0;i<50 && ast!=A_GRIP;i++) step();
+                    assert(ast==A_GRIP && !entered);
+                }
+                raw_drift=late?5:14;step();
+                assert(raw_retreat && ast==A_RAW_BRAKE && stops==(unsigned)late+1);
+                for(int i=0;i<100 && align_released!=2;i++) step();
+                assert(ast==A_ALIGN && need_align && align_released==2 && closes==before);
+                assert(fabsf(raw_lift+242.3f-720)<.01f && arm_result.id!=arm_box.id);
+                raw_retreat=raw_drift=align_released=0;align_finished=1;step();
+            }
+            puts("PASS raw departure during descent and before close: stop once, open return, same request");
         }
         for(int i=0;i<240 && arm_result.id!=arm_box.id;i++) {
             step();

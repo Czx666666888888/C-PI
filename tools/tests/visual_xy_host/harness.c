@@ -164,6 +164,13 @@ int main(int argc,char **argv) {
   auto_blocks(20,0,0,999);    /* jump */
   auto_blocks(-31,0,0,999);   /* old request stays invalid */
   pi_link_select_block(&s);auto_blocks(-31,0,0,-31);
+  { pi_target_t newest,filtered;
+    tick+=60;hb();visual(-23,-20,5,0);
+    pi_link_get_raw_target(&newest);pi_link_get_control_target(&filtered);
+    assert(newest.valid && newest.dx==-23 && filtered.valid && filtered.dx==-31);
+    tick+=60;hb();visual(-23,-20,1,0);pi_link_get_raw_target(&newest);assert(!newest.valid);
+    pi_link_select_block(&s);pi_link_get_raw_target(&newest);assert(!newest.valid);
+  }
   s.enabled=PI_SELECT_AUTO;pi_link_select_block(&s);
   auto_blocks(0,-40,5,-40);   /* gripper and image centre disagree */
   auto_blocks(-40,-30,5,999); /* two continuations */

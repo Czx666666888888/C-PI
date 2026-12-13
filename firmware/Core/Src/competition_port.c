@@ -35,6 +35,8 @@ static volatile mission_result_t arm_result;
 static volatile uint32_t task04_tick,task06_tick;
 static volatile uint32_t arm_fault;
 static volatile uint32_t arm_received_id;
+static volatile uint32_t raw_generation;
+static volatile uint8_t raw_retreat; /* Task06 requests a stop before returning open. */
 static volatile uint8_t arm_cancel,need_align,align_finished,align_released,arm_ready;
 volatile uint32_t g_competition_stop;
 volatile competition_fault_t g_competition_fault;
@@ -592,9 +594,107 @@ static void observe_poll(const mission_request_t *q,uint32_t now) {
     result.received=result.done=result.mechanical=result.observed=1;
     mission_accept(&g_mission,&result,now);dispatched=0;
 }
+/* Task04, PICK_RAW only. Compare capture-time positions rather than comparing
+ * an old filtered pixel with the latest encoder reading. At 10ms per poll
+ * the history covers the complete 400ms LOCALIZATION validity interval. */
+typedef struct { uint32_t tick;float x,y,yaw; } raw_pose_t;
+typedef struct { raw_pose_t pose;uint32_t at;int16_t dx,dy; } raw_point_t;
+static raw_pose_t raw_history[48];
+static uint8_t raw_head,raw_count;
+static struct {
+    raw_point_t anchor,rest;
+    uint32_t last,drive_since,pause_at;
+    uint8_t active,driving,paused,resting;
+} raw_watch;
+
+static void raw_record_pose(void) {
+    raw_pose_t *p;
+    if(raw_count && raw_history[raw_head].tick==g_ops_pose.rx_tick) return;
+    raw_head=raw_count?(uint8_t)((raw_head+1U)%48U):0U;
+    if(raw_count<48U) raw_count++;
+    p=&raw_history[raw_head];p->tick=g_ops_pose.rx_tick;
+    p->x=g_ops_pose.x_m;p->y=g_ops_pose.y_m;p->yaw=g_ops_pose.yaw_rad;
+}
+static uint8_t raw_point(const pi_target_t *t,raw_point_t *p) {
+    uint8_t i;uint32_t best=41U;
+    p->at=t->last_rx_tick-t->age_ms;p->dx=t->dx;p->dy=t->dy;
+    for(i=0;i<raw_count;i++) {
+        uint32_t d=p->at-raw_history[i].tick;
+        if(d>0x7fffffffU) d=0U-d;
+        if(d<best) {best=d;p->pose=raw_history[i];}
+    }
+    return (uint8_t)(best<=40U);
+}
+static uint8_t raw_moving(const raw_point_t *a,const raw_point_t *b) {
+    float x=b->pose.x-a->pose.x,y=b->pose.y-a->pose.y;
+    float c=cosf(b->pose.yaw),s=sinf(b->pose.yaw);
+    float forward=c*x-s*y,left=(-s*x-c*y)*CPI_KEY_CHASSIS_DY_SIGN;
+    float travel=hypotf(forward,left),angle=b->pose.yaw-a->pose.yaw;
+    float u,v,along,cross;
+    /* Rotate the old point into the new camera axes. A fixed target then
+     * moves opposite actual translation. Do not use velocity gain as px/m. */
+    c=cosf(angle);s=sinf(angle);
+    u=b->dx-(c*a->dx+s*a->dy);v=b->dy-(-s*a->dx+c*a->dy);
+    if(travel<.001f) return (uint8_t)(fabsf(u)>3.f || fabsf(v)>3.f);
+    along=(u*forward+v*left)/travel;
+    cross=(v*forward-u*left)/travel;
+    return (uint8_t)(along>3.f || fabsf(cross)>3.f);
+}
+/* A single point moving along the drive axis is not observable without
+ * pixel scale. Bound continuous corrections and sample again at rest. */
+static uint8_t raw_track(const pi_target_t *t,uint32_t now) {
+    raw_point_t p;uint32_t capture=t->last_rx_tick-t->age_ms;
+    uint8_t correcting=(uint8_t)(g_visual_xy.state==VISUAL_XY_RUNNING &&
+        (abs(t->dx-PI_GRIP_DX)>=NAV_VISUAL_LIMIT_PX || abs(t->dy-PI_GRIP_DY)>=NAV_VISUAL_LIMIT_PX));
+    if(correcting && !raw_watch.paused) {
+        if(!raw_watch.driving) {raw_watch.driving=1;raw_watch.drive_since=now;}
+        if(now-raw_watch.drive_since>=160U) {
+            raw_watch.paused=1;raw_watch.pause_at=now;raw_watch.resting=0;
+        }
+    } else raw_watch.driving=0;
+    if(raw_watch.active && capture==raw_watch.last) return 1;
+    if(raw_watch.active && (int32_t)(capture-raw_watch.last)<0) return 0;
+    if(!raw_point(t,&p)) return 0;
+    if(raw_watch.active && raw_moving(&raw_watch.anchor,&p)) return 0;
+    if(!raw_watch.active || (p.at-raw_watch.anchor.at>=160U &&
+       hypotf(p.pose.x-raw_watch.anchor.pose.x,p.pose.y-raw_watch.anchor.pose.y)>=.001f))
+        raw_watch.anchor=p;
+    raw_watch.active=1;raw_watch.last=capture;
+    if(raw_watch.paused && (int32_t)(capture-raw_watch.pause_at)>=40) {
+        raw_point_t *r=&raw_watch.rest;
+        if(!raw_watch.resting || hypotf(p.pose.x-r->pose.x,p.pose.y-r->pose.y)>=.001f ||
+           fabsf(remainderf(p.pose.yaw-r->pose.yaw,6.2831853f))>.0035f) {
+            *r=p;raw_watch.resting=1;
+        } else if(raw_moving(r,&p)) return 0;
+        else if(capture-r->at>=100U) {
+            raw_watch.paused=raw_watch.driving=0;raw_watch.anchor=p;
+        }
+    }
+    return 1;
+}
+static void raw_retry(void) {
+    if(work_hold) {(void)ops_nav_stop();work_hold=0;}
+    else if(!xy_stop) visual_xy_runtime_cancel();
+    xy_stop=0;raw_watch.paused=0;align_finished=2;
+}
 static void alignment_poll(uint32_t now) {
     pi_target_t target;const mission_request_t *q=&g_mission.request;
+    pi_target_t latest;
+    uint8_t raw=(uint8_t)(q->action==PICK_RAW);
     if(!need_align || align_finished || !pi_bound) return;
+    if(raw) {
+        raw_record_pose();
+        if(!selector_set) reset_selector(q);
+        pi_link_get_raw_target(&latest);
+        if(!latest.valid || latest.task!=PI_TASK_BLOCK || latest.task_generation!=expected_generation ||
+           latest.color!=q->color || (int32_t)(latest.last_rx_tick-latest.age_ms-xy_wait_at)<=0) {
+            source_stable=0;
+            if(xy_started) raw_retry();
+            else if(now-xy_wait_at>1000U) reset_selector(q);
+            return;
+        }
+        if(xy_started && !raw_track(&latest,now)) {raw_retry();return;}
+    }
     /* The XY runtime submits STOP. Wait for that exact stop before enabling
      * OPS position hold. Keep this hold through the matching transfer pair. */
     if(xy_stop) {
@@ -604,6 +704,10 @@ static void alignment_poll(uint32_t now) {
         xy_stop=0;
         hold_at=now;work_hold=ops_nav_hold_at(g_ops_pose.x_m,g_ops_pose.y_m,g_ops_pose.yaw_deg);
         if(!work_hold) fault(ME_REQUEST,0x73005,now);
+        else if(raw) {
+            /* Require a stationary sample pair even for a short correction. */
+            raw_watch.paused=1;raw_watch.pause_at=now;raw_watch.resting=0;
+        }
         return;
     }
     if(work_hold) {
@@ -615,6 +719,12 @@ static void alignment_poll(uint32_t now) {
            target.color!=(ring_action(q)?0:q->color) || abs(target.dx)>=NAV_VISUAL_LIMIT_PX ||
            abs(target.dy)>=NAV_VISUAL_LIMIT_PX) {
             (void)ops_nav_stop();work_hold=0;align_finished=2;return;
+        }
+        if(raw) {
+            if(abs(latest.dx-PI_GRIP_DX)>=NAV_VISUAL_LIMIT_PX ||
+               abs(latest.dy-PI_GRIP_DY)>=NAV_VISUAL_LIMIT_PX) {raw_retry();return;}
+            if(raw_watch.paused || (int32_t)(raw_watch.last-hold_at)<=0) return;
+            raw_generation=expected_generation;
         }
         align_finished=1;return;
     }
@@ -637,11 +747,17 @@ static void alignment_poll(uint32_t now) {
             v.point[q->slot].dx=target.dx;v.point[q->slot].dy=target.dy;
             if(!survey_consistent(q,&v)) {source_stable=0;return;}
         }
-        if(!source_stable) {source_stable=1;source_stable_at=now;stable_seq=target.seq;stable_dx=target.dx;stable_dy=target.dy;return;}
+        if(raw) target=latest;
+        if(!source_stable) {source_stable=1;source_stable_at=raw?target.last_rx_tick-target.age_ms:now;stable_seq=target.seq;stable_dx=target.dx;stable_dy=target.dy;return;}
         if(abs((int)target.dx-stable_dx)>3 || abs((int)target.dy-stable_dy)>3) {
             source_stable=0;return;
         }
-        if(now-source_stable_at<300U || target.seq==stable_seq) return; /* turntable dwell, not blind chase */
+        if((int32_t)((raw?target.last_rx_tick-target.age_ms:now)-source_stable_at)<300 ||
+           target.seq==stable_seq) return;
+        if(raw) {
+            memset(&raw_watch,0,sizeof(raw_watch));
+            if(!raw_track(&latest,now)) {source_stable=0;return;}
+        }
         xy_id=visual_xy_runtime_start(now);
         if(!xy_id) {fault(ME_REQUEST,0x73001,now);return;}
         xy_started=1;return;
@@ -701,12 +817,16 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
             expected_generation=info.generation;pi_bound=1;
         }
     }
+    if(raw_retreat && work_hold) {(void)ops_nav_stop();work_hold=0;}
     if(work_hold && (g_ops_goal.request_id!=work_hold ||
        (g_ops_nav.ack_id==work_hold && g_ops_nav.state!=OPS_NAV_RUNNING && g_ops_nav.state!=OPS_NAV_HOLDING))) {
         fault(ME_NAV,0x73006,now);return;
     }
     if(!dispatched && mission_next(&g_mission,now,&q)) {
         dispatched=1;nav_id=0;xy_started=0;
+        if(q.kind==MC_ARM && q.action==PICK_RAW) {
+            raw_count=0;memset(&raw_watch,0,sizeof(raw_watch));
+        }
         if(q.kind!=MC_ARM || q.action!=ALIGN_SLOT) selector_set=0;
         else {source_stable=0;xy_wait_at=now;} /* retain the OBS_SLOT identity */
         if(q.kind==MC_NAV || q.kind==MC_TURN) {
@@ -763,6 +883,7 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
             if(task_fault()) {fault(ME_LINK,0x7400A,now);return;}
         }
         if(align_released==2U) {
+            if(raw_retreat) {raw_retreat=0;raw_count=0;}
             xy_started=0;reset_selector(&q);
             taskENTER_CRITICAL();align_released=0;align_finished=0;taskEXIT_CRITICAL();
         }
@@ -780,6 +901,8 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
 }
 uint8_t competition_drive_permitted(uint32_t now) {
     if(g_mission.state!=M_RUNNING || now-task06_tick>=50U || !pi_link_heartbeat_online()) return 0;
+    if(raw_retreat || (g_mission.request.kind==MC_ARM && g_mission.request.action==PICK_RAW &&
+       need_align && raw_watch.paused)) return 0;
     if(work_hold) return (uint8_t)(g_ops_goal.request_id==work_hold && g_ops_nav.ack_id==work_hold &&
         (g_ops_nav.state==OPS_NAV_RUNNING || g_ops_nav.state==OPS_NAV_HOLDING));
     if(g_mission.request.kind==MC_NAV || g_mission.request.kind==MC_TURN || (g_mission.request.kind==MC_QR && nav_id)) return 1;
@@ -790,7 +913,7 @@ uint8_t competition_drive_permitted(uint32_t now) {
  * feedback queries are polling only. Only the lift (ID5) is active. Reach stays mechanically fixed.
  * Only empty-hand pickups and ALIGN_SLOT can request XY. */
 typedef enum { A_IDLE,A_CLEAR=2,A_ROTATE,A_ALIGN=5,A_LOWER,
-               A_GRIP=8,A_RAISE,A_STOWED=12,A_OUT_ZERO,A_BACK_ZERO,A_BACK_WORK } arm_state_t;
+               A_GRIP=8,A_RAISE,A_STOWED=12,A_OUT_ZERO,A_BACK_ZERO,A_BACK_WORK,A_RAW_BRAKE,A_RAW_RETURN } arm_state_t;
 static arm_state_t ast;
 static mission_request_t aq;
 static uint32_t arm_started,phase_started,pose_frames,axis_epoch,axis_errors,gm_epoch;
@@ -798,7 +921,8 @@ static uint32_t last_poll,settled_at;
 static uint8_t entered,settling,initialized;
 static uint8_t idle_pose;
 static float idle_lift,idle_angle;
-static float target_axis;
+static float target_axis,brake_pos;
+static pi_target_t raw_bottom;
 static id6_relative_t lift_ref; /* Task06 owns the initial ID5 encoder reference. */
 static const competition_pose_t *ap;
 static competition_car_path_t car_path;
@@ -857,7 +981,7 @@ static uint8_t settled(uint8_t ok,uint32_t now) {
     return (uint8_t)(now-settled_at>=200U);
 }
 void competition_arm_init(void) {
-    lift_ref.valid=0U;
+    lift_ref.valid=0U;raw_retreat=0;
     ast=A_IDLE;aq.id=0;task06_tick=HAL_GetTick();arm_ready=0;initialized=idle_pose=0;arm_fault=0;
     visual_y_align_init();
 }
@@ -927,6 +1051,45 @@ int16_t competition_arm_poll(uint32_t now) {
                                      fabsf(lift.rpm)>2.0f))) {
             arm_finish(0x81016,0);return 0;
         }
+    }
+    /* Only before the close command. A moving camera cannot provide a
+     * calibrated lift parallax model. Veto loss, colour changes and offsets
+     * outside the same grip tolerance. Do not steer from a descending view. */
+    if(aq.action==PICK_RAW && (ast==A_LOWER || (ast==A_GRIP && !was_entered))) {
+        pi_target_t t;
+        uint8_t ok;
+        pi_link_get_raw_target(&t);
+        ok=(uint8_t)(t.valid && t.task==PI_TASK_BLOCK && t.task_generation==raw_generation &&
+           t.color==aq.color && abs(t.dx-PI_GRIP_DX)<NAV_VISUAL_LIMIT_PX &&
+           abs(t.dy-PI_GRIP_DY)<NAV_VISUAL_LIMIT_PX);
+        if(ast==A_LOWER && !was_entered) raw_bottom.valid=0;
+        if(ok && ast==A_LOWER && !settling) raw_bottom=t;
+        if(ok && raw_bottom.valid && (ast==A_GRIP || settling) &&
+           (abs(t.dx-raw_bottom.dx)>3 || abs(t.dy-raw_bottom.dy)>3)) ok=0;
+        if(!ok) {
+            raw_retreat=1;
+            vTaskSuspendAll();X_V2_Stop_Now(5U,false);(void)xTaskResumeAll();
+            phase(A_RAW_BRAKE,now);brake_pos=lift.pos;
+            return gimbal_update(gm.rotor_angle,gm.rotor_speed);
+        }
+        if(ast==A_GRIP && (int32_t)(t.last_rx_tick-t.age_ms-phase_started)<=0)
+            return gimbal_update(gm.rotor_angle,gm.rotor_speed);
+    }
+    if(ast==A_RAW_BRAKE) {
+        uint8_t stopped=(uint8_t)((int32_t)(lift.vel_tick-phase_started)>0 &&
+            (int32_t)(lift.pos_tick-phase_started)>0 && fabsf(lift.rpm)<=2.0f &&
+            fabsf(lift.pos-brake_pos)<=2.0f);
+        if(!stopped) brake_pos=lift.pos;
+        if(settled(stopped,now)) phase(A_RAW_RETURN,now);
+        return gimbal_update(gm.rotor_angle,gm.rotor_speed);
+    }
+    if(ast==A_RAW_RETURN) {
+        if(!was_entered) {entered=1;move_lift(cfg()->clearance_lift_deg,now);}
+        else if(settled(lift_reached(now),now)) {
+            phase(A_ALIGN,now);
+            taskENTER_CRITICAL();need_align=1;align_finished=2;align_released=2;taskEXIT_CRITICAL();
+        }
+        return ast==A_IDLE?0:gimbal_update(gm.rotor_angle,gm.rotor_speed);
     }
     if(ast==A_ALIGN) {
         if(now-phase_started>=cfg()->raw_wait_ms) {arm_finish(0x81023,0);return 0;}

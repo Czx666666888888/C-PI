@@ -122,6 +122,8 @@ void pi_link_configure_filter(const pi_filter_config_t *config);
  * rings from 0x07, retaining temporal consensus. Unknown/white blocks do not authorize motion.
  * A task switch, lost source, empty result or expired observation invalidates it. */
 void pi_link_get_control_target(pi_target_t *target);
+/* Newest selected RAW measurement, veto only. Never use it for drive commands. */
+void pi_link_get_raw_target(pi_target_t *target);
 /* Gripper in raw LOCALIZATION coordinates. */
 #define PI_GRIP_DX (290 - 320)
 #define PI_GRIP_DY (240 - 260)

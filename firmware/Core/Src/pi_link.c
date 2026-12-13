@@ -603,6 +603,19 @@ static uint8_t utf8_next(const uint8_t *text, uint16_t length, uint16_t *at, uin
 }
 
 static pi_selection_t competition_selection,competition_hand;
+static pi_target_t raw_latest;
+void pi_link_get_raw_target(pi_target_t *target) {
+    uint8_t fault;
+    taskENTER_CRITICAL();
+    *target=raw_latest;
+    fault=rx_fault || competition_selection.enabled!=PI_SELECT_RAW ||
+          task_mailbox!=0xFFU || g_pi_task_info.state!=PI_TASK_ACTIVE ||
+          g_pi_task_info.active_task!=PI_TASK_BLOCK ||
+          target->task_generation!=g_pi_task_info.generation;
+    taskEXIT_CRITICAL();
+    if(fault || !pi_link_heartbeat_online() ||
+       !fresh(target,HAL_GetTick(),CPI_PI_LOC_CONTROL_TIMEOUT_MS)) target->valid=0;
+}
 static uint8_t competition_locked, competition_lost;
 static int16_t competition_dx, competition_dy;
 static uint8_t ring_slot,ring_empty;
@@ -612,7 +625,7 @@ void pi_link_select_block(const pi_selection_t *selection) {
 }
 void pi_link_select_station(const pi_selection_t *selection,const pi_selection_t *hand) {
     taskENTER_CRITICAL();
-    ring_empty=0;
+    ring_empty=0;raw_latest.valid=0;
     if(hand) competition_hand=*hand;else competition_hand.enabled=0U;
     competition_selection=*selection;competition_locked=competition_lost=0U;
     reset_filter();
@@ -787,6 +800,8 @@ static void select_localization_target(void)
     target.seq=loc_scratch.seq; target.age_ms=loc_scratch.age_ms; target.last_rx_tick=loc_scratch.last_rx_tick;
     if(competition_selection.enabled) {
         select_station_target(&target);
+        /* The consensus point can lag a departing turntable by several frames. */
+        if(competition_selection.enabled==PI_SELECT_RAW) raw_latest=target;
     } else if (task==PI_TASK_BLOCK) {
         if (loc_scratch.valid && loc_scratch.block_count) {
             const pi_block_t *block=&loc_scratch.blocks[0];
