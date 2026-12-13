@@ -806,7 +806,7 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
        g_chassis_can_tx_drop_count!=can_errors || g_6020_tx_drop_count!=gm_errors || arm_fault || now-task06_tick>=50U) {
         fault(arm_fault?ME_ARM:ME_LINK,arm_fault?arm_fault:0x74003U,now);return;
     }
-    if(now-g_mission.started>=cfg()->match_limit_ms) {fault(ME_TIMEOUT,0x74004,now);return;}
+    if(competition_limit_reached(now-g_mission.started,cfg()->match_limit_ms)) {fault(ME_TIMEOUT,0x74004,now);return;}
     if(!vehicle_legal()) {fault(ME_NAV,0x7400E,now);return;}
     pi_link_get_task_info(&info);
     if(expected_pi_task) {

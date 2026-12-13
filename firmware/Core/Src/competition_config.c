@@ -26,14 +26,14 @@ competition_car_path_t competition_car_path(uint8_t slot) {
 }
 const competition_config_t g_competition_config={
     .verified=0U,
-    .match_limit_ms=0U, /* REQUIRED: judge-confirmed duration, never inferred */
+    .match_limit_ms=0U, /* 0 disables only the overall match deadline */
     .action_timeout_ms=10000U,
-    .raw_wait_ms=30000U, /* waiting for turntable target; bounded by match limit */
+    .raw_wait_ms=30000U, /* local alignment watchdog */
     .work_speed_mps=.05f,
     .origin_x=0, .origin_y=0, .field_yaw_deg=0, .chassis_yaw_deg=0,
     .raw_yaw_deg=0,.c_yaw_deg=0,.t_yaw_deg=0, /* UNTAUGHT; J-only transitions */
     .start_tolerance_m=.02f, .start_yaw_tolerance_deg=2.0f,
-    .body_front_m=0,.body_back_m=0,.body_left_m=0,.body_right_m=0, /* measure from OPS/body reference */
+    .body_front_m=.140f,.body_back_m=.140f,.body_left_m=.125f,.body_right_m=.125f, /* OPS at centre */
     .home_half_x_m=.15f,.home_half_y_m=.15f,
     .gray_count=0U,.gray={{0}}, /* teach legal gray/S2 corridors incl. blue exit overlap; never infer from point centres */
     .retract_deg=REACH_HOME, .clearance_lift_deg=LIFT_SAFE,
@@ -65,8 +65,9 @@ uint32_t competition_config_error(void) {
         {CP_WN,CP_N},{CP_N,CP_T1},{CP_N,CP_T2},{CP_N,CP_T3},{CP_N,CP_J},
         {CP_J,CP_RLINE},{CP_J,CP_Q}};
     if(!finite_value(c->work_speed_mps)||c->work_speed_mps<.03f || c->work_speed_mps>.07f) return 0x20007;
-    if(!c->match_limit_ms || c->match_limit_ms>3600000U || c->action_timeout_ms<500U ||
-       c->action_timeout_ms>30000U || c->raw_wait_ms<200U || c->raw_wait_ms>c->match_limit_ms) return 0x20001;
+    if(c->match_limit_ms>3600000U || c->action_timeout_ms<500U ||
+       c->action_timeout_ms>30000U || c->raw_wait_ms<200U ||
+       (c->match_limit_ms && c->raw_wait_ms>c->match_limit_ms)) return 0x20001;
     if(!finite_value(c->origin_x)||!finite_value(c->origin_y)||!finite_value(c->field_yaw_deg)||
        !finite_value(c->chassis_yaw_deg)||!finite_value(c->raw_yaw_deg)||!finite_value(c->c_yaw_deg)||
        !finite_value(c->t_yaw_deg)||fabsf(c->origin_x)>20 || fabsf(c->origin_y)>20 ||

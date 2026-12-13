@@ -32,6 +32,9 @@ typedef struct {
     competition_pose_t poses[AP_COUNT];
 } competition_config_t;
 extern const competition_config_t g_competition_config;
+static inline uint8_t competition_limit_reached(uint32_t elapsed_ms,uint32_t limit_ms) {
+    return (uint8_t)(limit_ms!=0U && elapsed_ms>=limit_ms);
+}
 uint32_t competition_config_error(void); /* 0=valid; precise first missing field */
 void competition_field_to_ops(float x,float y,float *ox,float *oy);
 #endif
