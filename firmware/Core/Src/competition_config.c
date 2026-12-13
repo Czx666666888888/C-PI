@@ -3,14 +3,11 @@
 #include "sg90_pulse.h"
 #include <math.h>
 
-/* Shared teaching sheet. Motor5/6 signed encoder degrees, NOT mm.
- * UNSET fails validation even when encoder zero is a legitimate teach point.
- * Replace each UNSET once. Leave verification off until tested on hardware. */
-#define UNSET           1000000.0f
-/* Align both marks before power-up. ID6 retains its driver reference. */
+/* ID5 signed motor degrees from ARM_HOME. Leave verification off until tested. */
+/* Align both marks before power-up. Fix ID6 mechanically at zero; no motor commands or feedback. */
 #define REACH_HOME      0.0f
 #define REACH_RAW       REACH_HOME /* external XY starts at the mark */
-#define REACH_CAR       UNSET
+#define REACH_CAR       REACH_HOME
 #define REACH_GROUND    REACH_HOME
 #define REACH_STACK     REACH_GROUND
 #define REACH_QR        REACH_HOME

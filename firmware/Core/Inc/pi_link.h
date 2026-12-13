@@ -122,13 +122,14 @@ void pi_link_configure_filter(const pi_filter_config_t *config);
  * rings from 0x07, retaining temporal consensus. Unknown/white blocks do not authorize motion.
  * A task switch, lost source, empty result or expired observation invalidates it. */
 void pi_link_get_control_target(pi_target_t *target);
-/* KEY block alignment only. Always read a fresh copy of the filtered V1
+/* Gripper alignment for blocks and match rings. Always read a fresh copy of the filtered V1
  * target. LOCALIZATION uses (320,240), +right/+up. TARGET already uses
  * the gripper (290,260). Leave the wire data and shared filter untouched. */
-static inline void pi_link_get_alignment_target(pi_target_t *target, uint8_t key_xy)
+static inline void pi_link_get_alignment_target(pi_target_t *target, uint8_t gripper_reference)
 {
     pi_link_get_control_target(target);
-    if (key_xy && target->valid && target->source_type == 7U && target->task == PI_TASK_BLOCK) {
+    if (gripper_reference && target->valid && target->source_type == 7U &&
+        (target->task == PI_TASK_BLOCK || target->task == PI_TASK_RING)) {
         target->dx += 320 - 290;
         target->dy += 260 - 240;
     }

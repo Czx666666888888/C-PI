@@ -84,7 +84,7 @@ static volatile uint32_t control_tick;
 static uint32_t goal_at, settle_at, settle_frame;
 static ops_nav_command_t goal;
 static pi_target_t visual_binding;
-static uint32_t visual_request_id;
+static uint32_t visual_request_id, chassis_xy_request;
 static uint32_t supervised_request;
 static uint8_t visual_paused;
 void ops_nav_visual_supervise(uint32_t request, uint8_t paused) {
@@ -92,7 +92,6 @@ void ops_nav_visual_supervise(uint32_t request, uint8_t paused) {
     visual_paused=paused;
 }
 volatile uint32_t g_ops_visual_align_trigger, g_ops_visual_align_request_id;
-#define NAV_VISUAL_LIMIT_PX 10
 #define NAV_VISUAL_KP 0.0014f
 #define NAV_VISUAL_MAX_SPEED 0.07f
 #define NAV_VISUAL_TIMEOUT_MS 10000U
@@ -202,7 +201,7 @@ uint32_t ops_nav_rotate_in_place(float delta_yaw_deg) {
 }
 uint32_t ops_nav_rotate_90(void) { return ops_nav_rotate_in_place(90.0f); }
 uint32_t ops_nav_forward(float distance) { return ops_nav_move_relative(distance,0.0f,0.0f); }
-static uint32_t submit_visual(uint32_t continuous) {
+static uint32_t submit_visual(uint32_t continuous,uint8_t chassis_xy) {
     pi_target_t target;
     uint32_t id=0U;
     taskENTER_CRITICAL();
@@ -218,14 +217,15 @@ static uint32_t submit_visual(uint32_t continuous) {
         g_ops_goal.command=8U; g_ops_goal.hold_position=continuous;
         visual_binding=target;
         id=g_ops_goal.request_id+1U; if(!id) id=1U;
-        visual_request_id=id;
+        visual_request_id=id;chassis_xy_request=chassis_xy?id:0U;
         __DMB(); g_ops_goal.request_id=id;
     }
     taskEXIT_CRITICAL();
     return id;
 }
-uint32_t ops_nav_align_visual(void) { return submit_visual(0U); }
-uint32_t ops_nav_align_visual_continuous(void) { return submit_visual(1U); }
+uint32_t ops_nav_align_visual(void) { return submit_visual(0U,0U); }
+uint32_t ops_nav_align_visual_continuous(void) { return submit_visual(1U,0U); }
+uint32_t ops_nav_align_visual_xy(void) { return submit_visual(1U,1U); }
 uint32_t ops_nav_stop(void) {
     uint32_t id;
     taskENTER_CRITICAL();
@@ -487,9 +487,9 @@ void ops_nav_step(uint32_t now, uint8_t ready, float *vx, float *vy, float *wz) 
     if(goal.command==8U) {
         pi_target_t target;
         float lateral, side_speed, forward, start_s, start_c;
-        uint8_t chassis_xy=CPI_VISUAL_XY_TEST && CPI_KEY_CHASSIS_XY &&
-                           goal.hold_position && supervised_request==goal.request_id;
-        pi_link_get_alignment_target(&target, goal.hold_position && supervised_request==goal.request_id);
+        uint8_t chassis_xy=goal.hold_position && chassis_xy_request==goal.request_id;
+        pi_link_get_alignment_target(&target, supervised_request==goal.request_id ?
+                                     visual_binding.task==PI_TASK_BLOCK : chassis_xy);
         /* Only the KEY XY coordinator supervises this exact continuous request. */
         if(!(goal.hold_position && supervised_request==goal.request_id) &&
            (uint32_t)(now-goal_at)>=goal.timeout_ms) { stop(OPS_NAV_GOAL_TIMEOUT); goto done; }
@@ -524,7 +524,7 @@ void ops_nav_step(uint32_t now, uint8_t ready, float *vx, float *vy, float *wz) 
         if(fabsf(ea)>NAV_TRANSLATION_YAW_LIMIT_DEG*(PI_F/180.0f)) goto done;
         forward=abs(target.dx)<NAV_VISUAL_LIMIT_PX?0.0f:limit(NAV_VISUAL_KP*target.dx,goal.max_speed_mps);
         if(chassis_xy) {
-            /* KEY: both errors refer to the gripper. OPS holds heading only. */
+            /* Both translations use visual error. OPS holds heading only. */
             side_speed=abs(target.dy)<NAV_VISUAL_LIMIT_PX?0.0f:limit(
                 CPI_KEY_CHASSIS_DY_SIGN*NAV_VISUAL_KP*target.dy,CPI_KEY_CHASSIS_Y_MAX_MPS);
         } else {

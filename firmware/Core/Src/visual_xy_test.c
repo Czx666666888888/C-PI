@@ -6,17 +6,19 @@
 #include "bsp_can.h"
 #include "stm32f4xx_hal.h"
 #include <stdio.h>
+#include <stdlib.h>
 
 volatile visual_xy_debug_t g_visual_xy;
 volatile uint32_t g_visual_xy_stop;
 static uint32_t armed_at, started, pose_at, pose_frames, settled_at;
+static uint16_t hold_seq;
 static uint8_t task_requested, pose_settling, settling;
 static pi_target_t binding;
 static uint32_t loss_at, last_publication, bound_rx_errors;
 static uint8_t enabled,xy_task;
 static uint32_t runtime_id;
 static uint8_t chassis_xy(void) {
-    return CPI_VISUAL_XY_TEST && CPI_KEY_CHASSIS_XY && !g_visual_xy.runtime_request;
+    return g_visual_xy.runtime_request || (CPI_VISUAL_XY_TEST && CPI_KEY_CHASSIS_XY);
 }
 static uint8_t running(void) {
     return (uint8_t)(g_visual_xy.state==VISUAL_XY_WAIT_HOLD || g_visual_xy.state==VISUAL_XY_RUNNING);
@@ -97,7 +99,7 @@ uint32_t visual_xy_runtime_start(uint32_t now) {
     return runtime_id;
 }
 void visual_xy_runtime_cancel(void) {
-    if(enabled) finish(VISUAL_XY_STOPPED,0U);
+    if(enabled && (running() || g_visual_xy.state==VISUAL_XY_WAIT_LINK)) finish(VISUAL_XY_STOPPED,0U);
     enabled=0U;
 }
 uint8_t visual_xy_test_y_permitted(uint32_t now) {
@@ -106,7 +108,7 @@ uint8_t visual_xy_test_y_permitted(uint32_t now) {
 }
 uint8_t visual_xy_test_drive_permitted(uint32_t now) {
     return (uint8_t)(enabled && g_visual_xy.state==VISUAL_XY_RUNNING &&
-      !g_visual_xy.loss && g_visual_y.hold_ready && !g_visual_y_motion_gate && !g_visual_y.y_busy &&
+      !g_visual_xy.loss && g_visual_y.hold_ready && (chassis_xy() || (!g_visual_y_motion_gate && !g_visual_y.y_busy)) &&
       (uint32_t)(now-g_visual_y.service_tick)<CPI_VISUAL_XY_SERVICE_TIMEOUT_MS &&
       (uint32_t)(now-g_visual_xy.service_tick)<CPI_VISUAL_XY_SERVICE_TIMEOUT_MS);
 }
@@ -156,7 +158,7 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
     g_visual_xy.service_tick=now;
     if(g_visual_xy_stop) { g_visual_xy_stop=0U;finish(VISUAL_XY_STOPPED,0U);return; }
     if(g_visual_xy.state!=VISUAL_XY_WAIT_LINK && !active) return;
-    pi_link_get_alignment_target(&target, CPI_VISUAL_XY_TEST && !g_visual_xy.runtime_request);
+    pi_link_get_alignment_target(&target, g_visual_xy.runtime_request || (CPI_VISUAL_XY_TEST && xy_task==PI_TASK_BLOCK));
     pi_link_get_task_info(&task);
     if(target.valid) { g_visual_xy.dx=target.dx;g_visual_xy.dy=target.dy; }
     g_visual_xy.wait_flags=(pi_link_heartbeat_online()?1U:0U) |
@@ -235,7 +237,7 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
     }
     if(g_visual_xy.state==VISUAL_XY_WAIT_HOLD) {
         if(g_visual_xy.loss || !g_visual_y.hold_ready) return;
-        g_visual_xy.x_request=ops_nav_align_visual_continuous();
+        g_visual_xy.x_request=chassis_xy()?ops_nav_align_visual_xy():ops_nav_align_visual_continuous();
         if(!g_visual_xy.x_request) { finish(VISUAL_XY_FAULT,12U);return; }
         if(g_visual_y_supervised) ops_nav_visual_supervise(g_visual_xy.x_request,0U);
         g_visual_xy.state=VISUAL_XY_RUNNING;return;
@@ -248,6 +250,14 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
     if(chassis_xy()) {
         g_visual_xy.aligned=(uint8_t)(!g_visual_xy.loss && g_visual_y.hold_ready &&
                                       g_ops_nav.state==OPS_NAV_HOLDING);
+        /* KEY holds continuously. A match action needs another fresh observation
+         * after navigation settles before releasing the chassis to Task04. */
+        if(g_visual_xy.runtime_request) {
+            if(!g_visual_xy.aligned || abs(target.dx)>=NAV_VISUAL_LIMIT_PX ||
+               abs(target.dy)>=NAV_VISUAL_LIMIT_PX) settling=0U;
+            else if(!settling) { settling=1U;settled_at=now;hold_seq=target.seq; }
+            else if(now-settled_at>=200U && hold_seq!=target.seq) finish(VISUAL_XY_REACHED,0U);
+        }
         return;
     }
     /* Task04 polls again after ops_nav_step, before publishing chassis output.

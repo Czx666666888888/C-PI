@@ -12,19 +12,18 @@
 #define taskEXIT_CRITICAL()
 #define vTaskSuspendAll()
 #define xTaskResumeAll() 0
-#define X_V2_Stop_Now(...) ((void)0)
-#define X_V2_En_Control(...) ((void)0)
-#define X_V2_Read_Sys_Params(...) ((void)0)
+#define X_V2_Stop_Now(addr,...) assert((addr)==5U)
+#define X_V2_En_Control(addr,...) assert((addr)==5U)
+#define X_V2_Read_Sys_Params(addr,...) assert((addr)==5U)
 static float raw_lift=-242.3f;
 static unsigned lift_moves;
 static void move_fake(unsigned addr,unsigned dir,float deg) {
-    if(addr==5U) {raw_lift+=dir?-deg:deg;lift_moves++;}
+    assert(addr==5U);raw_lift+=dir?-deg:deg;lift_moves++;
 }
 #define X_V2_Traj_Pos_Control(addr,dir,acc,dec,rpm,deg,ref,sync) move_fake(addr,dir,deg)
 #define visual_y_align_init()
 #define visual_y_align_release()
-#define visual_y_align_prepare_hold(v) 0
-#define visual_y_align_step(...) 0
+#define visual_y_chassis_hold(v) (*(v)=42,1)
 static int active_task=PI_TASK_BLOCK;
 #define task_active(x) ((x)==active_task)
 #define competition_config_error() 0
@@ -55,16 +54,17 @@ void pi_link_get_localization(pi_localization_t *l) {
 void pi_link_get_control_target(pi_target_t *t) {*t=(pi_target_t){.valid=1,.color=aq.color};}
 static void step(void) {
     task04_tick+=20;
-    for(int i=0;i<2;i++) {
+    {
         axis_feedback_t a={0};a.pos_seen=a.vel_seen=1;a.frames=a.vel_tick=a.pos_tick=task04_tick;
-        if(!i) a.pos=raw_lift;
-        feedback[i]=a;
+        a.pos=raw_lift;
+        feedback[0]=a;
     }
     int v=competition_arm_poll(task04_tick);
     assert(!arm_fault && v==42);
 }
 int main(void) {
     settings=g_competition_config;
+    assert(settings.poses[AP_CAR].extend_deg==0);
     assert(settings.retract_deg==0 && settings.poses[AP_HOME].extend_deg==0);
     assert(settings.poses[AP_HOME].contact_lift_deg==0);
     settings.clearance_lift_deg=-45;
@@ -110,9 +110,9 @@ int main(void) {
         settings.poses[p]=settings.poses[AP_CAR];
         settings.poses[p].contact_lift_deg=p==AP_RAW?-360:p==AP_GROUND?-720:-540;
         settings.poses[p].base=settings.poses[p].post_base=(competition_roi_t){29,31,-1,1,1};
-        for(int i=0;i<100 && !need_align;i++) {step();assert(ast!=A_EXTEND);}
+        for(int i=0;i<100 && !need_align;i++) step();
         assert(need_align && ast==A_ALIGN && angle==210);
-        align_finished=2;step();assert(ast==A_REZERO && !need_align);
+        step();align_finished=2;step();
         for(int i=0;i<50 && align_released!=2;i++) step();
         assert(need_align && align_released==2 && ast==A_ALIGN);
         align_released=0;align_finished=1;step();
@@ -132,6 +132,6 @@ int main(void) {
     assert(arm_result.id==arm_box.id && arm_result.mechanical && lift_moves);
     step();assert(fabsf(raw_lift+242.3f)<0.01f && fabsf(lift_ref.zero+242.3f)<0.01f);
     puts("PASS Task06 ID5 nonzero boot, five relative heights and return to original mark");
-    puts("PASS Task06 external zero start, loss/retract, RING to BLOCK handoff and stack (synthetic)");
+    puts("PASS Task06 fixed reach without ID6, loss/reacquire, RING to BLOCK handoff and stack (synthetic)");
     puts("PASS Task06 STOW/TAKE A/B/C; decreasing returns -150/-180/-210 and idle hold (synthetic)");
 }

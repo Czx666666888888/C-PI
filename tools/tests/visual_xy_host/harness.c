@@ -55,8 +55,8 @@ static void cycle(int dx,int dy,unsigned color) {
  if(wire_pi) {
   hb();ack_task();
   /* Scenarios specify desired control errors. Encode the corresponding
-   * 640x480 camera-center wire coordinates for KEY blocks. */
-  if(!g_visual_xy.runtime_request && g_pi_task_info.active_task==PI_TASK_BLOCK) {
+   * 640x480 camera-center wire coordinates for KEY blocks and match alignment. */
+  if(g_visual_xy.runtime_request || g_pi_task_info.active_task==PI_TASK_BLOCK) {
    dx-=30;dy-=20;
   }
   visual(dx,dy,color,0);
@@ -76,17 +76,17 @@ static void cycle(int dx,int dy,unsigned color) {
  ops_nav_step(tick,1,&vx,&vy,&wz);
  visual_xy_test_poll(tick,1);
  if(!visual_xy_test_drive_permitted(tick))vx=vy=wz=0;
-#if CPI_KEY_CHASSIS_XY
+ if(CPI_KEY_CHASSIS_XY || g_visual_xy.runtime_request) {
  uint8_t status=visual_y_chassis_hold(&v);
  if(status>=2)g_visual_xy.hold_fault=status;
-#else
+ } else {
  int16_t prepared=0;
  if(!g_visual_y.hold_owned) {
   uint8_t status=visual_y_align_prepare_hold(&prepared);
   if(status>=2)g_visual_xy.hold_fault=status;
  }
  if(!visual_y_align_step(tick,visual_xy_test_y_permitted(tick) && !g_visual_xy.hold_fault,&v))v=prepared;
-#endif
+ }
  set_GM6020_motor_voltage(&hcan1,v);
  assert(!(motor_signed_rpm10 && (vx || vy || wz)));
  assert(!g_gm6020_test_command.request_id); /* No full GM6020 test goal submitted. */
@@ -190,10 +190,10 @@ int main(int argc,char **argv) {
    uint8_t p[]={0,0,0,2,30,0,20,0,40,0,20,0};send_frame(7,p,sizeof p,0);
    pi_link_get_control_target(&t);assert(!t.valid);
    pi_link_select_ring(&choose,0,7);
-   assert(visual_xy_runtime_start(tick));
+   wire_motor=0;assert(visual_xy_runtime_start(tick));
    for(unsigned i=0;i<180 && g_visual_xy.state!=VISUAL_XY_RUNNING;i++) cycle(30,20,0);
    for(unsigned i=0;i<5;i++) cycle(30,20,0);
-   assert(vx>0 && !motor_signed_rpm10);
+   assert(vx>0 && vy>0 && !motor_signed_rpm10);
    for(unsigned i=0;i<20;i++) cycle(15,10,0);
    for(unsigned i=0;i<180 && g_visual_xy.state!=VISUAL_XY_REACHED;i++) cycle(0,0,0);
    assert(g_visual_xy.state==VISUAL_XY_REACHED && task_count==1);
@@ -229,16 +229,16 @@ int main(int argc,char **argv) {
   stop_hold();visual_y_align_release();
   uint32_t first=visual_xy_runtime_start(tick);assert(first);
   assert(!visual_xy_runtime_start(tick));
-  /* The repeatable runtime API keeps its original motor direction. */
-  for(unsigned i=0;i<150 && !motor_signed_rpm10;i++)cycle(0,40,1);
-  assert(motor_signed_rpm10==80);
+  int sends=speed_calls+read_calls+stop_calls+step_calls;
+  for(unsigned i=0;i<150 && !vy;i++)cycle(0,40,1);
+  assert(vy>0 && !vx && !motor_signed_rpm10);
   for(unsigned i=0;i<200 && g_visual_xy.state!=VISUAL_XY_REACHED;i++)cycle(0,0,1);
   assert(g_visual_xy.state==VISUAL_XY_REACHED && g_visual_xy.runtime_request==first && task_count==1);
   visual_y_align_release();uint32_t second=visual_xy_runtime_start(tick);assert(second>first);
   for(unsigned i=0;i<200 && g_visual_xy.state!=VISUAL_XY_REACHED;i++)cycle(0,0,1);
   assert(g_visual_xy.state==VISUAL_XY_REACHED && g_visual_xy.runtime_request==second && task_count==1);
   visual_xy_runtime_cancel();visual_y_align_release();assert(!g_visual_y.hold_owned);
-  assert(!visual_xy_test_drive_permitted(tick));puts("runtime_repeat PASS");return 0;
+  assert(!visual_xy_test_drive_permitted(tick));assert(sends==speed_calls+read_calls+stop_calls+step_calls);puts("runtime_repeat PASS");return 0;
  }
  if(!strcmp(mode,"prior_disconnect") || !strcmp(mode,"pending_disconnect")) {
   pi_filter_config_t cfg={320,240,12};pi_link_configure_filter(&cfg);gimbal_PID_init();
