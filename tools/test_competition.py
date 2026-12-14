@@ -9,8 +9,14 @@ out = root / '.local/competition-tests'
 out.mkdir(parents=True, exist_ok=True)
 gcc = shutil.which('gcc')
 assert gcc, 'Host gcc required for software-only checks'
+port = (root/'firmware/Core/Src/competition_port.c').read_text(encoding='utf-8')
+# Exercise the production frame conversion and body bounds using synthetic OPS poses.
+geo = port[port.index('/* Captured once at the boundary'):port.index('volatile uint32_t g_competition_stop')]
+geo += port[port.index('static float start_x,'):port.index('static uint8_t nav_done(')]
+geo += port[port.index('static void field_pose('):port.index('static uint8_t action_window(')]
+(out/'field_actual.inc').write_text(geo, encoding='utf-8')
 exe = out / 'core.exe'
-command = [gcc, '-std=c99', '-Wall', '-Wextra', '-Werror',
+command = [gcc, '-I', str(out), '-std=c99', '-Wall', '-Wextra', '-Werror',
                 '-I', str(root/'firmware/Core/Inc'),
                 str(root/'tools/tests/competition_host/core.c'),
                 str(root/'firmware/Core/Src/competition.c')]
@@ -39,7 +45,6 @@ assert 'ops_nav_test_route()' not in result.stdout and 'chassis_forward_for(' no
 print('PASS competition exclusive boot; trace .local/competition-sequence.csv; hardware UNVERIFIED')
 
 # Exercise the production Task06 arm FSM without HAL, CAN, UART or motors.
-port = (root/'firmware/Core/Src/competition_port.c').read_text(encoding='utf-8')
 arm = port[port.index('typedef struct {'):port.index('volatile uint32_t g_competition_stop')]
 arm += 'static volatile uint8_t arm_last_stage;\n'
 arm += port[port.index('static uint8_t fresh_axis'):port.index('void competition_can_feedback')]
@@ -56,6 +61,7 @@ link = (root/'firmware/Core/Src/pi_link.c').read_text(encoding='utf-8')
 check = link[link.index('uint8_t pi_link_order_row'):link.index('/* The Pi orders observations')]
 qr = port[port.index('static void scan_poll('):port.index('static uint8_t ring_action')]
 (out/'scan_actual.inc').write_text(qr, encoding='utf-8')
+check += port[port.index('static float field_heading('):port.index('static void competition_field_to_ops(')]
 check += port[port.index('static uint8_t ring_action'):port.index('static void reset_selector')]
 check += port[port.index('/* Task04 only. Compare observations'):port.index('void competition_poll(')]
 (out/'observe_actual.inc').write_text(check, encoding='utf-8')

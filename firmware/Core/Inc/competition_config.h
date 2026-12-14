@@ -19,9 +19,9 @@ typedef struct {
     uint32_t match_limit_ms, action_timeout_ms, raw_wait_ms;
     float work_speed_mps; /* QR search and R approach only; preserves controller parameters */
     float qr_search_x[2]; /* first and second QR search endpoints */
-    float origin_x,origin_y, field_yaw_deg, chassis_yaw_deg;
-    float raw_yaw_deg,c_yaw_deg,t_yaw_deg; /* absolute OPS heading; change only at J */
-    float start_tolerance_m, start_yaw_tolerance_deg;
+    float chassis_yaw_deg; /* S2 is the local zero heading */
+    float raw_yaw_deg,c_yaw_deg,t_yaw_deg; /* relative to KEY heading; change only at J */
+    float start_yaw_tolerance_deg; /* station observation tolerance */
     float body_front_m,body_back_m,body_left_m,body_right_m;
     float home_half_x_m,home_half_y_m; /* measured legal blue rectangle about S2 */
     uint8_t gray_count;
@@ -37,5 +37,4 @@ static inline uint8_t competition_limit_reached(uint32_t elapsed_ms,uint32_t lim
     return (uint8_t)(limit_ms!=0U && elapsed_ms>=limit_ms);
 }
 uint32_t competition_config_error(void); /* 0=valid; precise first missing field */
-void competition_field_to_ops(float x,float y,float *ox,float *oy);
 #endif

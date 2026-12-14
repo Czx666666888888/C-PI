@@ -38,6 +38,11 @@ static volatile uint32_t arm_received_id;
 static volatile uint32_t raw_generation;
 static volatile uint8_t raw_retreat; /* Task06 requests a stop before returning open. */
 static volatile uint8_t arm_cancel,need_align,align_finished,align_released,arm_ready;
+/* Captured once at the boundary fault, before the scheduler latches it. */
+static struct {
+    int32_t x_mm,y_mm,yaw_tenths,over_mm;
+    uint8_t rect,side;
+} road_failure;
 volatile uint32_t g_competition_stop;
 volatile competition_fault_t g_competition_fault;
 static volatile uint8_t arm_last_stage;
@@ -49,7 +54,7 @@ static uint8_t expected_pi_task,pi_bound;
 static uint16_t stable_seq;
 static int16_t stable_dx,stable_dy;
 static uint8_t stable,source_stable,selector_set;
-static float start_x,start_y,start_yaw;
+
 static char locked_code[16];
 static uint32_t pi_errors,ops_errors,can_errors;
 static uint16_t gm_errors;
@@ -357,13 +362,29 @@ static void accepted(uint32_t now,uint32_t raw,uint8_t mechanical,uint8_t materi
     if(g_mission.state==M_FAILED) fault(g_mission.error,g_mission.raw_error,now);
     else if(terminal()) stop_all();
 }
+/* Task04 only. The OPS driver continues to use its original world frame.
+ * +X forward, +Y right, positive yaw CCW. Latch once, before ARM_HOME. */
+static float start_x,start_y,start_yaw,start_cos,start_sin;
+static void capture_start(void) {
+    float angle;
+    start_x=g_ops_pose.x_m;start_y=g_ops_pose.y_m;start_yaw=g_ops_pose.yaw_deg;
+    angle=remainderf(start_yaw,360.0f)*.0174532925199433f;
+    start_cos=cosf(angle);start_sin=sinf(angle);
+}
+static float field_heading(void) {
+    return remainderf(g_ops_pose.yaw_deg-start_yaw,360.0f);
+}
+static void competition_field_to_ops(float x,float y,float *ox,float *oy) {
+    *ox=start_x+start_cos*x+start_sin*y;
+    *oy=start_y-start_sin*x+start_cos*y;
+}
 static uint32_t move_field(float x,float y,float yaw) {
     float ox,oy;competition_field_to_ops(x,y,&ox,&oy);
-    return ops_nav_move_to(ox,oy,yaw);
+    return ops_nav_move_to(ox,oy,start_yaw+yaw);
 }
 static uint32_t move_field_slow(float x,float y,float yaw) {
     float ox,oy;competition_field_to_ops(x,y,&ox,&oy);
-    return ops_nav_move_to_limited(ox,oy,yaw,cfg()->work_speed_mps,30000U);
+    return ops_nav_move_to_limited(ox,oy,start_yaw+yaw,cfg()->work_speed_mps,30000U);
 }
 static uint8_t nav_done(uint32_t now) {
     if(g_ops_goal.request_id!=nav_id) {fault(ME_REQUEST,0x71001,now);return 0;}
@@ -374,11 +395,11 @@ static uint8_t nav_done(uint32_t now) {
     return 1;
 }
 static void field_pose(float *x,float *y) {
-    float a=cfg()->field_yaw_deg*.0174532925199433f,dx=g_ops_pose.x_m-cfg()->origin_x,dy=g_ops_pose.y_m-cfg()->origin_y;
-    *x=cosf(a)*dx-sinf(a)*dy;*y=sinf(a)*dx+cosf(a)*dy;
+    float dx=g_ops_pose.x_m-start_x,dy=g_ops_pose.y_m-start_y;
+    *x=start_cos*dx-start_sin*dy;*y=start_sin*dx+start_cos*dy;
 }
 static uint8_t whole_vehicle_home(void) {
-    float x,y,a=(g_ops_pose.yaw_deg-cfg()->field_yaw_deg)*.0174532925199433f,co=cosf(a),si=sinf(a);
+    float x,y,a=field_heading()*.0174532925199433f,co=cosf(a),si=sinf(a);
     uint8_t i;field_pose(&x,&y);
     for(i=0;i<4;i++) {
         float f=(i&1U)?cfg()->body_front_m:-cfg()->body_back_m;
@@ -390,8 +411,10 @@ static uint8_t whole_vehicle_home(void) {
     return 1;
 }
 static uint8_t vehicle_legal(void) {
-    float x,y,a=(g_ops_pose.yaw_deg-cfg()->field_yaw_deg)*.0174532925199433f,co=cosf(a),si=sinf(a);
+    float x,y,a=field_heading()*.0174532925199433f,co=cosf(a),si=sinf(a);
     float xmin=1000,xmax=-1000,ymin=1000,ymax=-1000;uint8_t i;
+    float best=1.e9f;
+    uint8_t rect=0,side=0;
     if(whole_vehicle_home()) return 1;
     field_pose(&x,&y);
     for(i=0;i<4;i++) {
@@ -405,9 +428,20 @@ static uint8_t vehicle_legal(void) {
     }
     for(i=0;i<cfg()->gray_count;i++) {
         competition_rect_t r=cfg()->gray[i];
-        if(xmin>=r.xmin+.002f && xmax<=r.xmax-.002f && ymin>=r.ymin+.002f && ymax<=r.ymax-.002f) return 1;
+        /* Largest violation for each corridor, including the 2 mm margin. */
+        float over[4]={r.xmin+.002f-xmin,xmax-(r.xmax-.002f),
+                       r.ymin+.002f-ymin,ymax-(r.ymax-.002f)};
+        uint8_t j,worst=0;
+        for(j=1;j<4;j++) if(over[j]>over[worst]) worst=j;
+        if(over[worst]<=0.0f) return 1;
+        if(over[worst]<best) {best=over[worst];rect=i;side=worst;}
     }
-    return 0; /* conservative: the whole bounding box must fit one taught rectangle */
+    road_failure.x_mm=(int32_t)roundf(x*1000.f);
+    road_failure.y_mm=(int32_t)roundf(y*1000.f);
+    road_failure.yaw_tenths=(int32_t)roundf(field_heading()*10.f);
+    road_failure.over_mm=(int32_t)ceilf(best*1000.f);
+    road_failure.rect=rect;road_failure.side=side;
+    return 0;
 }
 static uint8_t action_window(const mission_request_t *q) {
     competition_point_t p;float x,y;uint8_t point;
@@ -587,7 +621,7 @@ static void observe_poll(const mission_request_t *q,uint32_t now) {
     field_pose(&x,&y);
     if(!g_mission.at_view || !g_mission.hand.known || g_mission.hand.color ||
        fabsf(x-q->x)>.02f || fabsf(y-q->y)>.02f ||
-       fabsf(remainderf(g_ops_pose.yaw_deg-q->yaw_deg,360.0f))>cfg()->start_yaw_tolerance_deg) {
+       fabsf(remainderf(field_heading()-q->yaw_deg,360.0f))>cfg()->start_yaw_tolerance_deg) {
         fault(ME_NAV,0x75001,now);return;
     }
     if(now-g_mission.submitted>=cfg()->action_timeout_ms) {
@@ -597,7 +631,7 @@ static void observe_poll(const mission_request_t *q,uint32_t now) {
     if(!pi_bound || !task_active(task)) return;
     g_mission.child_received=1;
     memset(&v,0,sizeof(v));v.batch=q->batch;v.phase=q->phase;
-    v.axis=q->phase==P_T_PLACE?-x:y;v.yaw=g_ops_pose.yaw_deg;
+    v.axis=q->phase==P_T_PLACE?-x:y;v.yaw=field_heading();
     if(q->action==OBS_ROW) {
         static pi_localization_t l; /* Task04 only; keep full frame off the RTOS stack. */
         pi_link_get_localization(&l);
@@ -777,7 +811,7 @@ static void alignment_poll(uint32_t now) {
         if(q->action==ALIGN_SLOT) {
             row_view_t v;float x,y;
             memset(&v,0,sizeof(v));field_pose(&x,&y);
-            v.axis=q->phase==P_T_PLACE?-x:y;v.yaw=g_ops_pose.yaw_deg;
+            v.axis=q->phase==P_T_PLACE?-x:y;v.yaw=field_heading();
             v.point[q->slot].dx=target.dx;v.point[q->slot].dy=target.dy;
             if(!survey_consistent(q,&v)) {source_stable=0;return;}
         }
@@ -830,12 +864,8 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
         if(!ready) {stable=0;return;}
         if(!stable) {stable=1;stable_at=now;stable_frames=g_ops_pose.frames;return;}
         if(now-stable_at<200U || g_ops_pose.frames-stable_frames<2U) return;
-        competition_field_to_ops(cfg()->points[CP_S2].x,cfg()->points[CP_S2].y,&start_x,&start_y);
-        if(hypotf(g_ops_pose.x_m-start_x,g_ops_pose.y_m-start_y)>cfg()->start_tolerance_m ||
-           fabsf(remainderf(g_ops_pose.yaw_deg-cfg()->chassis_yaw_deg,360.0f))>cfg()->start_yaw_tolerance_deg || !whole_vehicle_home()) {
-            fault(ME_CONFIG,0x74002,now);return;
-        }
-        start_x=g_ops_pose.x_m;start_y=g_ops_pose.y_m;start_yaw=g_ops_pose.yaw_deg;
+        capture_start();
+        if(!whole_vehicle_home()) {fault(ME_CONFIG,0x74002,now);return;}
         pi_errors=g_pi_rx_errors;ops_errors=g_ops_nav.rx_errors;can_errors=g_chassis_can_tx_drop_count;gm_errors=g_6020_tx_drop_count;
         mission_ready(&g_mission,now);
     }
@@ -873,7 +903,7 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
             if(fabsf(x-q.x)>.02f && fabsf(y-q.y)>.02f) {fault(ME_CONFIG,0x74005,now);return;}
             if(q.kind==MC_TURN) {
                 if(fabsf(x-cfg()->points[CP_J].x)>.01f || fabsf(y-cfg()->points[CP_J].y)>.01f) {fault(ME_NAV,0x7400F,now);return;}
-                nav_id=ops_nav_rotate_in_place(remainderf(q.yaw_deg-g_ops_pose.yaw_deg,360.0f));
+                nav_id=ops_nav_rotate_in_place(remainderf(q.yaw_deg-field_heading(),360.0f));
             } else if(q.slot==CP_S2 && q.phase==P_HOME) nav_id=ops_nav_move_to(start_x,start_y,start_yaw);
             else if(q.slot==CP_R || q.slot==CP_RLINE) nav_id=move_field_slow(q.x,q.y,q.yaw_deg);
             else nav_id=move_field(q.x,q.y,q.yaw_deg);
@@ -1222,6 +1252,19 @@ int16_t competition_arm_poll(uint32_t now) {
 }
 uint8_t competition_format_oled(char rows[8][22]) {
     uint8_t timeout=(uint8_t)(g_mission.state==M_FAILED && g_mission.raw_error==0x74001U);
+    if(g_mission.state==M_FAILED && g_mission.raw_error==0x7400EU) {
+        static const char *const edge[]={"X-","X+","Y-","Y+"};
+        snprintf(rows[0],22,"S2 ROAD LIMIT");
+        snprintf(rows[1],22,"ERR:7 RAW:0007400E");
+        snprintf(rows[2],22,"X %ld mm",(long)road_failure.x_mm);
+        snprintf(rows[3],22,"Y %ld mm",(long)road_failure.y_mm);
+        snprintf(rows[4],22,"YAW %ld x0.1deg",(long)road_failure.yaw_tenths);
+        snprintf(rows[5],22,"R%u %s OVER %ldmm",road_failure.rect+1U,edge[road_failure.side],(long)road_failure.over_mm);
+        snprintf(rows[6],22,"REQ:%lu B%u I%u P%u",(unsigned long)g_mission.request.id,
+                 g_mission.batch+1U,g_mission.item+1U,(unsigned)g_mission.phase);
+        snprintf(rows[7],22,"PICK:%u DROP:%u",g_mission.picks,g_mission.places);
+        return 1;
+    }
     if(g_mission.state==M_WAIT_READY || timeout) {
         static const char *const labels[]={"CHASSIS","OPS9","PI UART","ID5 POS","ID5 RPM","GM6020","ARM"};
         startup_view_t v;

@@ -97,6 +97,13 @@ static void startup_oled_test(void) {
     feedback[0].pos_tick=feedback[0].vel_tick=300;
     test_clock=300;startup_sample(300,1,1,1,1,1,180,1);
     assert(competition_format_oled(rows) && strstr(rows[7],"180ms F1/2"));
+    g_mission.raw_error=0x7400E;
+    road_failure.x_mm=12;road_failure.y_mm=50;road_failure.yaw_tenths=-14;
+    road_failure.rect=0;road_failure.side=1;road_failure.over_mm=4;
+    assert(competition_format_oled(rows) && strstr(rows[1],"0007400E"));
+    assert(strstr(rows[2],"12 mm") && strstr(rows[3],"50 mm") && strstr(rows[4],"-14"));
+    assert(strstr(rows[5],"R1 X+ OVER 4mm"));
+    for(int i=0;i<8;i++) assert(strlen(rows[i])<=21);
     g_mission.state=M_RUNNING;
     assert(!competition_format_oled(rows) && strstr(rows[0],"WAIT TASK CODE"));
     memset((void*)feedback,0,sizeof(feedback));

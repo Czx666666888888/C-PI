@@ -5,6 +5,32 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+static struct {float x_m,y_m,yaw_deg;} g_ops_pose;
+static const competition_config_t *cfg(void) {return &g_competition_config;}
+static uint32_t ops_nav_move_to(float x,float y,float yaw) {
+    g_ops_pose.x_m=x;g_ops_pose.y_m=y;g_ops_pose.yaw_deg=remainderf(yaw,360.f);return 1;
+}
+static uint32_t ops_nav_move_to_limited(float x,float y,float yaw,float speed,uint32_t timeout) {
+    assert(speed==cfg()->work_speed_mps && timeout==30000);
+    return ops_nav_move_to(x,y,yaw);
+}
+#include "field_actual.inc"
+static void field_test(void) {
+    float x,y;
+    ops_nav_move_to(3,-2,90);capture_start();
+    assert(whole_vehicle_home() && vehicle_legal());
+    move_field(0,.05f,0);
+    assert(fabsf(g_ops_pose.x_m-3.05f)<.00001f && g_ops_pose.y_m==-2 && vehicle_legal());
+    move_field_slow(-1.05f,.05f,0);
+    assert(fabsf(g_ops_pose.y_m+.95f)<.00001f && vehicle_legal());
+    g_ops_pose.y_m=-2.012f;
+    assert(!vehicle_legal() && road_failure.side==1 && road_failure.x_mm==12);
+    ops_nav_move_to(-1.2f,2.8f,179);capture_start();
+    move_field(-2,1.05f,90);field_pose(&x,&y);
+    assert(fabsf(x+2)<.00001f && fabsf(y-1.05f)<.00001f && fabsf(field_heading()-90)<.001f);
+    assert(vehicle_legal() && !whole_vehicle_home());
+    puts("PASS translated/rotated S2, E2, QR, heading wrap, real X+ boundary violation");
+}
 static mission_t m;
 static uint32_t tick=100;
 static mission_request_t next(void) {
@@ -25,6 +51,7 @@ static void whole(const char *code) {
     FILE *f=fopen(".local/competition-sequence.csv","w");assert(f);
     fprintf(f,"request,batch,item,phase,kind,action,slot,color,x_m,y_m,yaw_deg,picks,places\n");
     init();
+    ops_nav_move_to(1.25f,-.75f,137);capture_start();
     for(unsigned n=0;n<224;n++) {
         if(!mission_next(&m,++tick,&q)) {assert(m.state==M_COMPLETE);break;}
         assert(!mission_next(&m,tick,&unused)); /* exactly one outstanding */
@@ -33,12 +60,18 @@ static void whole(const char *code) {
             assert(m.arm_stowed && m.hand.known && !m.hand.color);
             assert(fabsf(x-q.x)<.0001f || fabsf(y-q.y)<.0001f);x=q.x;y=q.y;navs++;
             assert(q.yaw_deg==yaw);
+            float fx,fy;
+            move_field(q.x,q.y,q.yaw_deg);field_pose(&fx,&fy);
+            assert(fabsf(fx-x)<.00001f && fabsf(fy-y)<.00001f);
+            assert(fabsf(remainderf(field_heading()-yaw,360.f))<.001f && vehicle_legal());
         }
         if(q.kind==MC_TURN) {
             assert(m.arm_stowed && !m.hand.color);
             assert(fabsf(x+1.05f)<.0001f && fabsf(y-1.05f)<.0001f);
             assert(turns<sizeof(turn_yaw)/sizeof(turn_yaw[0]) && q.yaw_deg==turn_yaw[turns]);
             yaw=q.yaw_deg;turns++;
+            g_ops_pose.yaw_deg+=remainderf(yaw-field_heading(),360.f);
+            assert(vehicle_legal());
         }
         if(q.kind==MC_OBSERVE) {
             assert(m.at_view && !m.arm_stowed && m.hand.known && !m.hand.color && x==q.x && y==q.y);
@@ -73,6 +106,7 @@ static void whole(const char *code) {
         fprintf(f,"%lu,%u,%u,%u,%u,%u,%u,%u,%.3f,%.3f,%.1f,%u,%u\n",(unsigned long)q.id,q.batch+1,q.item+1,q.phase,q.kind,q.action,q.slot+1,q.color,q.x,q.y,yaw,m.picks,m.places);
     }
     fclose(f);
+    assert(whole_vehicle_home() && g_ops_pose.x_m==1.25f && g_ops_pose.y_m==-.75f && g_ops_pose.yaw_deg==137);
     assert(surveys==4 && checks==12);
     assert(m.state==M_COMPLETE && qr==1 && raw==6 && flat==3 && stack==3 && cp[0]==3 && cp[1]==3 && ck[0]==3 && ck[1]==3);
     assert(m.picks==12 && m.places==12 && x==0 && y==0 && m.arm_stowed);
@@ -87,6 +121,7 @@ static mission_request_t advance_to(uint8_t action,uint8_t batch) {
     assert(0);return m.request;
 }
 int main(void) {
+    field_test();
     const char *bad[]={"156+123+516+23","156+123+516+231x","156-123+516+231","116+123+516+231","156+113+516+231","156+124+516+231","156+123+716+231","156+123+426+231","156+123+551+231","156+123+516+230"};
     for(unsigned i=0;i<sizeof(bad)/sizeof(*bad);i++) {memset(&m,0,sizeof(m));assert(!mission_parse_code(&m,bad[i],(uint8_t)strlen(bad[i])));assert(!m.code[0]);}
     assert(!competition_limit_reached(0U,0U) && !competition_limit_reached(UINT32_MAX,0U));

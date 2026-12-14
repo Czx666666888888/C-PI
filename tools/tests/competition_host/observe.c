@@ -12,6 +12,7 @@ static const competition_config_t *cfg(void) {return &settings;}
 #include "ops_navigation.h"
 #include "visual_xy_test.h"
 volatile ops_nav_pose_t g_ops_pose;
+static float start_yaw;
 volatile ops_nav_command_t g_ops_goal;
 volatile ops_nav_debug_t g_ops_nav;
 volatile visual_xy_debug_t g_visual_xy;

@@ -48,14 +48,12 @@ const competition_config_t g_competition_config={
     .work_speed_mps=.05f,    /* 扫码搜索和接近原料的速度上限，米/秒 */
     .qr_search_x={-.95f,-1.15f}, /* Q 中心读不到时按顺序搜索，最后回 Q */
 
-    /* 场地到 OPS 的变换。下列航向均为底盘绝对航向，逆时针为正。 */
-    .origin_x=0, .origin_y=0, /* S2 中心对应的 OPS 读数 */
-    .field_yaw_deg=0,        /* 场地坐标轴相对 OPS 的角度 */
+    /* KEY 后预检就绪时锁定本轮 OPS 原点和航向，以下角度相对出发朝向，逆时针为正。 */
     .chassis_yaw_deg=0,      /* 起始、扫码、回库 */
     .raw_yaw_deg=90,         /* 原料区 */
     .c_yaw_deg=270,          /* 粗加工区，等价于 -90° */
     .t_yaw_deg=180,          /* 暂存区 */
-    .start_tolerance_m=.02f, .start_yaw_tolerance_deg=2.0f, /* 起点位置、航向允许偏差 */
+    .start_yaw_tolerance_deg=2.0f, /* 工位观察航向允许偏差 */
     .body_front_m=.140f,.body_back_m=.140f, /* OPS 居中，车长 28 cm */
     .body_left_m=.125f,.body_right_m=.125f, /* 车宽 25 cm */
     .home_half_x_m=.15f,.home_half_y_m=.15f, /* 启停区 2 的两个半边长 */
@@ -116,10 +114,9 @@ uint32_t competition_config_error(void) {
     if(c->match_limit_ms>3600000U || c->action_timeout_ms<500U ||
        c->action_timeout_ms>30000U || c->raw_wait_ms<200U ||
        (c->match_limit_ms && c->raw_wait_ms>c->match_limit_ms)) return 0x20001;
-    if(!finite_value(c->origin_x)||!finite_value(c->origin_y)||!finite_value(c->field_yaw_deg)||
-       !finite_value(c->chassis_yaw_deg)||!finite_value(c->raw_yaw_deg)||!finite_value(c->c_yaw_deg)||
-       !finite_value(c->t_yaw_deg)||fabsf(c->origin_x)>20 || fabsf(c->origin_y)>20 ||
-       c->start_tolerance_m<=0 || c->start_tolerance_m>.02f || c->start_yaw_tolerance_deg<=0 ||
+    if(c->chassis_yaw_deg!=0.0f || c->points[CP_S2].x!=0.0f || c->points[CP_S2].y!=0.0f ||
+       !finite_value(c->raw_yaw_deg)||!finite_value(c->c_yaw_deg)||!finite_value(c->t_yaw_deg)||
+       !finite_value(c->start_yaw_tolerance_deg)||c->start_yaw_tolerance_deg<=0 ||
        c->start_yaw_tolerance_deg>3) return 0x20002;
     if(!finite_value(c->retract_deg)||!finite_value(c->clearance_lift_deg)) return 0x20003;
     if(c->grip_open_deg<SG90_MIN_ANGLE_DEG || c->grip_open_deg>SG90_MAX_ANGLE_DEG ||
@@ -154,9 +151,4 @@ uint32_t competition_config_error(void) {
            !finite_value(p->carry_lift_deg)) return 0x40000U+i;
     }
     return c->verified==1U?0U:0x10001U;
-}
-void competition_field_to_ops(float x,float y,float *ox,float *oy) {
-    const competition_config_t *c=&g_competition_config;
-    float a=c->field_yaw_deg*.0174532925199433f,co=cosf(a),si=sinf(a);
-    *ox=c->origin_x+co*x+si*y;*oy=c->origin_y-si*x+co*y;
 }
