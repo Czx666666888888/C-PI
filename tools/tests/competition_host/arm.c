@@ -9,7 +9,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#define HAL_GetTick() 0
+static uint32_t test_clock;
+#define HAL_GetTick() test_clock
 #define taskENTER_CRITICAL()
 #define taskEXIT_CRITICAL()
 #define vTaskSuspendAll()
@@ -17,7 +18,12 @@
 static unsigned stops,closes;
 #define X_V2_Stop_Now(addr,...) do {assert((addr)==5U);stops++;} while(0)
 #define X_V2_En_Control(addr,...) assert((addr)==5U)
-#define X_V2_Read_Sys_Params(addr,...) assert((addr)==5U)
+enum { S_CPOS=0x36, S_VEL=0x35 };
+static unsigned reads;
+static void X_V2_Read_Sys_Params(unsigned addr,unsigned query) {
+    assert(addr==5U && query==(reads%2?S_VEL:S_CPOS));
+    reads++;
+}
 static float raw_lift=-242.3f;
 static unsigned lift_moves;
 static void move_fake(unsigned addr,unsigned dir,float deg) {
@@ -52,7 +58,7 @@ void pi_link_get_raw_target(pi_target_t *t) {
 }
 static void SG90_SetAngle(int a) {grip=a;grip_at=task04_tick;if(a==settings.grip_close_deg) closes++;}
 static void step(void) {
-    task04_tick+=20;
+    task04_tick+=20;test_clock=task04_tick;
     {
         axis_feedback_t a={0};a.pos_seen=a.vel_seen=1;a.frames=a.vel_tick=a.pos_tick=task04_tick;
         a.pos=raw_lift;
@@ -68,12 +74,12 @@ mission_t g_mission;
 static void startup_oled_test(void) {
     char rows[8][22];
     g_mission.state=M_WAIT_READY;
-    startup_sample(100,1,1,1,0,0,0,0);
+    test_clock=100;startup_sample(100,1,1,1,0,0,0,0);
     assert(competition_format_oled(rows));
     assert(strstr(rows[1],"OK") && strstr(rows[2],"OK") && strstr(rows[3],"OK"));
     assert(strstr(rows[4],"WAIT") && strstr(rows[6],"WAIT"));
     feedback[0].pos_seen=1;feedback[0].pos_tick=199;
-    startup_sample(200,1,0,1,1,0,0,0);
+    test_clock=200;startup_sample(200,1,0,1,1,0,0,0);
     g_mission.state=M_FAILED;g_mission.raw_error=0x74001;
     memset((void*)feedback,0,sizeof(feedback));
     assert(competition_format_oled(rows) && strstr(rows[0],"00074001"));
@@ -82,16 +88,42 @@ static void startup_oled_test(void) {
     for(int i=0;i<8;i++) assert(strlen(rows[i])<=21);
     feedback[0].pos_seen=feedback[0].vel_seen=1;
     feedback[0].pos_tick=feedback[0].vel_tick=300;
-    startup_sample(300,1,1,1,1,1,180,1);
+    test_clock=300;startup_sample(300,1,1,1,1,1,180,1);
     assert(competition_format_oled(rows) && strstr(rows[7],"180ms F1/2"));
     g_mission.state=M_RUNNING;
     assert(!competition_format_oled(rows) && strstr(rows[0],"WAIT TASK CODE"));
     memset((void*)feedback,0,sizeof(feedback));
     puts("PASS startup OLED live, latched 74001, missing/stale feedback, stability, normal pages");
 }
+static void polling_test(void) {
+    char rows[8][22];
+    axis_feedback_t a;
+    uint32_t stamp=100;
+    test_clock=task04_tick=100;
+    competition_arm_init();
+    competition_arm_poll(100);
+    assert(reads==1 && !arm_ready);
+    test_clock=task04_tick=105;competition_arm_poll(105);assert(reads==1);
+    feedback[0].pos_seen=feedback[0].vel_seen=1;
+    feedback[0].pos_tick=101;feedback[0].vel_tick=111;
+    test_clock=111;task04_tick=110;competition_arm_poll(110);
+    assert(reads==2 && arm_ready);
+    assert(fresh_axis(&a,0,&stamp) && stamp==111);
+    test_clock=task04_tick=145;competition_arm_poll(145);assert(reads==3);
+    test_clock=task04_tick=155;competition_arm_poll(155);assert(reads==4);
+    feedback[0].pos_tick=210;
+    test_clock=210;assert(fresh_axis(&a,0,&stamp));
+    test_clock=task04_tick=211;competition_arm_poll(211);
+    assert(!arm_ready && reads==5);
+    g_mission.state=M_WAIT_READY;
+    startup_sample(211,1,1,1,1,0,0,0);
+    assert(competition_format_oled(rows) && strstr(rows[5],"LOST 100ms") && strstr(rows[4],"OK 1ms"));
+    memset((void*)feedback,0,sizeof(feedback));reads=0;
+    puts("PASS ID5 alternating polls, no burst, ISR tick race, RPM loss at 100ms");
+}
 int main(void) {
     startup_oled_test();
-    settings=g_competition_config;
+    settings=g_competition_config;polling_test();
     assert(settings.poses[AP_CAR].extend_deg==0);
     assert(settings.retract_deg==0 && settings.poses[AP_HOME].extend_deg==0);
     assert(settings.poses[AP_HOME].contact_lift_deg==0);

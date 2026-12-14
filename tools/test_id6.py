@@ -16,7 +16,7 @@ rt = source('freertos.c')
 tasks = rt[rt.index('void StartTask02(void const * argument)\n{'):rt.index('/* Private application code')]
 cmd = ['gcc', '-I', str(out), '-I', str(core/'Inc')]
 for axis, flags in [(5, []), (6, ['-DCPI_ID5_POSITION_TEST=0','-DCPI_ID6_POSITION_TEST=1'])]:
-    text = subprocess.run(cmd+flags+['-E','-P','-x','c','-'],check=True,encoding='utf-8',capture_output=True,
+    text = subprocess.run(cmd+['-DCPI_COMPETITION_ENABLE=0']+flags+['-E','-P','-x','c','-'],check=True,encoding='utf-8',capture_output=True,
         input='#include "robot_control_config.h"\n'+main+'\n'+tasks).stdout
     assert 'HAL_CAN_Start(' in text and 'axis_test_poll(' in text and 'HAL_GPIO_ReadPin(' in text
     for name in ('chassis_init','chassis_update','chassis_set_target','ops_nav_test_route','SG90_Init',
@@ -25,9 +25,9 @@ for axis, flags in [(5, []), (6, ['-DCPI_ID5_POSITION_TEST=0','-DCPI_ID6_POSITIO
     assert ('visual_y_chassis_hold(' in text)==(axis==5)
     assert ('set_GM6020_motor_voltage(' in text)==(axis==5)
 
-for mode, entry in [('-DCPI_ID5_POSITION_TEST=0','visual_xy_test_poll('),
-                    ('-DCPI_COMPETITION_ENABLE=1','competition_arm_poll(')]:
-    restored = subprocess.run(cmd+[mode,'-E','-P','-x','c','-'],check=True,encoding='utf-8',
+for flags, entry in [(['-DCPI_COMPETITION_ENABLE=0','-DCPI_ID5_POSITION_TEST=0'],'visual_xy_test_poll('),
+                     (['-DCPI_COMPETITION_ENABLE=1'],'competition_arm_poll(')]:
+    restored = subprocess.run(cmd+flags+['-E','-P','-x','c','-'],check=True,encoding='utf-8',
                               capture_output=True,input='#include "robot_control_config.h"\n'+tasks).stdout
     assert entry in restored and 'axis_test_poll(' not in restored
 
@@ -38,7 +38,7 @@ actual += port[port.index('void competition_can_feedback'):port.index('static ui
 (out/'can.h').write_text('#include <stdint.h>\n#define __IO volatile\n')
 for axis, flags in [(5, []), (6, ['-DCPI_ID5_POSITION_TEST=0','-DCPI_ID6_POSITION_TEST=1'])]:
     exe = out/f'id{axis}.exe'
-    subprocess.run(cmd+flags+['-include','id6_relative.h','-I',str(xv/'Inc'),'-std=c99',str(root/'tools/tests/id6_host.c'),
+    subprocess.run(cmd+['-DCPI_COMPETITION_ENABLE=0']+flags+['-include','id6_relative.h','-I',str(xv/'Inc'),'-std=c99',str(root/'tools/tests/id6_host.c'),
                         str(xv/'Src/X_V2.c'),str(core/'Src/competition_config.c'),'-lm','-o',str(exe)],check=True)
     for mode in ('hold','gm_wait','gm_loss','gm_timeout','wrong_axis','reject','no_rx','loss','negative','positive','absolute','rpm','both','after_enable','tx_drop','timeout','stop','drift','wrap'):
         subprocess.run([str(exe),mode],check=True)
@@ -48,15 +48,15 @@ for axis, flags in [(5, []), (6, ['-DCPI_ID5_POSITION_TEST=0','-DCPI_ID6_POSITIO
 print('PASS: ID5 close once, dwell, measured return to zero, loss and timeout; ID6 unchanged; hardware UNVERIFIED')
 
 # Confirm the match table consumes signed offsets, independent of the encoder reading.
-sheet = (core/'Inc/id5_teach.h').read_text(encoding='utf-8')
-values = {'RAW_REL':'-360.0f','CAR_REL':'-90.0f',
-          'GROUND_REL':'-720.0f','STACK_REL':'-540.0f','SAFE_REL':'0.0f'}
+sheet = source('competition_config.c')
+values = {'RAW':'-360.0f','CAR':'-90.0f',
+          'GROUND':'-720.0f','STACK':'-540.0f','SAFE':'0.0f'}
 import re
 for field, value in values.items():
-    sheet = re.sub(r'(#define ID5_'+field+r' +)\S+',r'\g<1>'+value,sheet)
+    sheet, count = re.subn(r'(#define LIFT_'+field+r' +).*',r'\g<1>'+value,sheet)
+    assert count == 1, field
 fixture = out/'teach.c'
 fixture.write_text(sheet + """
-#include "competition_config.c"
 #include <assert.h>
 int main(void) {
     const competition_pose_t *p=g_competition_config.poses;

@@ -55,23 +55,29 @@ static uint32_t pi_errors,ops_errors,can_errors;
 static uint16_t gm_errors;
 
 static const competition_config_t *cfg(void) {return &g_competition_config;}
-static uint8_t fresh_axis(axis_feedback_t *a,uint8_t index,uint32_t now) {
+static uint8_t fresh_axis(axis_feedback_t *a,uint8_t index,uint32_t *sample_at) {
+    uint32_t now;
     taskENTER_CRITICAL();*a=feedback[index];taskEXIT_CRITICAL();
+    /* The ISR may have published a newer tick while Task06 waited for CAN. */
+    now=HAL_GetTick();*sample_at=now;
     return (uint8_t)(a->pos_seen && a->vel_seen && now-a->pos_tick<100U && now-a->vel_tick<100U);
 }
 /* Task04 publishes the preflight inputs before fault cancellation stops ID5 polling. */
 typedef struct {
     uint8_t ok,seen,stable_ms,frames;
+    uint32_t pos_age,vel_age;
 } startup_view_t;
 static volatile startup_view_t startup_view;
 static void startup_sample(uint32_t now,uint8_t chassis,uint8_t ops,uint8_t pi,
                            uint8_t gm,uint8_t arm,uint32_t elapsed,uint32_t frames) {
     axis_feedback_t lift;
     startup_view_t v;
-    (void)fresh_axis(&lift,0,now);
+    (void)fresh_axis(&lift,0,&now);
+    v.pos_age=lift.pos_seen?now-lift.pos_tick:UINT32_MAX;
+    v.vel_age=lift.vel_seen?now-lift.vel_tick:UINT32_MAX;
     v.ok=(uint8_t)((chassis?1U:0U) | (ops?2U:0U) | (pi?4U:0U) |
-        (lift.pos_seen && now-lift.pos_tick<100U?8U:0U) |
-        (lift.vel_seen && now-lift.vel_tick<100U?16U:0U) |
+        (v.pos_age<100U?8U:0U) |
+        (v.vel_age<100U?16U:0U) |
         (gm?32U:0U) | (arm?64U:0U));
     v.seen=(uint8_t)(startup_view.seen | v.ok);
     v.stable_ms=(uint8_t)(elapsed>200U?200U:elapsed);
@@ -174,7 +180,7 @@ void axis_test_poll(uint8_t gm_status,uint8_t gm_ready) {
     g_axis_test.gm_ready=gm_ready;
     if(gm_status>=2U || (!gm_ready && g_axis_test.state!=ID6_WAIT)) {axis_fail(8);return;}
 #if CPI_ID5_POSITION_TEST
-    if(!(fabsf(g_axis_test.target_deg)>0.0f && fabsf(g_axis_test.target_deg)<ID5_UNSET &&
+    if(!(fabsf(g_axis_test.target_deg)>0.0f && fabsf(g_axis_test.target_deg)<1000000.0f &&
          AXIS_RPM>0.0f && AXIS_RPM<=2000.0f && AXIS_ACC>0U && AXIS_ACC<=800U && AXIS_MOVE_MS>0U)) {
         axis_fail(9);return;
     }
@@ -418,6 +424,7 @@ static uint8_t action_window(const mission_request_t *q) {
     return (uint8_t)(fabsf(x-p.x)<=.02f && fabsf(y-p.y)<=(q->phase==P_RAW?.025f:.02f));
 }
 void competition_init(uint32_t now) {
+    startup_view.pos_age=startup_view.vel_age=UINT32_MAX;
     startup_view.seen=startup_view.ok=startup_view.stable_ms=startup_view.frames=0;
     work_hold=xy_stop=0;mission_init(&g_mission,now);task04_tick=now;dispatched=0;stable=0;
     arm_cancel=0;g_competition_stop=0;qr_task_sent=expected_pi_task=pi_bound=0;
@@ -949,6 +956,7 @@ static arm_state_t ast;
 static mission_request_t aq;
 static uint32_t arm_started,phase_started,pose_frames,axis_epoch,axis_errors,gm_epoch;
 static uint32_t last_poll,settled_at;
+static uint8_t poll_rpm;
 static uint8_t entered,settling,initialized;
 static uint8_t idle_pose;
 static float idle_lift,idle_angle;
@@ -990,7 +998,7 @@ static void arm_finish(uint32_t error,uint8_t raised) {
 static void phase(arm_state_t s,uint32_t now) {ast=s;arm_last_stage=(uint8_t)s;entered=settling=0;phase_started=now;}
 static void move_lift(float target,uint32_t now) {
     axis_feedback_t a;float delta;
-    if(!fresh_axis(&a,0,now)) {arm_finish(0x81001U,0);return;}
+    if(!fresh_axis(&a,0,&now)) {arm_finish(0x81001U,0);return;}
     if(!lift_ref.valid) {arm_finish(0x81016,0);return;}
     target+=lift_ref.zero;
     target_axis=target;delta=target-a.pos;pose_frames=a.frames;
@@ -1002,7 +1010,7 @@ static void move_lift(float target,uint32_t now) {
 }
 static uint8_t lift_reached(uint32_t now) {
     axis_feedback_t a;
-    if(!fresh_axis(&a,0,now)) return 0;
+    if(!fresh_axis(&a,0,&now)) return 0;
     return (uint8_t)(a.frames!=pose_frames && (int32_t)(a.pos_tick-phase_started)>0 &&
        (int32_t)(a.vel_tick-phase_started)>0 && fabsf(a.pos-target_axis)<=2.0f && fabsf(a.rpm)<=2.0f);
 }
@@ -1013,6 +1021,7 @@ static uint8_t settled(uint8_t ok,uint32_t now) {
 }
 void competition_arm_init(void) {
     lift_ref.valid=0U;raw_retreat=0;
+    poll_rpm=0;last_poll=HAL_GetTick()-10U;
     ast=A_IDLE;aq.id=0;task06_tick=HAL_GetTick();arm_ready=0;initialized=idle_pose=0;arm_fault=0;
     visual_y_align_init();
 }
@@ -1025,12 +1034,15 @@ int16_t competition_arm_poll(uint32_t now) {
         return 0;
     }
     if(competition_config_error()) return 0;
-    if(now-last_poll>=20U) {
+    /* ID5 每个 Task06 周期只读一项，位置和速度交替，错过周期不补发。 */
+    if(now-last_poll>=10U) {
         last_poll=now;
-        vTaskSuspendAll();X_V2_Read_Sys_Params(5U,S_CPOS);(void)xTaskResumeAll();
-        vTaskSuspendAll();X_V2_Read_Sys_Params(5U,S_VEL);(void)xTaskResumeAll();
+        vTaskSuspendAll();
+        X_V2_Read_Sys_Params(5U,poll_rpm?S_VEL:S_CPOS);
+        (void)xTaskResumeAll();
+        poll_rpm^=1U;
     }
-    valid=(uint8_t)(fresh_axis(&lift,0,now) && gm6020_get_feedback(&gm,&epoch));
+    valid=(uint8_t)(fresh_axis(&lift,0,&now) && gm6020_get_feedback(&gm,&epoch));
     arm_ready=valid;
     if(initialized && (!valid || epoch!=gm_epoch || lift.epoch!=axis_epoch || lift.errors!=axis_errors)) {
         arm_fault=0x81011;arm_stop();initialized=0;return 0;
@@ -1200,7 +1212,10 @@ uint8_t competition_format_oled(char rows[8][22]) {
         for(i=0;i<7;i++) {
             unsigned bit=1U<<i;
             const char *status=(v.ok&bit)?"OK":(v.seen&bit)?"LOST":timeout?"MISS":"WAIT";
-            snprintf(rows[i+1],22,"%-8s %s",labels[i],status);
+            uint32_t age=i==3U?v.pos_age:i==4U?v.vel_age:UINT32_MAX;
+            if(age==UINT32_MAX) snprintf(rows[i+1],22,"%-8s %s",labels[i],status);
+            else snprintf(rows[i+1],22,"%-8s %s %lums",labels[i],status,
+                          (unsigned long)(age>99999U?99999U:age));
         }
         if(timeout && v.ok==127U)
             snprintf(rows[7],22,"ARM OK %ums F%u/2",(unsigned)v.stable_ms,(unsigned)v.frames);
