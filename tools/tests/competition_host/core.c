@@ -24,12 +24,15 @@ static void field_test(void) {
     move_field_slow(-1.05f,.05f,0);
     assert(fabsf(g_ops_pose.y_m+.95f)<.00001f && vehicle_legal());
     g_ops_pose.y_m=-2.012f;
-    assert(!vehicle_legal() && road_failure.side==1 && road_failure.x_mm==12);
+    assert(!whole_vehicle_home());
+    assert(road_limit_exceeded()==cfg()->enforce_road);
+    if(cfg()->enforce_road) assert(road_failure.side==1 && road_failure.x_mm==12);
+    else assert(road_failure.x_mm==0); /* bypassed without computing a violation */
     ops_nav_move_to(-1.2f,2.8f,179);capture_start();
     move_field(-2,1.05f,90);field_pose(&x,&y);
     assert(fabsf(x+2)<.00001f && fabsf(y-1.05f)<.00001f && fabsf(field_heading()-90)<.001f);
     assert(vehicle_legal() && !whole_vehicle_home());
-    puts("PASS translated/rotated S2, E2, QR, heading wrap, real X+ boundary violation");
+    printf("PASS relative OPS, transit limit %s, independent S2 parking check\n",cfg()->enforce_road?"ON":"OFF");
 }
 static mission_t m;
 static uint32_t tick=100;

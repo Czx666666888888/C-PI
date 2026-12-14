@@ -443,6 +443,9 @@ static uint8_t vehicle_legal(void) {
     road_failure.rect=rect;road_failure.side=side;
     return 0;
 }
+static uint8_t road_limit_exceeded(void) {
+    return (uint8_t)(cfg()->enforce_road && !vehicle_legal());
+}
 static uint8_t action_window(const mission_request_t *q) {
     competition_point_t p;float x,y;uint8_t point;
     if(q->action==ARM_HOME || q->action==ARM_STOW) return 1;
@@ -875,7 +878,7 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
         fault(arm_fault?ME_ARM:ME_LINK,arm_fault?arm_fault:0x74003U,now);return;
     }
     if(competition_limit_reached(now-g_mission.started,cfg()->match_limit_ms)) {fault(ME_TIMEOUT,0x74004,now);return;}
-    if(!vehicle_legal()) {fault(ME_NAV,0x7400E,now);return;}
+    if(road_limit_exceeded()) {fault(ME_NAV,0x7400E,now);return;}
     pi_link_get_task_info(&info);
     if(expected_pi_task) {
         if(pi_bound && (info.generation!=expected_generation || info.state!=PI_TASK_ACTIVE || info.active_task!=expected_pi_task)) {

@@ -24,6 +24,7 @@ typedef struct {
     float start_yaw_tolerance_deg; /* station observation tolerance */
     float body_front_m,body_back_m,body_left_m,body_right_m;
     float home_half_x_m,home_half_y_m; /* measured legal blue rectangle about S2 */
+    uint8_t enforce_road; /* 0 skips transit bounds only, not S2 parking */
     uint8_t gray_count;
     competition_rect_t gray[12]; /* legal corridors incl. blue transit, FIELD metres */
     float retract_deg, clearance_lift_deg;

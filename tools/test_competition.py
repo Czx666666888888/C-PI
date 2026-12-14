@@ -23,6 +23,8 @@ command = [gcc, '-I', str(out), '-std=c99', '-Wall', '-Wextra', '-Werror',
 config = root/'firmware/Core/Src/competition_config.c'
 fixture = out/'common_heading.c'
 text = config.read_text(encoding='utf-8')
+# Cover road enforcement in the alternate fixture even during field tuning.
+text = text.replace('.enforce_road=0U', '.enforce_road=1U')
 for field in ('raw_yaw_deg', 'c_yaw_deg', 't_yaw_deg'):
     text, count = re.subn(r'\.'+field+r'=[^,]+,', '.'+field+'=0,', text)
     assert count == 1
