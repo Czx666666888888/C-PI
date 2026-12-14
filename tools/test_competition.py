@@ -34,6 +34,7 @@ args = [gcc, '-E', '-P', '-x', 'c', '-I', str(root/'firmware/Core/Inc'),
         '-DCPI_GM6020_POSITION_TEST=1', '-DCPI_CHASSIS_STRAIGHT_TEST=1', '-']
 result = subprocess.run(args, input='#include "robot_control_config.h"\n'+selection,
                         capture_output=True, text=True, check=True)
+assert 'SG90_Init()' not in result.stdout
 assert 'ops_nav_test_route()' not in result.stdout and 'chassis_forward_for(' not in result.stdout
 print('PASS competition exclusive boot; trace .local/competition-sequence.csv; hardware UNVERIFIED')
 

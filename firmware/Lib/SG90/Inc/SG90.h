@@ -8,6 +8,7 @@
 #include <stdint.h>
 // Function prototypes
 void SG90_Init(void);
+uint8_t SG90_StartAtAngle(int16_t angle);
 void SG90_SetAngle(int16_t angle);
 
 #endif // SG90_H

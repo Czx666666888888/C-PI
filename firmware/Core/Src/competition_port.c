@@ -951,7 +951,8 @@ uint8_t competition_drive_permitted(uint32_t now) {
  * feedback queries are polling only. Only the lift (ID5) is active. Reach stays mechanically fixed.
  * Only empty-hand pickups and ALIGN_SLOT can request XY. */
 typedef enum { A_IDLE,A_CLEAR=2,A_ROTATE,A_ALIGN=5,A_LOWER,
-               A_GRIP=8,A_RAISE,A_STOWED=12,A_OUT_ZERO,A_BACK_ZERO,A_BACK_WORK,A_RAW_BRAKE,A_RAW_RETURN } arm_state_t;
+               A_GRIP=8,A_RAISE,A_STOWED=12,A_OUT_ZERO,A_BACK_ZERO,A_BACK_WORK,A_RAW_BRAKE,A_RAW_RETURN,
+               A_HOME_OPEN,A_HOME_ZERO } arm_state_t;
 static arm_state_t ast;
 static mission_request_t aq;
 static uint32_t arm_started,phase_started,pose_frames,axis_epoch,axis_errors,gm_epoch;
@@ -960,7 +961,7 @@ static uint8_t poll_rpm;
 static uint8_t entered,settling,initialized;
 static uint8_t idle_pose;
 static float idle_lift,idle_angle;
-static float target_axis,brake_pos;
+static float target_axis,brake_pos,home_mark;
 static pi_target_t raw_bottom;
 static id6_relative_t lift_ref; /* Task06 owns the initial ID5 encoder reference. */
 static const competition_pose_t *ap;
@@ -1059,19 +1060,12 @@ int16_t competition_arm_poll(uint32_t now) {
         idle_pose=0;
         arm_received_id=aq.id;
         gm_epoch=epoch;axis_epoch=lift.epoch;axis_errors=lift.errors;
-        if(!initialized) {
-            /* Only the initial ARM_HOME can acquire the lift reference. */
-            if(aq.action!=ARM_HOME || lift_ref.valid || fabsf(lift.rpm)>2.0f ||
-               fabsf(remainderf((float)gm.rotor_angle*360.0f/8192.0f-COMP_WORK_DEG,360.0f))>2.0f) {
-                arm_finish(0x81010,0);return 0;
-            }
-            vTaskSuspendAll();X_V2_En_Control(5U,true,false);(void)xTaskResumeAll();
-            id6_relative_begin(&lift_ref,lift.pos,now);
-            initialized=1;
+        /* Only the first request can acquire the marked ID5 zero. */
+        if((aq.action==ARM_HOME && (initialized || lift_ref.valid)) ||
+           (aq.action!=ARM_HOME && !initialized)) {
+            arm_finish(0x81010,0);return 0;
         }
-        /* Start in blue: verify the taught folded pose; do not unfold/lift to
-         * a station clearance pose before the vehicle has left the start. */
-        phase(aq.action==ARM_HOME?A_ROTATE:A_CLEAR,now);was_entered=0;
+        phase(aq.action==ARM_HOME?A_HOME_OPEN:A_CLEAR,now);was_entered=0;
     }
     if(ast==A_IDLE) {
         if(idle_pose && initialized) {
@@ -1088,11 +1082,37 @@ int16_t competition_arm_poll(uint32_t now) {
        now-arm_started>=cfg()->raw_wait_ms+12U*cfg()->action_timeout_ms) {
         arm_finish(0x81012U,0);return 0;
     }
+    /* Start with an empty hand. No lift move or gimbal drive before zero. */
+    if(ast==A_HOME_OPEN) {
+        if(!was_entered) {
+            entered=1;home_mark=lift.pos;
+            if(!SG90_StartAtAngle(cfg()->grip_open_deg)) arm_finish(0x81017,0);
+            return 0;
+        }
+        if(fabsf(lift.pos-home_mark)>2.0f) {arm_finish(0x81016,0);return 0;}
+        if(now-phase_started<cfg()->grip_settle_ms || fabsf(lift.rpm)>2.0f ||
+           (int32_t)(lift.pos_tick-phase_started)<=0 || (int32_t)(lift.vel_tick-phase_started)<=0)
+            return 0;
+        vTaskSuspendAll();X_V2_En_Control(5U,true,false);(void)xTaskResumeAll();
+        initialized=1;
+        id6_relative_begin(&lift_ref,lift.pos,HAL_GetTick());
+        phase(A_HOME_ZERO,now);
+        return 0;
+    }
     if(aq.action==ARM_HOME) {
         int status=id6_relative_step(&lift_ref,lift.pos,lift.rpm,lift.pos_tick,lift.vel_tick);
         if(status<0 || (status>0 && (fabsf(id6_relative_deg(&lift_ref,lift.pos))>2.0f ||
                                      fabsf(lift.rpm)>2.0f))) {
             arm_finish(0x81016,0);return 0;
+        }
+        if(ast==A_HOME_ZERO) {
+            if(status>0) {
+                /* Preserve the decreasing B/C return via zero at boot too. */
+                float deg=(float)gm.rotor_angle*360.0f/8192.0f;
+                phase(deg>2.0f && deg<=competition_car_path(2U).slot_deg+2.0f?
+                      A_OUT_ZERO:A_ROTATE,now);
+            }
+            return 0;
         }
     }
     /* Only before the close command. A moving camera cannot provide a
@@ -1183,7 +1203,7 @@ int16_t competition_arm_poll(uint32_t now) {
     }
     else if(ast==A_ROTATE && settled(gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed),now)) {
         if(aq.action==ARM_HOME) {
-            if(lift_ref.valid) phase(A_STOWED,now);
+            arm_finish(0,0); /* already opened, zeroed and settled at 210 */
         }
         else if(aq.action==ARM_VIEW) arm_finish(0,1);
         else if(aq.action==PICK_RAW || aq.action==PICK_C || aq.action==ALIGN_SLOT) {

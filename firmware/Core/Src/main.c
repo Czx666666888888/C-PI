@@ -187,7 +187,7 @@ int main(void)
   chassis_can_filter_init();                                /* Chassis/lift motors: filter bank 1 → FIFO1 */
   /* CAN Start / ActivateNotification 已移至 Chassis_Task 开头（FreeRTOS 启动后执行）*/
   gimbal_PID_init();                                        /* GM6020 云台 PID 初始化 */
-#if !CPI_AXIS_POSITION_TEST && !CPI_GM6020_POSITION_TEST && !CPI_VISUAL_XY_TEST
+#if !CPI_COMPETITION_ENABLE && !CPI_AXIS_POSITION_TEST && !CPI_GM6020_POSITION_TEST && !CPI_VISUAL_XY_TEST
   SG90_Init();                                              /* SG90 夹爪舵机初始化 (TIM1_CH1, PE9, 50Hz) */
 #endif
   OLED_Init();                                              /* 2.42吋 OLED 初始化 (PF1/PF0 软件 I2C) */

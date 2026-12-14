@@ -15,9 +15,10 @@ static uint32_t test_clock;
 #define taskEXIT_CRITICAL()
 #define vTaskSuspendAll()
 #define xTaskResumeAll() 0
-static unsigned stops,closes;
+static unsigned stops,closes,opens,enables;
+static int pwm_ok=1;
 #define X_V2_Stop_Now(addr,...) do {assert((addr)==5U);stops++;} while(0)
-#define X_V2_En_Control(addr,...) assert((addr)==5U)
+#define X_V2_En_Control(addr,...) do {assert((addr)==5U);enables++;} while(0)
 enum { S_CPOS=0x36, S_VEL=0x35 };
 static unsigned reads;
 static void X_V2_Read_Sys_Params(unsigned addr,unsigned query) {
@@ -50,6 +51,10 @@ static int gm6020_get_feedback(moto_info_t *m,uint32_t *e) {
 static int gimbal_update(int a,int b) {assert(angle>=0);return 42;}
 static uint32_t grip_at;
 static void SG90_SetAngle(int a);
+static int SG90_StartAtAngle(int a) {
+    assert(a==settings.grip_open_deg && !enables && !n);
+    opens++;SG90_SetAngle(a);return pwm_ok;
+}
 #include "arm_actual.inc"
 static int raw_drift;
 void pi_link_get_raw_target(pi_target_t *t) {
@@ -68,7 +73,9 @@ static void step(void) {
     int v=competition_arm_poll(task04_tick);
     if((previous==A_GRIP || previous==A_STOWED) && ast!=previous && ast!=A_RAW_BRAKE)
         assert(task04_tick-grip_at>=CPI_ID5_GRIP_WAIT_MS);
-    assert(!arm_fault && v==42);
+    assert(!arm_fault);
+    if(arm_box.action==ARM_HOME && !n) assert(v==0);
+    else assert(v==42);
 }
 mission_t g_mission;
 static void startup_oled_test(void) {
@@ -132,14 +139,33 @@ int main(void) {
 
     settings.poses[AP_CAR]=(competition_pose_t){
         .contact_lift_deg=-180,.carry_lift_deg=720};
-    competition_arm_init();
     arm_box.id=1;arm_box.action=ARM_HOME;
-    for(int i=0;i<100 && !arm_result.done;i++) step();
-    assert(arm_result.mechanical && angle==210 && lift_ref.valid && !lift_moves);
-    assert(fabsf(lift_ref.zero+242.3f)<0.01f);
-    assert(grip_at && grip==settings.grip_open_deg && !closes);
-    assert(task04_tick-grip_at>=settings.grip_settle_ms);
-    puts("PASS ARM_HOME commands open and waits before departure");
+    pwm_ok=0;angle=145;competition_arm_init();step();
+    assert(arm_result.raw_error==0x81017 && !enables && !n && !lift_moves);
+    pwm_ok=1;
+    const float starts[]={210,145,0,30,60};
+    for(unsigned j=0;j<sizeof(starts)/sizeof(*starts);j++) {
+        reads=opens=enables=n=0;angle=starts[j];arm_result=(mission_result_t){0};
+        competition_arm_init();
+        step();
+        assert(opens==1 && grip==settings.grip_open_deg && !enables && !n);
+        while(task04_tick-grip_at+20<settings.grip_settle_ms) step();
+        assert(!enables && !n && !lift_ref.valid);
+        step();assert(enables==1 && !n && !lift_ref.valid);
+        for(int i=0;i<10;i++) step();
+        assert(lift_ref.valid && !n && !arm_result.done);
+        reached=0;
+        for(int i=0;i<15;i++) step();
+        assert(!arm_result.done && n==1);
+        reached=1;
+        for(int i=0;i<60 && !arm_result.done;i++) step();
+        assert(arm_result.mechanical && angle==210 && lift_ref.valid && !lift_moves);
+        assert(enables==1 && opens==1 && !closes && grip==settings.grip_open_deg);
+        assert(fabsf(lift_ref.zero+242.3f)<0.01f);
+        if(starts[j]==30 || starts[j]==60) assert(n==2 && commands[0]==0 && commands[1]==210);
+        else assert(n==1 && commands[0]==210);
+    }
+    puts("PASS ARM_HOME open once, dwell, ID5 zero before rotation, 210 hold, 60 via 0, PWM failure");
     for(int slot=0;slot<3;slot++) for(int take=0;take<2;take++) {
         n=0;arm_box.id++;arm_box.slot=slot;arm_box.color=1;arm_box.action=take?TAKE:STOW;
         for(int i=0;i<250 && ast!=A_BACK_WORK;i++) step();
