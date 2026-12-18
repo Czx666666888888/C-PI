@@ -13,7 +13,7 @@ port = (root/'firmware/Core/Src/competition_port.c').read_text(encoding='utf-8')
 # Exercise the production frame conversion and body bounds using synthetic OPS poses.
 geo = port[port.index('/* Captured once at the boundary'):port.index('volatile uint32_t g_competition_stop')]
 geo += port[port.index('static float start_x,'):port.index('static uint8_t nav_done(')]
-geo += port[port.index('static void field_pose('):port.index('static uint8_t action_window(')]
+geo += port[port.index('static void field_pose('):port.index('void competition_init(')]
 (out/'field_actual.inc').write_text(geo, encoding='utf-8')
 exe = out / 'core.exe'
 command = [gcc, '-I', str(out), '-std=c99', '-Wall', '-Wextra', '-Werror',

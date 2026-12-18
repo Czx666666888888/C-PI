@@ -513,6 +513,12 @@ static uint8_t turn_window(const mission_request_t *q,uint8_t picks,float x,floa
     return q->slot==pivot && fabsf(x-cfg()->points[pivot].x)<=.01f &&
            fabsf(y-cfg()->points[pivot].y)<=.01f;
 }
+static uint8_t route_axis(mission_request_t *q,float x,float y) {
+    /* After raw XY, join the departure lane at the actual X. The next
+     * leg to J covers X. Inbound RLINE still uses the taught point. */
+    if(q->kind==MC_NAV && q->phase==P_C_PLACE && q->slot==CP_RLINE) q->x=x;
+    return (uint8_t)(fabsf(x-q->x)<=.02f || fabsf(y-q->y)<=.02f);
+}
 static uint8_t action_window(const mission_request_t *q) {
     competition_point_t p;float x,y;uint8_t point;
     if(q->action==ARM_HOME || q->action==ARM_STOW) return 1;
@@ -520,12 +526,14 @@ static uint8_t action_window(const mission_request_t *q) {
         field_pose(&x,&y);
         return (uint8_t)(fabsf(x-q->x)<=.02f && fabsf(y-q->y)<=.02f);
     }
-    point=q->phase==P_SCAN?CP_Q:q->phase==P_RAW?CP_R:q->phase==P_T_PLACE?(uint8_t)(CP_T1+(q->action==TAKE?
+    /* R is the approach goal. Visual XY establishes the pickup and stow pose. */
+    if(q->phase==P_RAW) return (uint8_t)(q->action==PICK_RAW || q->action==STOW);
+    point=q->phase==P_SCAN?CP_Q:q->phase==P_T_PLACE?(uint8_t)(CP_T1+(q->action==TAKE?
       (q->batch?g_mission.store_slot_by_color[q->color]-1U:g_mission.cslots[0][q->item]):q->slot)):
       (uint8_t)(CP_C1+g_mission.cslots[q->batch][q->item]);
     if(point>=CP_COUNT) return 0;
     p=cfg()->points[point];field_pose(&x,&y);
-    return (uint8_t)(fabsf(x-p.x)<=.02f && fabsf(y-p.y)<=(q->phase==P_RAW?.025f:.02f));
+    return (uint8_t)(fabsf(x-p.x)<=.02f && fabsf(y-p.y)<=.02f);
 }
 void competition_init(uint32_t now) {
     startup_view.pos_age=startup_view.vel_age=UINT32_MAX;
@@ -1076,7 +1084,8 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
         if(q.kind==MC_NAV || q.kind==MC_TURN) {
             /* Exactly one field axis, including taught points; reject diagonals. */
             float x,y;field_pose(&x,&y);
-            if(fabsf(x-q.x)>.02f && fabsf(y-q.y)>.02f) {fault(ME_CONFIG,0x74005,now);return;}
+            if(!route_axis(&q,x,y)) {fault(ME_CONFIG,0x74005,now);return;}
+            g_mission.request.x=q.x;
             if(q.kind==MC_TURN) {
                 if(!turn_window(&q,g_mission.picks,x,y)) {fault(ME_NAV,0x7400F,now);return;}
                 nav_id=ops_nav_rotate_in_place(remainderf(q.yaw_deg-field_heading(),360.0f));

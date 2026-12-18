@@ -32,6 +32,24 @@ static void field_test(void) {
     move_field(cfg()->points[CP_R].x,cfg()->points[CP_R].y,90);field_pose(&x,&y);
     assert(fabsf(x+1.90f)<.00001f && fabsf(y-1.05f)<.00001f && fabsf(field_heading()-90)<.001f);
     assert(vehicle_legal() && !whole_vehicle_home());
+    /* Visual correction beyond both former R limits, then exit via Y and X. */
+    for(unsigned batch=0;batch<2;batch++) {
+        mission_request_t q={.kind=MC_ARM,.phase=P_RAW,.action=PICK_RAW,.batch=batch};
+        float corrected_x=x+(batch?.06f:-.06f),corrected_y=y+(batch?-.08f:.08f);
+        move_field(corrected_x,corrected_y,90);
+        assert(action_window(&q));
+        q.action=STOW;assert(action_window(&q));
+        q.phase=P_SCAN;q.action=ARM_SCAN;assert(!action_window(&q));
+        q.kind=MC_NAV;q.slot=CP_RLINE;q.phase=P_RAW;
+        q.x=cfg()->points[CP_RLINE].x;q.y=cfg()->points[CP_RLINE].y;
+        assert(!route_axis(&q,corrected_x,corrected_y));
+        assert(q.x==cfg()->points[CP_RLINE].x);
+        q.phase=P_C_PLACE;
+        assert(route_axis(&q,corrected_x,corrected_y) && q.x==corrected_x);
+        assert(q.y==cfg()->points[CP_J].y);
+        q.slot=CP_J;q.x=cfg()->points[CP_J].x;
+        assert(route_axis(&q,corrected_x,q.y) && q.x==cfg()->points[CP_J].x);
+    }
     printf("PASS relative OPS, transit limit %s, independent S2 parking check\n",cfg()->enforce_road?"ON":"OFF");
 }
 static mission_t m;
