@@ -80,11 +80,12 @@ static void observe(mission_t *m,uint8_t batch,uint8_t item,uint8_t phase,
 static void build_batches(mission_t *m) {
     uint8_t b,i,c,s;
     arm(m,0,0,P_SCAN,ARM_STOW,0,0);
-    if(different_yaw(m->build_yaw,g_competition_config.raw_yaw_deg)) {
-        nav(m,0,0,P_RAW,CP_J,1);turn(m,0,P_RAW,g_competition_config.raw_yaw_deg);nav(m,0,0,P_RAW,CP_Q,1);
-    }
-    /* Q -> K -> R; each leg changes only one FIELD axis. */
-    nav(m,0,0,P_RAW,CP_K,1);nav(m,0,0,P_RAW,CP_R,1);
+    /* Q -> J -> R. Keep the approach axis-aligned if R is retaught off the centreline. */
+    nav(m,0,0,P_RAW,CP_J,1);
+    turn(m,0,P_RAW,g_competition_config.raw_yaw_deg);
+    if(fabsf(g_competition_config.points[CP_R].y-g_competition_config.points[CP_J].y)>.0001f)
+        nav(m,0,0,P_RAW,CP_RLINE,1);
+    nav(m,0,0,P_RAW,CP_R,1);
     for(b=0;b<2U;b++) {
         for(i=0;i<3U;i++) {
             c=m->colors[b][i];arm(m,b,i,P_RAW,PICK_RAW,0,c);arm(m,b,i,P_RAW,STOW,i,c);
