@@ -168,6 +168,7 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
     if(g_visual_xy.hold_fault) { finish(VISUAL_XY_FAULT,g_visual_xy.hold_fault==4U?111U:g_visual_xy.hold_fault==3U?109U:107U);return; }
     g_visual_xy.elapsed_ms=(uint32_t)(now-(active?started:armed_at));
     if(!active) {
+        uint8_t raw_ready=0U;
         if(g_visual_xy.elapsed_ms>=CPI_VISUAL_XY_ARM_TIMEOUT_MS) { finish(VISUAL_XY_TIMEOUT,1U);return; }
         if(!pi_link_heartbeat_online()) {
             if(task_requested) {
@@ -190,9 +191,19 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
            !target.valid || target.source_type!=7U || target.task!=xy_task ||
            target.task_generation!=task.generation) return;
         if(!chassis_ready || !g_ops_pose.valid || !gm6020_get_feedback(0,0)) { pose_settling=0U;return; }
-        if(!pose_settling) { pose_settling=1U;pose_at=now;pose_frames=g_ops_pose.frames; }
-        if((uint32_t)(now-pose_at)<200U || (uint32_t)(g_ops_pose.frames-pose_frames)<2U ||
-           !visual_y_align_is_ready()) return;
+        if(!visual_y_align_is_ready()) return;
+        /* Competition already qualified OPS and continuously checks it.
+         * Only a matching raw pickup may reuse that readiness. */
+        if(g_visual_xy.runtime_request && xy_task==PI_TASK_BLOCK) {
+            pi_target_t raw;
+            pi_link_get_raw_target(&raw);
+            if(raw.valid && raw.seq==target.seq && raw.task_generation==target.task_generation &&
+               raw.color==target.color) raw_ready=1U;
+        }
+        if(!raw_ready) {
+            if(!pose_settling) { pose_settling=1U;pose_at=now;pose_frames=g_ops_pose.frames; }
+            if((uint32_t)(now-pose_at)<200U || (uint32_t)(g_ops_pose.frames-pose_frames)<2U) return;
+        }
         if(g_ops_goal.request_id!=g_ops_nav.ack_id || g_ops_nav.state==OPS_NAV_RUNNING ||
            g_ops_nav.state==OPS_NAV_ARMING || g_ops_nav.state==OPS_NAV_HOLDING) { finish(VISUAL_XY_FAULT,5U);return; }
         binding=target;started=now;

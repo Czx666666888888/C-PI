@@ -915,7 +915,7 @@ static void alignment_poll(uint32_t now) {
            target.color!=(ring_action(q)?0:q->color) ||
            (int32_t)(target.last_rx_tick-target.age_ms-xy_wait_at)<=0) {
             source_stable=0;
-            /* Do not erase fresh raw samples while consensus is building. */
+            /* Raw selection is reset only on explicit loss. */
             if(!raw && now-xy_wait_at>1000U) reset_selector(q);
             return;
         }
@@ -995,7 +995,7 @@ static void publish_raw_view(const mission_request_t *q) {
         else if(!v.near_ok) v.stage="NEAR / LOCK";
         else if(!xy_started) {
             pi_link_get_control_target(&selected);
-            v.stage=selected.valid?"WAIT POSE":"FILTER";
+            v.stage=selected.valid?"WAIT POSE":"WAIT FRAME";
         }
         else if(xy_stop) v.stage="STOP XY";
         else if(work_hold) {

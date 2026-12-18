@@ -172,15 +172,34 @@ int main(int argc,char **argv) {
   { pi_target_t newest,filtered;
     tick+=60;hb();visual(-23,-20,5,0);
     pi_link_get_raw_target(&newest);pi_link_get_control_target(&filtered);
-    assert(newest.valid && newest.dx==-23 && filtered.valid && filtered.dx==-31);
+    assert(newest.valid && newest.dx==-23 && filtered.valid && filtered.dx==-23);
     tick+=60;hb();visual(-23,-20,1,0);pi_link_get_raw_target(&newest);assert(!newest.valid);
     pi_link_select_block(&s);pi_link_get_raw_target(&newest);assert(!newest.valid);
   }
   s.enabled=PI_SELECT_AUTO;pi_link_select_block(&s);
+  { pi_target_t t;tick+=60;hb();visual(-40,-20,5,0);
+    pi_link_get_control_target(&t);assert(!t.valid); /* stations still need consensus */
+    pi_link_select_block(&s);
+  }
   auto_blocks(0,-40,5,-40);   /* gripper and image centre disagree */
   auto_blocks(-40,-30,5,999); /* two continuations */
   pi_link_select_block(&s);auto_blocks(60,-30,1,60);
   puts("automatic raw and station locks PASS");return 0;
+ }
+ if(!strcmp(mode,"raw_first")) {
+  pi_selection_t s={PI_SELECT_RAW,5,0,0,0,0,CPI_PI_LOC_CLUSTER_RADIUS_PX};
+  pi_target_t t;
+  setup_xy();g_visual_xy_stop=1;cycle(0,0,1);
+  assert(g_visual_y.hold_ready && g_visual_xy.state==VISUAL_XY_STOPPED);
+  pi_link_select_block(&s);wire_pi=0;
+  visual(-63,-28,5,0); /* only one camera frame, gripper error -33,-8 */
+  pi_link_get_control_target(&t);assert(t.valid && g_pi_filter_info.support==1);
+  assert(visual_xy_runtime_start(tick));
+  cycle(0,0,0);cycle(0,0,0);
+  assert(vx<0 && !vy && g_visual_xy.state==VISUAL_XY_RUNNING);
+  for(unsigned i=0;i<42;i++) {hb();cycle(0,0,0);}
+  assert(!vx && !vy && terminal());
+  puts("raw first frame drive and stale stop PASS");return 0;
  }
  if(!strcmp(mode,"auto_ring")) {
   pi_filter_config_t filter={320,240,12};pi_link_configure_filter(&filter);hb();

@@ -116,7 +116,7 @@ static uint32_t distance(int16_t a, int16_t b)
     return (uint32_t)(d < 0 ? -d : d);
 }
 
-static void filter_target(const pi_target_t *target)
+static void filter_target(const pi_target_t *target,uint8_t single_raw)
 {
     uint8_t i, j, mask, best_mask = 0U, best_count = 0U, selected = 0U;
     uint32_t now = HAL_GetTick(), best_cost = 0xFFFFFFFFU;
@@ -134,6 +134,15 @@ static void filter_target(const pi_target_t *target)
         distance(target->dy, 0) > filter_config.max_abs_dy) {
         ++g_pi_filter_info.range_rejects;
         reset_filter();
+        return;
+    }
+    /* Raw pickup alone follows the latest accepted near-side observation.
+     * Selection, age and coordinate limits still precede publication. */
+    if (single_raw) {
+        sample_count=0U;
+        g_pi_filter_info.support=1U;
+        g_pi_control_target=*target; /* caller holds the selector critical section */
+        ++g_pi_filter_info.published;
         return;
     }
     if (sample_count && (samples[sample_count - 1U].color != target->color ||
@@ -844,8 +853,7 @@ static void select_localization_target(void)
             }
         }
     }
-    /* Keep C-board temporal consensus as well as the Pi confirmation. */
-    filter_target(&target);
+    filter_target(&target,competition_selection.enabled==PI_SELECT_RAW && task==PI_TASK_BLOCK);
     taskEXIT_CRITICAL();
 }
 
@@ -997,7 +1005,7 @@ static void accept_frame(void)
         taskENTER_CRITICAL();
         g_pi_target = target;
         taskEXIT_CRITICAL();
-        if (!task_managed) filter_target(&target); /* managed control comes only from 0x07 */
+        if (!task_managed) filter_target(&target,0U); /* managed control comes only from 0x07 */
     }
 }
 

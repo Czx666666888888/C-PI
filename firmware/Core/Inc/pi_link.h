@@ -119,10 +119,11 @@ void pi_link_get_rx_info(pi_rx_info_t *info);
 /* Only MAIN_Task may configure/change filter parameters. Invalid config disables it. */
 void pi_link_configure_filter(const pi_filter_config_t *config);
 /* Managed tasks use the Pi primary block or the geometric middle of three
- * rings from 0x07, retaining temporal consensus. Unknown/white blocks do not authorize motion.
+ * rings from 0x07. Only PI_SELECT_RAW publishes each accepted frame without
+ * temporal consensus. Unknown/white blocks do not authorize motion.
  * A task switch, lost source, empty result or expired observation invalidates it. */
 void pi_link_get_control_target(pi_target_t *target);
-/* Newest selected RAW measurement, veto only. Never use it for drive commands. */
+/* Newest RAW measurement for tracking and identity checks. Drive via control target only. */
 void pi_link_get_raw_target(pi_target_t *target);
 uint8_t pi_link_raw_lock_lost(void);
 /* Gripper in raw LOCALIZATION coordinates. */
@@ -132,7 +133,7 @@ static inline uint32_t pi_grip_distance_sq(int16_t x,int16_t y) {
     int32_t dx=x-PI_GRIP_DX,dy=y-PI_GRIP_DY;
     return (uint32_t)(dx*dx+dy*dy);
 }
-/* Gripper alignment for blocks and match rings. Always read a fresh copy of the filtered V1
+/* Gripper alignment for blocks and match rings. Always read a fresh copy of the validated V1
  * target. LOCALIZATION uses (320,240), +right/+up. TARGET already uses
  * the gripper (290,260). Leave the wire data and shared filter untouched. */
 static inline void pi_link_get_alignment_target(pi_target_t *target, uint8_t gripper_reference)

@@ -184,7 +184,7 @@ static void raw_tests(void) {
     assert(!work_hold && align_finished==2 && g_ops_goal.request_id==9);
     xy_started=align_finished=0;filter_wait=1;
     raw_frame(3000,0,-33,-8,5);publish_raw_view(&g_mission.request);
-    assert(!xy_started && !resets && raw_view.near_ok && !strcmp(raw_view.stage,"FILTER"));
+    assert(!xy_started && !resets && raw_view.near_ok && !strcmp(raw_view.stage,"WAIT FRAME"));
     filter_wait=0;raw_frame(3050,0,-33,-8,5);assert(xy_started);
     g_visual_xy.state=VISUAL_XY_WAIT_LINK;
     lost=1;target.valid=0;alignment_poll(3060);alignment_poll(3070);
