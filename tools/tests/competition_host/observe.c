@@ -23,7 +23,6 @@ static uint16_t stable_seq;
 static int16_t stable_dx,stable_dy;
 static uint8_t need_align,align_finished,expected_pi_task,xy_started,source_stable;
 static unsigned submissions,cancels;
-static uint32_t raw_generation;
 static unsigned resets,lost,filter_wait;
 uint8_t pi_link_raw_lock_lost(void) {return lost;}
 static void reset_selector(const mission_request_t *q) {
@@ -216,7 +215,8 @@ static void raw_tests(void) {
     g_ops_pose.rx_tick=2749;raw_count=0;alignment_poll(2749);assert(!align_finished);
     publish_raw_view(&g_mission.request);assert(raw_view.stable_ms==299);
     target.last_rx_tick=2750;alignment_poll(2750);assert(!align_finished); /* same sequence */
-    target.seq++;alignment_poll(2750);assert(align_finished==1 && work_hold==8 && raw_generation==4);
+    target.seq++;alignment_poll(2750);assert(align_finished==1 && work_hold==8);
+    target.valid=0;alignment_poll(2760);assert(align_finished==1 && work_hold==8);
     align_finished=0;raw_frame(2800,.008f,18,0,5);
     assert(!work_hold && align_finished==2 && g_ops_goal.request_id==9);
     xy_started=align_finished=0;filter_wait=1;

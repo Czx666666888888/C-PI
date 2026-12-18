@@ -76,10 +76,8 @@ static void poll_and_query(uint32_t now) {
     assert(reads==before);
     competition_arm_query_id5(now);
 }
-static int raw_drift;
 void pi_link_get_raw_target(pi_target_t *t) {
-    *t=(pi_target_t){.valid=1,.task=PI_TASK_BLOCK,.task_generation=raw_generation,
-        .color=aq.color,.dx=PI_GRIP_DX+raw_drift,.dy=PI_GRIP_DY,.last_rx_tick=task04_tick};
+    (void)t;assert(0 && "Task06 must not query vision after alignment");
 }
 static void SG90_SetAngle(int a) {grip=a;grip_at=task04_tick;if(a==settings.grip_close_deg) closes++;}
 static void step(void) {
@@ -91,7 +89,7 @@ static void step(void) {
     }
     arm_state_t previous=ast;
     int v=competition_arm_poll(task04_tick);
-    if((previous==A_GRIP || previous==A_STOWED) && ast!=previous && ast!=A_RAW_BRAKE)
+    if((previous==A_GRIP || previous==A_STOWED) && ast!=previous)
         assert(task04_tick-grip_at>=CPI_ID5_GRIP_WAIT_MS);
     assert(!arm_fault);
     if(arm_box.action==ARM_HOME && !n) assert(v==0);
@@ -271,21 +269,21 @@ int main(void) {
             assert(align_released==1 && !need_align);
         }
         if(arm_box.action==PICK_RAW) {
-            unsigned before=closes;
-            for(int late=0;late<2;late++) {
-                step();assert(ast==A_LOWER);
-                if(late) {
-                    for(int i=0;i<50 && ast!=A_GRIP;i++) step();
-                    assert(ast==A_GRIP && !entered);
-                }
-                raw_drift=late?5:14;step();
-                assert(raw_retreat && ast==A_RAW_BRAKE && stops==(unsigned)late+1);
-                for(int i=0;i<100 && align_released!=2;i++) step();
-                assert(ast==A_ALIGN && need_align && align_released==2 && closes==before);
-                assert(fabsf(raw_lift+242.3f-720)<.01f && arm_result.id!=arm_box.id);
-                raw_retreat=raw_drift=align_released=0;align_finished=1;step();
-            }
-            puts("PASS raw departure during descent and before close: stop once, open return, same request");
+            unsigned before=closes,moves=lift_moves,prior_stops=stops;
+            step();assert(ast==A_LOWER && lift_moves==moves+1);
+            float bottom=raw_lift;
+            raw_lift=bottom+5.0f;
+            for(int i=0;i<15;i++) step();
+            assert(ast==A_LOWER && closes==before);
+            raw_lift=bottom;
+            for(int i=0;i<10;i++) step();
+            assert(ast==A_LOWER && closes==before);
+            step();assert(ast==A_GRIP && entered && closes==before+1 && grip==settings.grip_close_deg);
+            for(int i=0;i<24;i++) step();
+            assert(ast==A_GRIP && lift_moves==moves+1);
+            step();assert(ast==A_RAISE && closes==before+1 && stops==prior_stops);
+            step();assert(lift_moves==moves+2 && raw_lift>bottom && !need_align);
+            puts("PASS raw pick without vision: settled ID5, close once, hold 500 ms, raise once");
         }
         for(int i=0;i<240 && arm_result.id!=arm_box.id;i++) {
             step();

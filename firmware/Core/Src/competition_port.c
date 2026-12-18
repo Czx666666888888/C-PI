@@ -48,9 +48,7 @@ static volatile mission_result_t arm_result;
 static volatile uint32_t task04_tick,task06_tick;
 static volatile uint32_t arm_fault;
 static volatile uint32_t arm_received_id;
-static volatile uint32_t raw_generation;
 static volatile uint8_t waiting_for_raw;
-static volatile uint8_t raw_retreat; /* Task06 requests a stop before returning open. */
 static volatile uint8_t arm_cancel,need_align,align_finished,align_released,arm_ready;
 /* Captured once at the boundary fault, before the scheduler latches it. */
 static struct {
@@ -173,6 +171,10 @@ static uint8_t id5_enable_once(void) {
     enable_reply=ID5_NO_REPLY;
     X_V2_En_Control(5U,true,false);
     return before==g_chassis_can_tx_drop_count;
+}
+static uint8_t axis_at_goal(float error,const axis_feedback_t *f,uint32_t since) {
+    return (uint8_t)(fabsf(error)<=2.0f && fabsf(f->rpm)<=2.0f &&
+        (int32_t)(f->pos_tick-since)>0 && (int32_t)(f->vel_tick-since)>0);
 }
 static uint8_t id5_move_once(float delta,uint16_t acc) {
     uint32_t before=g_chassis_can_tx_drop_count;
@@ -306,8 +308,7 @@ void axis_test_poll(uint8_t gm_status,uint8_t gm_ready) {
         if(g_axis_test.close_sent) goal=0.0f;
 #endif
         if(g_axis_test.state!=ID6_HOLD && now-axis_at>=AXIS_MOVE_MS) {axis_fail(6);return;}
-        if(fabsf(rel-goal)<=2.0f && fabsf(f.rpm)<=2.0f &&
-           (int32_t)(f.pos_tick-axis_at)>0 && (int32_t)(f.vel_tick-axis_at)>0) {
+        if(axis_at_goal(rel-goal,&f,axis_at)) {
             if(!axis_stable) {axis_stable=1;axis_stable_at=now;}
             if(now-axis_stable_at>=200U && g_axis_test.state!=ID6_HOLD) {
 #if CPI_ID5_POSITION_TEST
@@ -928,7 +929,7 @@ static void alignment_poll(uint32_t now) {
                 stable_dx=latest.dx;stable_dy=latest.dy;return;
             }
             if(capture-source_stable_at<300U) return;
-            raw_generation=expected_generation;align_finished=1;return;
+            align_finished=1;return;
         }
         /* Last empty-hand check before the view can be occluded. */
         pi_link_get_alignment_target(&target,1U);
@@ -1091,7 +1092,6 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
             expected_generation=info.generation;pi_bound=1;
         }
     }
-    if(raw_retreat && work_hold) {(void)ops_nav_stop();work_hold=0;}
     if(work_hold && (g_ops_goal.request_id!=work_hold ||
        (g_ops_nav.ack_id==work_hold && g_ops_nav.state!=OPS_NAV_RUNNING && g_ops_nav.state!=OPS_NAV_HOLDING))) {
         fault(ME_NAV,0x73006,now);return;
@@ -1164,7 +1164,6 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
             if(task_fault()) {fault(ME_LINK,0x7400A,now);return;}
         }
         if(align_released==2U) {
-            if(raw_retreat) {raw_retreat=0;raw_count=0;}
             xy_started=0;reset_selector(&q);
             taskENTER_CRITICAL();align_released=0;align_finished=0;taskEXIT_CRITICAL();
         }
@@ -1183,8 +1182,8 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
 }
 uint8_t competition_drive_permitted(uint32_t now) {
     if(g_mission.state!=M_RUNNING || peer_late(now,task06_tick) || !pi_link_heartbeat_online()) return 0;
-    if(raw_retreat || (g_mission.request.kind==MC_ARM && g_mission.request.action==PICK_RAW &&
-       need_align && raw_watch.paused)) return 0;
+    if(g_mission.request.kind==MC_ARM && g_mission.request.action==PICK_RAW &&
+       need_align && raw_watch.paused) return 0;
     if(work_hold) return (uint8_t)(g_ops_goal.request_id==work_hold && g_ops_nav.ack_id==work_hold &&
         (g_ops_nav.state==OPS_NAV_RUNNING || g_ops_nav.state==OPS_NAV_HOLDING));
     if(g_mission.request.kind==MC_NAV || g_mission.request.kind==MC_TURN || (g_mission.request.kind==MC_QR && nav_id)) return 1;
@@ -1195,8 +1194,8 @@ uint8_t competition_drive_permitted(uint32_t now) {
  * feedback queries are polling only. Only the lift (ID5) is active. Reach stays mechanically fixed.
  * Only empty-hand pickups and ALIGN_SLOT can request XY. */
 typedef enum { A_IDLE,A_CLEAR=2,A_ROTATE,A_ALIGN=5,A_LOWER,
-               A_GRIP=8,A_RAISE,A_STOWED=12,A_OUT_ZERO,A_BACK_ZERO,A_BACK_WORK,A_RAW_BRAKE,A_RAW_RETURN,
-               A_HOME_OPEN,A_HOME_ZERO } arm_state_t;
+               A_GRIP=8,A_RAISE,A_STOWED=12,A_OUT_ZERO,A_BACK_ZERO,A_BACK_WORK,
+               A_HOME_OPEN=18,A_HOME_ZERO } arm_state_t; /* Retain OLED IDs after removing retreat states. */
 static arm_state_t ast;
 /* Task06 freezes the clearance move before STOP can alter feedback. */
 static struct {
@@ -1239,8 +1238,7 @@ static uint8_t poll_rpm;
 static uint8_t entered,settling,initialized;
 static uint8_t idle_pose;
 static float idle_lift,idle_angle;
-static float target_axis,brake_pos,home_mark;
-static pi_target_t raw_bottom;
+static float target_axis,home_mark;
 static id6_relative_t lift_ref; /* Task06 owns the initial ID5 encoder reference. */
 static const competition_pose_t *ap;
 static competition_car_path_t car_path;
@@ -1317,8 +1315,7 @@ static void move_lift(float target,uint32_t now) {
 static uint8_t lift_reached(uint32_t now) {
     axis_feedback_t a;
     if(!fresh_axis(&a,0,&now)) return 0;
-    return (uint8_t)(a.frames!=pose_frames && (int32_t)(a.pos_tick-phase_started)>0 &&
-       (int32_t)(a.vel_tick-phase_started)>0 && fabsf(a.pos-target_axis)<=2.0f && fabsf(a.rpm)<=2.0f);
+    return (uint8_t)(a.frames!=pose_frames && axis_at_goal(a.pos-target_axis,&a,phase_started));
 }
 static uint8_t settled(uint8_t ok,uint32_t now) {
     if(!ok) {settling=0;return 0;}
@@ -1329,7 +1326,7 @@ void competition_arm_init(void) {
     id5_rejected=0;
     enable_reply=move_reply=ID5_NO_REPLY;
     home_view.stage=0;home_cmd=0;
-    lift_ref.valid=0U;raw_retreat=0;
+    lift_ref.valid=0U;
     poll_rpm=id5_written=0;last_poll=HAL_GetTick()-10U;
     ast=A_IDLE;aq.id=0;task06_tick=HAL_GetTick();arm_ready=0;initialized=idle_pose=0;arm_fault=0;
     visual_y_align_init();
@@ -1460,47 +1457,6 @@ int16_t competition_arm_poll(uint32_t now) {
         }
         return voltage;
     }
-    /* Only before the close command. A moving camera cannot provide a
-     * calibrated lift parallax model. Veto loss, colour changes and offsets
-     * outside the same grip tolerance. Do not steer from a descending view. */
-    if(aq.action==PICK_RAW && (ast==A_LOWER || (ast==A_GRIP && !was_entered))) {
-        pi_target_t t;
-        uint8_t ok;
-        pi_link_get_raw_target(&t);
-        ok=(uint8_t)(t.valid && t.task==PI_TASK_BLOCK && t.task_generation==raw_generation &&
-           t.color==aq.color && abs(t.dx-PI_GRIP_DX)<NAV_VISUAL_LIMIT_PX &&
-           abs(t.dy-PI_GRIP_DY)<NAV_VISUAL_LIMIT_PX);
-        if(ast==A_LOWER && !was_entered) raw_bottom.valid=0;
-        if(ok && ast==A_LOWER && !settling) raw_bottom=t;
-        if(ok && raw_bottom.valid && (ast==A_GRIP || settling) &&
-           (abs(t.dx-raw_bottom.dx)>3 || abs(t.dy-raw_bottom.dy)>3)) ok=0;
-        if(!ok) {
-            raw_retreat=1;
-            if(!stop_lift()) {
-                initialized=0;arm_finish(arm_fault,0);return 0;
-            }
-            phase(A_RAW_BRAKE,now);brake_pos=lift.pos;
-            return gimbal_update(gm.rotor_angle,gm.rotor_speed);
-        }
-        if(ast==A_GRIP && (int32_t)(t.last_rx_tick-t.age_ms-phase_started)<=0)
-            return gimbal_update(gm.rotor_angle,gm.rotor_speed);
-    }
-    if(ast==A_RAW_BRAKE) {
-        uint8_t stopped=(uint8_t)((int32_t)(lift.vel_tick-phase_started)>0 &&
-            (int32_t)(lift.pos_tick-phase_started)>0 && fabsf(lift.rpm)<=2.0f &&
-            fabsf(lift.pos-brake_pos)<=2.0f);
-        if(!stopped) brake_pos=lift.pos;
-        if(settled(stopped,now)) phase(A_RAW_RETURN,now);
-        return gimbal_update(gm.rotor_angle,gm.rotor_speed);
-    }
-    if(ast==A_RAW_RETURN) {
-        if(!was_entered) {entered=1;move_lift(cfg()->clearance_lift_deg,now);}
-        else if(settled(lift_reached(now),now)) {
-            phase(A_ALIGN,now);
-            taskENTER_CRITICAL();need_align=1;align_finished=2;align_released=2;taskEXIT_CRITICAL();
-        }
-        return ast==A_IDLE?0:gimbal_update(gm.rotor_angle,gm.rotor_speed);
-    }
     if(ast==A_ALIGN) {
         if(now-phase_started>=cfg()->raw_wait_ms) {arm_finish(0x81023,0);return 0;}
         if(!align_finished) {
@@ -1561,8 +1517,24 @@ int16_t competition_arm_poll(uint32_t now) {
         else if(aq.action==PICK_RAW || aq.action==PICK_C || aq.action==ALIGN_SLOT) {
             phase(A_ALIGN,now);need_align=1;
         } else phase(A_LOWER,now);
-    } else if(ast==A_LOWER && settled(lift_reached(now),now)) phase((homing()||aq.action==ARM_SCAN)?A_STOWED:A_GRIP,now);
-    else if(ast==A_GRIP && now-phase_started>=cfg()->grip_settle_ms) phase(A_RAISE,now);
+    } else if(ast==A_LOWER && settled(lift_reached(now),now)) {
+        phase((homing()||aq.action==ARM_SCAN)?A_STOWED:A_GRIP,now);
+        /* Raw vision ended at A_ALIGN. Close once on settled ID5 feedback,
+         * just like the standalone lift test, even if the claw hides the block. */
+        if(aq.action==PICK_RAW) {
+            entered=1;
+            SG90_SetAngle(cfg()->grip_close_deg);
+            phase_started=HAL_GetTick();
+        }
+    }
+    else if(ast==A_GRIP && now-phase_started>=cfg()->grip_settle_ms) {
+        if(aq.action==PICK_RAW) {
+            int32_t wait=(int32_t)cfg()->grip_settle_ms;
+            if((int32_t)(lift.pos_tick-phase_started)<wait || (int32_t)(lift.vel_tick-phase_started)<wait) return voltage;
+            if(!axis_at_goal(lift.pos-target_axis,&lift,phase_started)) {arm_finish(0x81013,0);return 0;}
+        }
+        phase(A_RAISE,now);
+    }
     else if(ast==A_RAISE && settled(lift_reached(now),now)) {
         if(car_action()) phase(car_path.via_zero?A_BACK_ZERO:A_BACK_WORK,now);
         else arm_finish(0,1);
