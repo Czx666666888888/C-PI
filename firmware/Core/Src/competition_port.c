@@ -1341,7 +1341,16 @@ uint8_t competition_format_oled(char rows[8][22]) {
         if(g_mission.state==M_FAILED) snprintf(rows[1],22,"ERR:8 RAW:00081012");
         else snprintf(rows[1],22,"INIT - DRIVE OFF");
         snprintf(rows[2],22,"STEP:%u %lums",(unsigned)v.stage,(unsigned long)v.elapsed);
-        snprintf(rows[3],22,"ID5 RPMx10:%d",v.lift_rpm10);
+        if(v.stage==A_ROTATE || v.stage==A_OUT_ZERO) {
+            gm_tx_stats_t tx;
+            uint32_t drops;
+            taskENTER_CRITICAL();
+            tx=g_gm_tx;drops=tx.unknown+g_6020_tx_drop_count;
+            taskEXIT_CRITICAL();
+            snprintf(rows[3],22,"T%u A%u E%u D%u",
+                     (unsigned)(tx.ok>9999?9999:tx.ok),(unsigned)(tx.arbitration>9999?9999:tx.arbitration),
+                     (unsigned)(tx.error>999?999:tx.error),(unsigned)(drops>999?999:drops));
+        } else snprintf(rows[3],22,"ID5 RPMx10:%d",v.lift_rpm10);
         snprintf(rows[4],22,"ZERO:%u GM RPM:%d",(unsigned)v.zero,(int)v.rpm);
         if(v.stage==A_HOME_OPEN) {
             snprintf(rows[5],22,"GM %u.%u -> --",v.angle10/10U,v.angle10%10U);

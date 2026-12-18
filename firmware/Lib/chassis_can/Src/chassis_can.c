@@ -53,7 +53,7 @@ static bool chassis_can_add_tx_message_with_timeout(CAN_TxHeaderTypeDef *tx_head
 		}
 	}
 
-	while (HAL_CAN_AddTxMessage(&hcan1, tx_header, tx_data, tx_mailbox) != HAL_OK)
+	while (!can1_try_send(&hcan1, tx_header, tx_data, tx_mailbox))
 	{
 		if ((HAL_GetTick() - start_tick) >= timeout_ms)
 		{
@@ -141,7 +141,7 @@ void chassis_can_send_currents(int16_t current1, int16_t current2, int16_t curre
 
 void can_SendCmd(__IO uint8_t *cmd, uint8_t len)
 {
-	static uint32_t tx_mailbox;
+	uint32_t tx_mailbox = 0;
 	uint8_t i = 0;
 	uint8_t j = 0;
 	uint8_t k = 0;

@@ -19,6 +19,11 @@ typedef struct
 extern volatile moto_info_t motor_yaw_info;
 extern volatile uint16_t can_cnt;
 extern volatile uint16_t g_6020_tx_drop_count;  /* 0x1FF 命令超时丢弃计数(诊断) */
+typedef struct { uint32_t ok, arbitration, error, unknown; } gm_tx_stats_t;
+extern volatile gm_tx_stats_t g_gm_tx;
+/* Shared CAN1 mailbox submission. No waiting inside the critical section. */
+int can1_try_send(CAN_HandleTypeDef *hcan, CAN_TxHeaderTypeDef *header,
+                  uint8_t data[8], uint32_t *mailbox);
 
 #define GM6020_VOLTAGE_LIMIT 25000
 #define GM6020_FEEDBACK_TIMEOUT_MS 100U

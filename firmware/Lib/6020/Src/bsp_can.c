@@ -11,6 +11,46 @@ volatile uint16_t can_cnt;
 volatile uint16_t g_6020_tx_drop_count = 0;  /* set_GM6020_motor_voltage 超时丢弃计数(诊断: 0x1FF 命令是否因 mailbox 满被丢) */
 static volatile uint32_t feedback_tick, feedback_epoch;
 static volatile uint8_t feedback_seen;
+#ifndef READ_CAN_TX_STATUS
+#define READ_CAN_TX_STATUS(h) ((h)->Instance->TSR)
+#endif
+volatile gm_tx_stats_t g_gm_tx;
+static uint32_t gm_pending;
+
+/* Sample completed nonzero GM requests before ANY sender reuses a mailbox.
+ * TX interrupts are disabled. RX callbacks never consume these TSR flags. */
+int can1_try_send(CAN_HandleTypeDef *hcan, CAN_TxHeaderTypeDef *header,
+                  uint8_t data[8], uint32_t *mailbox)
+{
+  uint32_t mask=__get_PRIMASK(), i;
+  int accepted;
+  __disable_irq();
+  if (gm_pending) {
+    uint32_t tsr=READ_CAN_TX_STATUS(hcan);
+    for (i=0;i<3U;i++) {
+      uint32_t bit=1U<<i, status=tsr>>(8U*i);
+      if (!(gm_pending&bit) || !(tsr&(CAN_TSR_TME0<<i))) continue;
+      gm_pending &= ~bit;
+      if (!(status&CAN_TSR_RQCP0)) ++g_gm_tx.unknown;
+      else if (status&CAN_TSR_TXOK0) ++g_gm_tx.ok;
+      else if (status&CAN_TSR_ALST0) ++g_gm_tx.arbitration;
+      else if (status&CAN_TSR_TERR0) ++g_gm_tx.error;
+      else ++g_gm_tx.unknown;
+    }
+  }
+  if (header->IDE==CAN_ID_STD && header->StdId==0x1FFU && !gm6020_get_feedback(0,0))
+    data[6]=data[7]=0;
+  accepted=HAL_CAN_AddTxMessage(hcan,header,data,mailbox)==HAL_OK;
+  if (accepted) {
+    /* Completion between snapshot and HAL mailbox selection is ambiguous. */
+    if (gm_pending & *mailbox) ++g_gm_tx.unknown;
+    gm_pending &= ~*mailbox;
+    if (header->IDE==CAN_ID_STD && header->StdId==0x1FFU && (data[6] || data[7]))
+      gm_pending |= *mailbox;
+  }
+  __set_PRIMASK(mask);
+  return accepted;
+}
 
 void gm6020_accept_feedback(CAN_HandleTypeDef *hcan, const CAN_RxHeaderTypeDef *header,
                             const uint8_t data[8])
@@ -79,7 +119,7 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
 
 void set_GM6020_motor_voltage(CAN_HandleTypeDef* hcan,int16_t v1)
 {
-  CAN_TxHeaderTypeDef tx_header;
+  CAN_TxHeaderTypeDef tx_header = {0};
   uint8_t             tx_data[8] = {0};
   uint32_t            tx_mailbox = 0;
   uint32_t            start_tick = HAL_GetTick();
@@ -111,7 +151,7 @@ void set_GM6020_motor_voltage(CAN_HandleTypeDef* hcan,int16_t v1)
     if (!gm6020_get_feedback(0, 0)) v1 = 0;
     tx_data[6] = (uint8_t)((uint16_t)v1 >> 8);
     tx_data[7] = (uint8_t)v1;
-    if (HAL_CAN_AddTxMessage(hcan, &tx_header, tx_data, &tx_mailbox) == HAL_OK) break;
+    if (can1_try_send(hcan, &tx_header, tx_data, &tx_mailbox)) break;
     if ((HAL_GetTick() - start_tick) >= GM6020_CAN_TX_TIMEOUT_MS)
     {
       g_6020_tx_drop_count++;

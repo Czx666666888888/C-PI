@@ -40,6 +40,9 @@ static struct {int hold_owned;} g_visual_y;
 static competition_config_t settings;
 static const competition_config_t *cfg(void) {return &settings;}
 static float angle=210, commands[8];
+typedef struct {uint32_t ok,arbitration,error,unknown;} gm_tx_stats_t;
+static gm_tx_stats_t g_gm_tx={723,13,2,1};
+static uint16_t g_6020_tx_drop_count=3;
 static int n, grip, reached=1;
 static void gimbal_stop(void) {angle=-1;}
 static void gimbal_goto_angle(float a) {assert(n<8);commands[n++]=angle=a;}
@@ -281,6 +284,7 @@ int main(void) {
         assert(strstr(rows[0],j==0?"ID5 ZERO":j==1?"GM TO 0":"GM TO 210"));
         assert(strstr(rows[5],j==0?"GM 210.0 -> 210.0":j==1?"GM 90.0 -> 0.0":"GM 90.0 -> 210.0"));
         assert(strstr(rows[6],"MAX:42"));
+        if(j) assert(strstr(rows[3],"T723 A13 E2 D4"));
         if(!j) assert(strstr(rows[3],"35") && !enables && n==1 && commands[0]==210);
         for(int k=0;k<8;k++) assert(strlen(rows[k])<=21);
     }

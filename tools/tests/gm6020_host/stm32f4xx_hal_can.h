@@ -1,6 +1,17 @@
 #pragma once
 #include <stdint.h>
 #define CAN1 ((void *)1)
+#define CAN_TSR_TME0 (1U<<26)
+#define CAN_TSR_RQCP0 1U
+#define CAN_TSR_TXOK0 2U
+#define CAN_TSR_ALST0 4U
+#define CAN_TSR_TERR0 8U
+#ifdef HOST_CAN_TX
+extern uint32_t host_tsr;
+#define READ_CAN_TX_STATUS(h) host_tsr
+#else
+#define READ_CAN_TX_STATUS(h) 0U
+#endif
 #define CAN_ID_STD 0U
 #define CAN_ID_EXT 4U
 #define CAN_RTR_DATA 0U

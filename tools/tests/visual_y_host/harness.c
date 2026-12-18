@@ -50,9 +50,9 @@ uint8_t pi_link_heartbeat_online(void) { return online; }
 int HAL_CAN_ConfigFilter(CAN_HandleTypeDef *c,CAN_FilterTypeDef *f) {(void)c;(void)f;return HAL_OK;}
 uint32_t HAL_CAN_GetTxMailboxesFreeLevel(CAN_HandleTypeDef *c) {(void)c;return 3;}
 int HAL_CAN_AddTxMessage(CAN_HandleTypeDef *c,CAN_TxHeaderTypeDef *h,uint8_t *d,uint32_t *box) {
- (void)c;(void)box;
+ (void)c;*box=1;assert(host_primask);
  if(h->IDE==CAN_ID_STD) { assert(h->StdId==0x1ff);gm_voltage=(int16_t)((d[6]<<8)|d[7]);return HAL_OK; }
- assert(suspended && !host_primask);
+ assert(suspended);
 #ifdef REAL_XY
 #if CPI_KEY_CHASSIS_XY
  assert(!"Unexpected extended CAN command in chassis XY");
