@@ -9,7 +9,7 @@
   "baud": 115200,
   "coordinate_hz": 30,
   "block_workers": 3,
-  "xy_block_tracking": true,
+  "xy_block_tracking": false,
   "target_color": null,
   "retry_seconds": 2.0,
   "max_age_ms": 500,

@@ -1027,8 +1027,8 @@ static void publish_raw_view(const mission_request_t *q) {
     static pi_localization_t loc;
     raw_view_t v={0};
     pi_target_t selected;
-    uint32_t best=UINT32_MAX;
-    uint8_t matches=0;
+    uint32_t best=UINT32_MAX,wanted=UINT32_MAX;
+    uint8_t tie=0;
     v.request=q->id;v.want=q->color;v.last=raw_last;
     if(pi_bound && expected_pi_task==PI_TASK_BLOCK && task_active(PI_TASK_BLOCK)) {
         pi_link_get_localization(&loc);
@@ -1036,7 +1036,10 @@ static void publish_raw_view(const mission_request_t *q) {
             const pi_block_t *b=&loc.blocks[i];
             uint32_t d=pi_grip_distance_sq(b->dx,b->dy);
             if(!b->color || b->color>6U) continue;
-            if(b->color==q->color) ++matches;
+            if(b->color==q->color) {
+                if(d<wanted) {wanted=d;tie=0;}
+                else if(d==wanted) tie=1;
+            }
             if(d>=best) continue;
             best=d;v.seen=b->color;v.dx=b->dx-PI_GRIP_DX;v.dy=b->dy-PI_GRIP_DY;
         }
@@ -1052,8 +1055,8 @@ static void publish_raw_view(const mission_request_t *q) {
         else if(!v.seen && !loc.received) v.stage="NO LOC";
         else if(!v.seen && !loc.valid) v.stage="STALE LOC";
         else if(!v.seen) v.stage=loc.block_count?"NO VALID COLOR":"EMPTY FRAME";
-        else if(!v.match_ok && matches>1U) v.stage="DUP TARGET";
-        else if(!v.match_ok && !matches) v.stage="WAIT COLOR";
+        else if(!v.match_ok && tie) v.stage="EQUAL DIST";
+        else if(!v.match_ok && wanted==UINT32_MAX) v.stage="WAIT COLOR";
         else if(!v.match_ok) v.stage="WAIT FRAME";
         else if(!xy_started) {
             pi_link_get_control_target(&selected);

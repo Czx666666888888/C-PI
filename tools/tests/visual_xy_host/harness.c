@@ -156,11 +156,19 @@ int main(int argc,char **argv) {
   assert(pi_link_request_task(PI_TASK_BLOCK));pi_link_process();ack_task();
   pi_selection_t s={PI_SELECT_RAW,5,0,0,0,0,CPI_PI_LOC_CLUSTER_RADIUS_PX};
   pi_link_select_block(&s);
-  auto_blocks(120,-32,5,999); /* two requested blocks, even with one much closer */
+  auto_blocks(120,-32,5,-32); /* nearer requested block is second */
+  auto_blocks(-32,120,5,-32); /* order does not matter */
+  auto_blocks(0,-40,5,-40);   /* nearest to gripper, not image centre */
+  { /* Red at image centre, black at (380,240) and (250,260). */
+    uint8_t p[]={0,0,3,0,1,0,0,0,0,5,60,0,0,0,5,186,255,236,255};
+    pi_target_t t;tick+=60;hb();send_frame(7,p,sizeof(p),0);
+    pi_link_get_alignment_target(&t,1);
+    assert(t.valid && t.color==5 && t.dx==-40 && t.dy==0);
+  }
   auto_blocks(180,0,0,180);   /* one far target */
   auto_blocks(120,-30,1,120); /* nearer wrong colour, jump exceeds 24 px */
   auto_blocks(120,119,1,120); /* no minimum spacing */
-  auto_blocks(-31,120,5,999); /* ambiguity during tracking invalidates the lock */
+  auto_blocks(-40,-20,5,999); /* equal gripper distances invalidate the lock */
   assert(pi_link_raw_lock_lost());
   auto_blocks(-31,0,0,999);   /* old request stays invalid */
   pi_link_select_block(&s);auto_blocks(-31,0,0,-31);

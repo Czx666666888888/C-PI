@@ -6,7 +6,7 @@ import tempfile
 import time
 from pathlib import Path
 from unittest.mock import patch
-from main import camera_worker, run, LocalizationObservation, Observation, SerialTasks
+from main import block_candidates, camera_worker, run, LocalizationObservation, Observation, SerialTasks
 import unittest
 import cv2
 import numpy as np
@@ -136,6 +136,36 @@ class RecognitionTests(unittest.TestCase):
         self.assertEqual(observation.value, (3, 1, 70, 40))
         self.assertEqual(struct.unpack('<HBBBhh', positions.payload(time.monotonic(), 1500))[1:],
                          (1, 0, 3, 40, 20))
+
+    def test_competition_block_reports_all_colours_and_same_colour_peers(self):
+        config = json.loads((Path(__file__).parents[1] / 'config/default.json').read_text())
+        self.assertFalse(config['xy_block_tracking'])
+        self.assertIsNone(config['target_color'])
+        config.update(camera='fake', qr_camera='fake', snapshot_path=None, video_path=None, lock_video_fps=False)
+        positions, tasks = LocalizationObservation(), SerialTasks()
+        tasks.command(TaskCode.BLOCK, {TaskCode.BLOCK}, lambda: None)
+        frame = np.full((480, 640, 3), 128, np.uint8)
+        for center, bgr in [((320,240), (0,0,255)), ((380,240), (15,15,15)),
+                            ((250,260), (15,15,15)), ((150,190), (255,0,0))]:
+            cv2.circle(frame, center, 23, bgr, -1)
+        with patch('cv2.VideoCapture'), patch('vision.capture.LatestCapture') as capture:
+            capture.return_value.next.side_effect = [(1, frame, time.monotonic(), time.time()), None]
+            camera_worker(config, Observation(), threading.Event(), position_observation=positions, tasks=tasks)
+        payload = positions.payload(positions.stamp, 500)
+        self.assertEqual(Parser().feed(encode(Type.LOCALIZATION, 9, payload)), [(7, 9, payload)])
+        self.assertEqual(payload[2:4], bytes((4, 0)))
+        self.assertCountEqual(struct.iter_unpack('<Bhh', payload[4:]),
+                              [(1,0,0), (5,60,0), (5,-70,-20), (3,-170,50)])
+
+    def test_overflow_reserves_nearest_per_colour(self):
+        def block(color, dx):
+            return dict(color=color, dx=dx, dy=-20, box=(300+dx,240,40,40))
+        blocks = [block('Red', x) for x in range(0, 240, 30)]
+        blocks += [block('Black', 240), block('Red', -30)]
+        kept = block_candidates(blocks, (480,640,3))
+        self.assertEqual(len(kept), 8)
+        self.assertIn(blocks[-1], kept)
+        self.assertIn(blocks[-2], kept)
 
     def test_standalone_block_debug_publishes_without_serial_or_other_detectors(self):
         stop = threading.Event()

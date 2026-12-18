@@ -107,6 +107,43 @@ class SerialTasks:
         return 0
 
 
+def block_candidates(blocks, shape):
+    """Keep all classified blocks for the C board, in camera coordinates."""
+    from vision.detector import COLORS, GRIPPER_CX, GRIPPER_CY
+    height, width = shape[:2]
+    candidates = []
+    for block in blocks:
+        color = block['color']
+        if color not in COLORS:
+            continue
+        x, y, w, h = block['box']
+        # Retain the tracker's black-background rejection in full-frame mode.
+        if color == 'Black' and (x <= 0 or y <= 0 or x+w >= width or y+h >= height):
+            continue
+        candidates.append(block)
+    if len(candidates) <= MAX_LOCALIZATION_TARGETS:
+        return candidates
+
+    # Only overflow needs ranking. Use the same rounded wire pixels as the
+    # controller and reserve one place per colour before filling spare slots.
+    def distance(b):
+        dx = round(b['dx']) - (width//2 - GRIPPER_CX)
+        dy = round(b['dy']) - (GRIPPER_CY - height//2)
+        return dx*dx + dy*dy
+
+    nearest, extra = {}, []
+    for block in sorted(candidates, key=distance):
+        if block['color'] in nearest:
+            extra.append(block)
+        else:
+            nearest[block['color']] = block
+    free = MAX_LOCALIZATION_TARGETS - len(nearest)
+    # Never turn a tie into a unique closest block by truncating its peer.
+    omitted = {b['color'] for b in extra[free:]
+               if distance(b) == distance(nearest[b['color']])}
+    return [b for b in [*nearest.values(), *extra[:free]] if b['color'] not in omitted]
+
+
 def camera_worker(config, observation, stop, preview=False, qr_observation=None,
                   position_observation=None, tasks=None, *, block_debug=False):
     import cv2
@@ -273,6 +310,8 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
                         observation.set(value, stamp)
                     if position_observation is not None and task in (None, TaskCode.BLOCK, TaskCode.RING):
                         blocks = result['blocks'] if task != TaskCode.RING else []
+                        if task == TaskCode.BLOCK and tracker is None:
+                            blocks = block_candidates(blocks, frame.shape)
                         rings = (stable_rings.update([(None, r['dx'], r['dy']) for r in result['rings']])
                                  if task != TaskCode.BLOCK else [])
                         position_observation.set(

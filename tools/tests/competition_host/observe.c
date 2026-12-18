@@ -197,7 +197,7 @@ static void raw_tests(void) {
     assert(!strcmp(raw_view.stage,"WAIT FRAME") && !raw_view.match_ok);
     frame.block_count=2;frame.blocks[1]=frame.blocks[0];
     publish_raw_view(&g_mission.request);
-    assert(!strcmp(raw_view.stage,"DUP TARGET") && !raw_view.match_ok);
+    assert(!strcmp(raw_view.stage,"EQUAL DIST") && !raw_view.match_ok);
     frame=(pi_localization_t){0};
     raw_frame(500,0,40,0,5);assert(xy_started && !align_finished);
     raw_frame(700,0,44,0,5);assert(xy_started && !align_finished);

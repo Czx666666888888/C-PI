@@ -136,7 +136,7 @@ static void filter_target(const pi_target_t *target,uint8_t single_raw)
         reset_filter();
         return;
     }
-    /* Raw pickup alone follows the unique requested colour in the latest frame.
+    /* Raw pickup follows the closest requested colour in the latest frame.
      * Selection, age and coordinate limits still precede publication. */
     if (single_raw) {
         sample_count=0U;
@@ -751,11 +751,7 @@ static uint8_t automatic_block(pi_target_t *t,const pi_selection_t *s) {
     for(i=0;i<n;i++) {
         const pi_block_t *b=&loc_scratch.blocks[i];
         if(b->color!=s->color) continue;
-        if(s->enabled==PI_SELECT_RAW) {
-            /* Every reported block of the requested colour is a candidate. */
-            if(match!=n) return 0;
-            match=i;
-        } else if(competition_locked) {
+        if(s->enabled!=PI_SELECT_RAW && competition_locked) {
             int32_t dx=b->dx-competition_dx,dy=b->dy-competition_dy;
             if(dx*dx+dy*dy>(int64_t)s->continuity_px*s->continuity_px) continue;
             if(match!=n) return 0;
