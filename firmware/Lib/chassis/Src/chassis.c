@@ -373,11 +373,11 @@ static void chassis_tx_schedule(const float wheel_omega[4], bool stopped)
 {
 	static uint32_t last_vel_tick = 0U;
 	static uint8_t rr_idx = 0U;
-#if CPI_VISUAL_XY_TEST
+#if CPI_VISUAL_XY_TEST || CPI_COMPETITION_ENABLE
 	static uint32_t last_read_tick;
 #endif
 	uint32_t now = HAL_GetTick();
-#if !CPI_VISUAL_XY_TEST
+#if !CPI_VISUAL_XY_TEST && !CPI_COMPETITION_ENABLE
 	(void)stopped;
 #endif
 
@@ -388,7 +388,16 @@ static void chassis_tx_schedule(const float wheel_omega[4], bool stopped)
 	}
 	else
 	{
-#if CPI_VISUAL_XY_TEST
+#if CPI_COMPETITION_ENABLE
+        /* Only optional wheel reads yield. Keep every velocity/stop
+         * broadcast, and restore normal polling on the first correction. */
+        if (stopped) {
+            uint32_t gap=now-last_read_tick;
+            uint32_t age=now-g_id5_service_tick;
+            if (gap<10U || (gap<16U && (age<3U || (age>=8U && age<12U)))) return;
+        }
+        last_read_tick=now;
+#elif CPI_VISUAL_XY_TEST
 		/* Only thin wheel telemetry while KEY Y owns a stationary base.
 		 * Prefer the middle of Task06's 10 ms period. Bound deferral under
 		 * jitter and never defer a zero-speed broadcast or a moving update. */

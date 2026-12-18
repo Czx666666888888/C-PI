@@ -33,6 +33,7 @@ static volatile axis_feedback_t feedback[2]; /* motor5 lift, motor6 reach */
 /* Raw ID5 replies only. 0x100 distinguishes silence from status 00. */
 #define ID5_NO_REPLY 0x100U
 static volatile uint16_t enable_reply,move_reply;
+static volatile uint16_t id5_rejected;
 static volatile mission_request_t arm_box;
 static volatile mission_result_t arm_result;
 static volatile uint32_t task04_tick,task06_tick;
@@ -122,14 +123,19 @@ void competition_can_feedback(CAN_HandleTypeDef *can,const CAN_RxHeaderTypeDef *
     }
 #endif
     index=(uint8_t)((h->ExtId>>8)-5U);a=&feedback[index];
-#if CPI_AXIS_POSITION_TEST
     if(h->DLC==3U && d[0]==0xFDU && d[2]==0x6BU) {
-        if(d[1]!=0x02U && d[1]!=0x9FU) a->errors++;
+        if(d[1]!=0x02U && d[1]!=0x9FU) {
+            if(!index) id5_rejected=0xFD00U|d[1];
+            a->errors++;
+        }
         return; /* Receipt alone never completes motion. */
     }
-#endif
     if(h->DLC==3U && (d[0]==0xF3U || d[0]==0xF6U || d[0]==0xFEU) && d[2]==0x6BU) {
-        if(d[1]!=2U) a->errors++;return;
+        if(d[1]!=2U) {
+            if(!index && d[0]==0xF3U) id5_rejected=0xF300U|d[1];
+            a->errors++;
+        }
+        return;
     }
     if(h->DLC==7U && d[0]==0x36U && d[1]<=1U && d[6]==0x6BU) {
         mag=((uint32_t)d[2]<<24)|((uint32_t)d[3]<<16)|((uint32_t)d[4]<<8)|d[5];
@@ -150,6 +156,20 @@ void competition_can_feedback(CAN_HandleTypeDef *can,const CAN_RxHeaderTypeDef *
 #else
     (void)can;(void)h;(void)d;
 #endif
+}
+/* Shared Task06 path. Caller owns the entire transaction. Use the measured
+ * position as reference (raf=2); never repeat a relative move on silence. */
+static uint8_t id5_enable_once(void) {
+    uint32_t before=g_chassis_can_tx_drop_count;
+    enable_reply=ID5_NO_REPLY;
+    X_V2_En_Control(5U,true,false);
+    return before==g_chassis_can_tx_drop_count;
+}
+static uint8_t id5_move_once(float delta,uint16_t acc) {
+    uint32_t before=g_chassis_can_tx_drop_count;
+    move_reply=ID5_NO_REPLY;
+    X_V2_Traj_Pos_Control(5U,delta<0?1U:0U,acc,acc,CPI_ID5_TEST_RPM,fabsf(delta),2U,false);
+    return before==g_chassis_can_tx_drop_count;
 }
 #if CPI_AXIS_POSITION_TEST
 /* Exclusive KEY test: Task02 only starts CAN1. Reuse the real FIFO1 axis
@@ -183,8 +203,12 @@ static void axis_fail(uint32_t error) {
 }
 static void axis_submit_delta(float delta,id6_state_t state) {
     /* raf=2: relative to actual feedback. Each leg gets its own timeout. */
+#if CPI_ID5_POSITION_TEST
+    if(!id5_move_once(delta,AXIS_ACC)) {axis_fail(2);return;}
+#else
     X_V2_Traj_Pos_Control(AXIS_ADDR,delta<0?1U:0U,AXIS_ACC,AXIS_ACC,
                           AXIS_RPM,fabsf(delta),2U,false);
+#endif
     g_axis_test.commands++;
     axis_at=HAL_GetTick();axis_stable=0U;
     g_axis_test.state=state;
@@ -237,7 +261,11 @@ void axis_test_poll(uint8_t gm_status,uint8_t gm_ready) {
            (int32_t)(f.vel_tick-axis_started)<=0) return;
         if(fabsf(f.rpm)>2.0f) {axis_fail(4);return;}
         axis_test_epoch=f.epoch;
+#if CPI_ID5_POSITION_TEST
+        if(!id5_enable_once()) {axis_fail(2);return;}
+#else
         X_V2_En_Control(AXIS_ADDR,true,false);
+#endif
         id6_relative_begin(&axis_ref,f.pos,HAL_GetTick());g_axis_test.state=ID6_ENABLE;
     } else if(!g_axis_test.fresh || f.epoch!=axis_test_epoch) {
         axis_fail(5);return;
@@ -881,6 +909,7 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
     task04_tick=now;
     if(terminal()) return;
     if(g_competition_stop) {fault(ME_ABORT,0,now);return;}
+    if(arm_fault) {fault(ME_ARM,arm_fault,now);return;}
     if(g_mission.state==M_WAIT_READY) {
         uint8_t ops=g_ops_pose.valid,pi=pi_link_heartbeat_online(),arm=arm_ready;
         uint8_t gm=gm6020_get_feedback(0,0);
@@ -1059,6 +1088,7 @@ static void home_sample(uint32_t elapsed,const moto_info_t *gm,float rpm,uint8_t
 static mission_request_t aq;
 static uint32_t arm_started,phase_started,pose_frames,axis_epoch,axis_errors,gm_epoch;
 static uint32_t last_poll,settled_at;
+static uint8_t id5_written;
 static uint8_t poll_rpm;
 static uint8_t entered,settling,initialized;
 static uint8_t idle_pose;
@@ -1081,10 +1111,23 @@ static uint8_t pose_index(void) {
     default:return AP_HOME;
     }
 }
+static uint8_t stop_lift(void) {
+    uint32_t before;
+    uint8_t ok;
+    id5_written=1;
+    vTaskSuspendAll();
+    before=g_chassis_can_tx_drop_count;
+    X_V2_Stop_Now(5U,false);
+    ok=before==g_chassis_can_tx_drop_count;
+    if(!ok) arm_fault=0x81018U;
+    (void)xTaskResumeAll();
+    return ok;
+}
 static void arm_stop(void) {
     visual_y_align_release();gimbal_stop();
     if(initialized) {
-        vTaskSuspendAll();X_V2_Stop_Now(5U,false);(void)xTaskResumeAll();
+        (void)stop_lift();
+        initialized=0;
     }
 }
 static void arm_finish(uint32_t error,uint8_t raised) {
@@ -1100,7 +1143,7 @@ static void arm_finish(uint32_t error,uint8_t raised) {
 }
 static void phase(arm_state_t s,uint32_t now) {ast=s;arm_last_stage=(uint8_t)s;entered=settling=0;phase_started=now;}
 static void move_lift(float target,uint32_t now) {
-    axis_feedback_t a;float delta;
+    axis_feedback_t a;float delta;uint8_t ok;
     if(!fresh_axis(&a,0,&now)) {arm_finish(0x81001U,0);return;}
     if(!lift_ref.valid) {arm_finish(0x81016,0);return;}
     target+=lift_ref.zero;
@@ -1118,9 +1161,12 @@ static void move_lift(float target,uint32_t now) {
         clear_diag.issued=1;
         clear_diag.drops=g_chassis_can_tx_drop_count;
     }
-    X_V2_Traj_Pos_Control(5U,delta<0?1U:0U,800U,800U,CPI_ID5_TEST_RPM,fabsf(delta),2U,false);
+    id5_written=1;
+    ok=id5_move_once(delta,800U);
+    if(!ok) arm_fault=0x81018U;
     if(ast==A_CLEAR) clear_diag.drops=g_chassis_can_tx_drop_count-clear_diag.drops;
     (void)xTaskResumeAll();
+    if(!ok) arm_finish(arm_fault,0);
 }
 static uint8_t lift_reached(uint32_t now) {
     axis_feedback_t a;
@@ -1134,17 +1180,18 @@ static uint8_t settled(uint8_t ok,uint32_t now) {
     return (uint8_t)(now-settled_at>=200U);
 }
 void competition_arm_init(void) {
+    id5_rejected=0;
     enable_reply=move_reply=ID5_NO_REPLY;
     home_view.stage=0;home_cmd=0;
     lift_ref.valid=0U;raw_retreat=0;
-    poll_rpm=0;last_poll=HAL_GetTick()-10U;
+    poll_rpm=id5_written=0;last_poll=HAL_GetTick()-10U;
     ast=A_IDLE;aq.id=0;task06_tick=HAL_GetTick();arm_ready=0;initialized=idle_pose=0;arm_fault=0;
     visual_y_align_init();
 }
-/* Task06 sends GM first. Only then solicit an extended-frame reply from ID5. */
+/* Periodic reads yield to a write. GM still runs on every Task06 cycle. */
 void competition_arm_query_id5(uint32_t now) {
-    if(arm_cancel || peer_late(now,task04_tick) || competition_config_error()) return;
-    if(now-last_poll<10U) return;
+    if(id5_written || arm_fault || arm_cancel || peer_late(now,task04_tick) || competition_config_error()) return;
+    if(now-last_poll<((initialized && ast==A_IDLE)?20U:10U)) return;
     last_poll=now;
     vTaskSuspendAll();
     X_V2_Read_Sys_Params(5U,poll_rpm?S_VEL:S_CPOS);
@@ -1154,6 +1201,7 @@ void competition_arm_query_id5(uint32_t now) {
 int16_t competition_arm_poll(uint32_t now) {
     mission_request_t box;axis_feedback_t lift;moto_info_t gm;uint32_t epoch;uint8_t valid;
     int16_t voltage=0;uint8_t was_entered=entered;
+    id5_written=0;
     task06_tick=now;
     if(arm_cancel || peer_late(now,task04_tick)) {
         if(ast!=A_IDLE || initialized) {
@@ -1164,6 +1212,11 @@ int16_t competition_arm_poll(uint32_t now) {
         return 0;
     }
     if(competition_config_error()) return 0;
+    if(id5_rejected && !arm_fault) {
+        arm_fault=0x81019U;arm_ready=0;
+        arm_stop();initialized=0;ast=A_IDLE;
+        return 0;
+    }
     valid=(uint8_t)(fresh_axis(&lift,0,&now) && gm6020_get_feedback(&gm,&epoch));
     arm_ready=valid;
     if(initialized && (!valid || epoch!=gm_epoch || lift.epoch!=axis_epoch || lift.errors!=axis_errors)) {
@@ -1244,9 +1297,12 @@ int16_t competition_arm_poll(uint32_t now) {
         if(!initialized) {
             if(fabsf(lift.rpm)>2.0f || (int32_t)(lift.pos_tick-phase_started)<=0 ||
                (int32_t)(lift.vel_tick-phase_started)<=0) return voltage;
-            enable_reply=ID5_NO_REPLY;
-            vTaskSuspendAll();X_V2_En_Control(5U,true,false);(void)xTaskResumeAll();
+            id5_written=1;
+            vTaskSuspendAll();valid=id5_enable_once();
+            if(!valid) arm_fault=0x81018U;
+            (void)xTaskResumeAll();
             initialized=1;
+            if(!valid) {arm_finish(arm_fault,0);return 0;}
             id6_relative_begin(&lift_ref,lift.pos,HAL_GetTick());
             return voltage;
         }
@@ -1274,7 +1330,9 @@ int16_t competition_arm_poll(uint32_t now) {
            (abs(t.dx-raw_bottom.dx)>3 || abs(t.dy-raw_bottom.dy)>3)) ok=0;
         if(!ok) {
             raw_retreat=1;
-            vTaskSuspendAll();X_V2_Stop_Now(5U,false);(void)xTaskResumeAll();
+            if(!stop_lift()) {
+                initialized=0;arm_finish(arm_fault,0);return 0;
+            }
             phase(A_RAW_BRAKE,now);brake_pos=lift.pos;
             return gimbal_update(gm.rotor_angle,gm.rotor_speed);
         }
@@ -1369,6 +1427,26 @@ int16_t competition_arm_poll(uint32_t now) {
     return voltage;
 }
 uint8_t competition_format_oled(char rows[8][22]) {
+    if(g_mission.state==M_FAILED && g_mission.raw_error==0x81018U) {
+        snprintf(rows[0],22,"ID5 CAN TX FAILED");
+        snprintf(rows[1],22,"ERR:8 RAW:00081018");
+        snprintf(rows[2],22,"CMD:%02X ID:%03lX",(unsigned)g_id5_tx.last_failed_cmd,(unsigned long)g_id5_tx.last_failed_id);
+        snprintf(rows[3],22,"ARM:%u",(unsigned)arm_last_stage);
+        snprintf(rows[4],22,"ARB:%lu",(unsigned long)g_id5_tx.arbitration);
+        snprintf(rows[5],22,"ERROR:%lu",(unsigned long)g_id5_tx.error);
+        snprintf(rows[6],22,"TIMEOUT:%lu",(unsigned long)g_id5_tx.timeout);
+        snprintf(rows[7],22,"UNKNOWN:%lu",(unsigned long)g_id5_tx.unknown);
+        return 1;
+    }
+    if(g_mission.state==M_FAILED && g_mission.raw_error==0x81019U) {
+        snprintf(rows[0],22,"ID5 REPLY ERROR");
+        snprintf(rows[1],22,"ERR:8 RAW:00081019");
+        snprintf(rows[2],22,"CMD:%02X STATUS:%02X",(unsigned)(id5_rejected>>8),(unsigned)(id5_rejected&255U));
+        snprintf(rows[3],22,"ARM:%u",(unsigned)arm_last_stage);
+        for(int i=4;i<7;i++) rows[i][0]=0;
+        snprintf(rows[7],22,"FAULT LATCHED RESET");
+        return 1;
+    }
     if(g_mission.state==M_FAILED && g_mission.raw_error==0x81012U && arm_last_stage==A_CLEAR) {
         char en[4]="--",fd[4]="--";
         if(clear_diag.en<ID5_NO_REPLY) snprintf(en,sizeof(en),"%02X",(unsigned)clear_diag.en);

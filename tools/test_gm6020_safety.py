@@ -30,9 +30,9 @@ end = text.index('/* Private application code', start)
 task_command = command + ['-I', str(out), '-I', str(root / 'firmware/Core/Inc'),
                           '-DHOST_TASK_TEST', '-Wno-unused-parameter']
 if '--can-only' in sys.argv:
-    subprocess.run(command + ['-DHOST_CAN_TX','-DCPI_COMPETITION_ENABLE=0'] +
+    subprocess.run(command + ['-DHOST_CAN_TX','-DCPI_COMPETITION_ENABLE=0','-DCPI_ID5_CHECKED_TX=1'] +
                    list(map(str, sources)) + ['-o',str(exe)],check=True)
-    for scenario in ('shared','exhaust','stuck','stale_retry','tx_error','clamp','deadline','mailbox','retry','resume','gap','fifo1','invalid','wrap','irq'):
+    for scenario in ('id5_frames','shared','exhaust','stuck','stale_retry','tx_error','clamp','deadline','mailbox','retry','resume','gap','fifo1','invalid','wrap','irq'):
         subprocess.run([str(exe),scenario],check=True)
     sys.exit(0)
 if '--route-only' not in sys.argv:

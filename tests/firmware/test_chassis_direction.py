@@ -61,6 +61,21 @@ static void X_V2_Read_Sys_Params(uint8_t id,int kind){read_id=kind==S_VEL?id:99;
 '''
         code+=function('chassis_tx_schedule(')
         code+='''
+#define CPI_COMPETITION_ENABLE 1
+#undef CPI_VISUAL_XY_TEST
+#define CPI_VISUAL_XY_TEST 0
+static uint32_t g_id5_service_tick;
+'''
+        code+=function('chassis_tx_schedule(').replace('chassis_tx_schedule(', 'match_schedule(')
+        code+='''
+int match_event(uint32_t now,int stopped){
+ float w[4]={0};
+ sent=read_id=0;tick=now;g_id5_service_tick=now-now%10;
+ match_schedule(w,stopped);
+ return sent==4 ? 10 : read_id;
+}
+'''
+        code+='''
 int schedule(uint32_t now,uint32_t age,int supervised,int gate,int stopped){
  float w[4]={0};
  sent=read_id=0;tick=now;g_visual_y.service_tick=now-age;
@@ -96,6 +111,14 @@ int test_roundtrip(float x,float y,float z,float *out){
         self.c.test_command(x,y,z,rpm,ids,dirs)
         self.assertEqual(list(ids),[1,2,3,4])
         return list(rpm),list(dirs)
+
+    def test_match_preserves_stop_and_motion(self):
+        idle=[self.c.match_event(t,1) for t in range(100,1100,2)]
+        self.assertEqual(idle[::5],[10]*100)
+        reads=[i for i,v in enumerate(idle) if 1<=v<=4]
+        self.assertTrue(55<=len(reads)<=100)
+        self.assertTrue(all(5<=b-a<=9 for a,b in zip(reads,reads[1:])))
+        self.assertTrue(all(self.c.match_event(t,0) for t in range(1100,1200,2)))
 
     def test_key_y_reduces_only_stationary_wheel_reads(self):
         tick=2**32-500

@@ -18,6 +18,11 @@
 chassis_motor_info_t g_chassis_motors[CHASSIS_CAN_MOTOR_NUM] = {0};
 
 uint32_t g_chassis_can_tx_drop_count = 0U;
+volatile id5_tx_stats_t g_id5_tx;
+volatile uint32_t g_id5_service_tick;
+#ifndef READ_CAN_TX_STATUS
+#define READ_CAN_TX_STATUS(h) ((h)->Instance->TSR)
+#endif
 
 volatile uint32_t g_can_rx1_count = 0U;    /* FIFO1 收到的总帧数(诊断) */
 volatile uint16_t g_can_rx1_hi_stdid = 0U; /* FIFO1 里见到的最大标准帧 ID(诊断) */
@@ -139,6 +144,46 @@ void chassis_can_send_currents(int16_t current1, int16_t current2, int16_t curre
 	}
 }//保留的标准帧电机发送函数，当前底盘电机使用扩展帧发送，回包也在扩展帧里解析。
 
+#ifndef CPI_ID5_CHECKED_TX
+#define CPI_ID5_CHECKED_TX (CPI_COMPETITION_ENABLE || CPI_ID5_POSITION_TEST)
+#endif
+#if CPI_ID5_CHECKED_TX
+/* Task06 serializes a whole ID5 write with the scheduler suspended (or
+ * exclusive axis test). CAN RX and the HAL timebase remain enabled.
+ * Both fragments share one budget. Never replay a completed fragment. */
+static bool id5_send_frame(CAN_TxHeaderTypeDef *h, uint8_t data[8], uint32_t start)
+{
+    uint32_t box,tsr,status;
+    unsigned attempts=0;
+    while (HAL_GetTick()-start<2U) {
+        if (!HAL_CAN_GetTxMailboxesFreeLevel(&hcan1)) continue;
+        if (!can1_try_send(&hcan1,h,data,&box)) continue;
+        ++attempts;
+        for (;;) {
+            tsr=READ_CAN_TX_STATUS(&hcan1);
+            if (tsr & (CAN_TSR_TME0*box)) break;
+            if (HAL_GetTick()-start>=2U) {
+                uint32_t mask=__get_PRIMASK();
+                __disable_irq();
+                (void)HAL_CAN_AbortTxRequest(&hcan1,box);
+                __set_PRIMASK(mask);
+                ++g_id5_tx.timeout;
+                return false;
+            }
+        }
+        status=tsr >> (box==1U?0U:box==2U?8U:16U);
+        if (!(status & CAN_TSR_RQCP0)) { ++g_id5_tx.unknown; return false; }
+        if (status & CAN_TSR_TXOK0) { ++g_id5_tx.ok; return true; }
+        if (status & CAN_TSR_TERR0) { ++g_id5_tx.error; return false; }
+        if (!(status & CAN_TSR_ALST0)) { ++g_id5_tx.unknown; return false; }
+        ++g_id5_tx.arbitration;
+        if (attempts>=6U) return false;
+    }
+    ++g_id5_tx.timeout;
+    return false;
+}
+#endif
+
 void can_SendCmd(__IO uint8_t *cmd, uint8_t len)
 {
 	uint32_t tx_mailbox = 0;
@@ -150,6 +195,12 @@ void can_SendCmd(__IO uint8_t *cmd, uint8_t len)
 	CAN_TxHeaderTypeDef tx_header = {0};
 	uint8_t tx_data[8] = {0};
 
+    if (!cmd || len<3U) return;
+#if CPI_ID5_CHECKED_TX
+    const bool checked=cmd[0]==5U && (cmd[1]==0xF3U || cmd[1]==0xFDU || cmd[1]==0xFEU);
+    const uint32_t start=cmd[0]==5U?HAL_GetTick():0U;
+    if (cmd[0]==5U) g_id5_service_tick=start;
+#endif
 	j = (uint8_t)(len - 2U);
 
 	while (i < j)
@@ -179,6 +230,18 @@ void can_SendCmd(__IO uint8_t *cmd, uint8_t len)
 			tx_header.DLC = 8U;
 		}
 
+#if CPI_ID5_CHECKED_TX
+        if (checked) {
+            if (!id5_send_frame(&tx_header,tx_data,start)) {
+                g_id5_tx.last_failed_id=tx_header.ExtId;
+                g_id5_tx.last_failed_cmd=cmd[1];
+                ++g_chassis_can_tx_drop_count;
+                return;
+            }
+            ++pack_num;
+            continue;
+        }
+#endif
 		if (!chassis_can_add_tx_message_with_timeout(&tx_header, tx_data, &tx_mailbox, CHASSIS_CAN_TX_TIMEOUT_MS))
 		{
 			g_chassis_can_tx_drop_count++;

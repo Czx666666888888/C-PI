@@ -11,6 +11,7 @@
 #include <string.h>
 static uint32_t test_clock;
 static uint32_t g_chassis_can_tx_drop_count;
+static struct {uint32_t arbitration,error,timeout,unknown,last_failed_id,last_failed_cmd;} g_id5_tx;
 typedef struct { unsigned Instance; } CAN_HandleTypeDef;
 typedef struct { unsigned IDE,RTR,ExtId,DLC; } CAN_RxHeaderTypeDef;
 enum { CAN1=1, CAN_ID_EXT=4, CAN_RTR_DATA=0 };
@@ -30,9 +31,15 @@ static void X_V2_Read_Sys_Params(unsigned addr,unsigned query) {
     reads++;
 }
 static float raw_lift=-242.3f;
-static unsigned lift_moves;
+static unsigned lift_moves,fail_move;
 static void move_fake(unsigned addr,unsigned dir,float deg) {
-    assert(addr==5U);raw_lift+=dir?-deg:deg;lift_moves++;
+    assert(addr==5U);lift_moves++;
+    if(fail_move) {
+        g_chassis_can_tx_drop_count++;
+        g_id5_tx.last_failed_id=0x501;g_id5_tx.last_failed_cmd=0xFD;
+        return;
+    }
+    raw_lift+=dir?-deg:deg;
 }
 #define X_V2_Traj_Pos_Control(addr,dir,acc,dec,rpm,deg,ref,sync) do { assert((rpm)==CPI_ID5_TEST_RPM); move_fake(addr,dir,deg); } while(0)
 #define visual_y_align_init()
@@ -187,6 +194,12 @@ int main(void) {
         step();assert(enables==1 && !lift_ref.valid);
         for(int i=0;i<9;i++) {step();assert(!arm_result.done && !lift_ref.valid);}
         step();assert(arm_result.done && lift_ref.valid);
+        assert(ast==A_IDLE);
+        competition_arm_query_id5(test_clock);
+        competition_arm_query_id5(test_clock+10U);
+        assert(reads==1);
+        competition_arm_query_id5(test_clock+20U);
+        assert(reads==2);
         assert(arm_result.mechanical && angle==210 && lift_ref.valid && !lift_moves);
         assert(enables==1 && opens==1 && !closes && grip==settings.grip_open_deg);
         assert(fabsf(lift_ref.zero+242.3f)<0.01f);
@@ -282,10 +295,15 @@ int main(void) {
         unsigned before=lift_moves,prev_stops=stops;
         float mark=raw_lift;
         g_mission.state=M_RUNNING;angle=210;
+        initialized=1; /* Independent post-home fixture for each fault. */
         arm_box.id++;arm_box.action=ARM_SCAN;
         competition_can_feedback(&bus,&h,reply);
         step();raw_lift=mark; /* Ignore the motion while still reporting fresh feedback. */
-        reply[0]=0xFD;reply[1]=j==1?0:2;
+        assert(id5_written);
+        unsigned old_reads=reads;
+        competition_arm_query_id5(test_clock);
+        assert(reads==old_reads);
+        reply[0]=0xFD;reply[1]=j==2?0:2;
         if(!j) reply[2]=0;
         competition_can_feedback(&bus,&h,reply);
         for(int i=0;i<600 && ast==A_CLEAR;i++) {
@@ -294,16 +312,37 @@ int main(void) {
             feedback[0].pos_tick=feedback[0].vel_tick=test_clock;
             competition_arm_poll(test_clock);
         }
+        if(j==2) {
+            assert(arm_fault==0x81019 && ast==A_IDLE && stops==prev_stops+1 && lift_moves==before+1);
+            g_mission.state=M_FAILED;g_mission.raw_error=arm_fault;
+            assert(competition_format_oled(rows) && strstr(rows[2],"CMD:FD STATUS:00"));
+            break;
+        }
         assert(arm_result.id==arm_box.id && arm_result.raw_error==0x81012 && ast==A_IDLE);
         assert(lift_moves==before+1 && stops==prev_stops+1 && clear_diag.frames>0);
         g_mission.state=M_FAILED;g_mission.raw_error=arm_result.raw_error;
         reply[1]=0x9F;reply[2]=0x6B;competition_can_feedback(&bus,&h,reply);
         assert(competition_format_oled(rows) && strstr(rows[0],"ARM:2"));
-        assert(strstr(rows[2],"F3:02") && strstr(rows[2],!j?"FD:--":j==1?"FD:00":"FD:02"));
+        assert(strstr(rows[2],"F3:02") && strstr(rows[2],!j?"FD:--":"FD:02"));
         assert(strstr(rows[4],"7200") && strstr(rows[5],":0") && strstr(rows[6],":0"));
         for(int k=0;k<8;k++) assert(strlen(rows[k])<=21);
     }
-    puts("PASS ID5 ARM:2 stalled with fresh feedback, invalid/00/02 replies, single move, STOP and frozen OLED");
+    puts("PASS ID5 ARM:2 invalid/02 stall, immediate reject on 00, write priority, single move, STOP and frozen OLED");
+    {
+        unsigned before=lift_moves,prior_stops=stops;
+        g_mission.state=M_RUNNING;angle=210;competition_arm_init();
+        initialized=lift_ref.valid=1;lift_ref.zero=raw_lift;
+        axis_errors=feedback[0].errors;
+        arm_box.id++;arm_box.action=ARM_SCAN;fail_move=1;
+        competition_arm_poll(test_clock);
+        assert(arm_fault==0x81018 && lift_moves==before+1 && stops==prior_stops+1);
+        char rows[8][22];
+        g_mission.state=M_FAILED;g_mission.raw_error=arm_fault;
+        assert(competition_format_oled(rows) && strstr(rows[2],"CMD:FD ID:501"));
+        competition_arm_poll(test_clock);
+        assert(lift_moves==before+1 && stops==prior_stops+1);
+        fail_move=0;
+    }
     for(int j=0;j<3;j++) {
         char rows[8][22];
         reads=opens=enables=n=0;angle=j==1?60:145;reached=(j==0);

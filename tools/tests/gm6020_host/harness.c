@@ -16,6 +16,7 @@ static CAN_RxHeaderTypeDef header;
 static int16_t sent;
 uint32_t host_tsr,host_box=1;
 static unsigned losses, attempts, tx_error, stuck, aborted, age, interleave;
+static unsigned fault_fragment,unknown,id5_count[2];
 void can_SendCmd(volatile uint8_t *cmd,uint8_t len);
 int host_abort(uint32_t box) {assert(host_primask && box==host_box);aborted++;return 0;}
 uint32_t host_tx_status(void) {
@@ -38,6 +39,19 @@ uint32_t HAL_CAN_GetTxMailboxesFreeLevel(CAN_HandleTypeDef *h) {
 int HAL_CAN_AddTxMessage(CAN_HandleTypeDef *h,CAN_TxHeaderTypeDef *r,uint8_t *b,uint32_t *m) {
  (void)h;assert(host_primask && !r->TransmitGlobalTime);
  *m=host_box;
+ if(r->IDE==CAN_ID_EXT && (b[0]==0xFD || b[0]==0xF3 || b[0]==0xFE)) {
+   unsigned part=r->ExtId-0x500U, result=3U;
+   assert(part<2 && (b[0]!=0xFD || r->DLC==8));
+   id5_count[part]++;
+   if(part==fault_fragment) {
+     if(unknown) result=0;
+     else if(tx_error) result=9;
+     else if(losses) {result=5;losses--;}
+   }
+   host_tsr=CAN_TSR_TME0*host_box | (result<<(host_box==1?0:host_box==2?8:16));
+   tick+=age;
+   return HAL_OK;
+ }
  if(r->IDE==CAN_ID_EXT) {
    assert(r->ExtId==0x500 && r->DLC==2 && b[0]==0x35 && b[1]==0x6b);
    return HAL_OK;
@@ -72,7 +86,34 @@ int main(int argc,char **argv) {
  gimbal_PID_init();gimbal_goto_30deg();assert(!gimbal_update(0,0));
  valid(0,1000);assert(gm6020_get_feedback(&info,&epoch) && info.rotor_angle==1000);
  attempts=0;
- if(!strcmp(mode,"shared")) {
+ if(!strcmp(mode,"id5_frames")) {
+   uint8_t move[]={5,0xfd,0,3,32,3,32,0x3a,0x98,0,0,0x1c,0x20,2,0,0x6b};
+   uint8_t enable[]={5,0xf3,0xab,1,0,0x6b}, stop[]={5,0xfe,0x98,0,0x6b};
+   for(unsigned i=0;i<3;i++) {
+     host_box=1U<<i;
+     for(fault_fragment=0;fault_fragment<2;fault_fragment++) {
+       id5_count[0]=id5_count[1]=0;losses=1;
+       can_SendCmd(move,sizeof move);
+       assert(id5_count[fault_fragment]==2 && id5_count[1-fault_fragment]==1);
+     }
+   }
+   assert(g_id5_tx.ok==12 && g_id5_tx.arbitration==6 && !g_chassis_can_tx_drop_count);
+   fault_fragment=1;tx_error=1;id5_count[0]=id5_count[1]=0;
+   can_SendCmd(move,sizeof move);
+   assert(id5_count[0]==1 && id5_count[1]==1 && g_id5_tx.error==1 && g_id5_tx.last_failed_id==0x501);
+   fault_fragment=0;tx_error=0;unknown=1;
+   can_SendCmd(move,sizeof move);
+   assert(id5_count[0]==2 && id5_count[1]==1 && g_id5_tx.unknown==1);
+   unknown=0;losses=99;
+   can_SendCmd(enable,sizeof enable);
+   assert(id5_count[0]==8 && g_id5_tx.last_failed_cmd==0xf3);
+   losses=0;stuck=1;
+   can_SendCmd(stop,sizeof stop);
+   assert(aborted==1 && g_id5_tx.timeout==1 && g_id5_tx.last_failed_cmd==0xfe);
+   stuck=0;age=2;
+   can_SendCmd(move,sizeof move);
+   assert(id5_count[1]==1 && g_id5_tx.timeout==2 && g_chassis_can_tx_drop_count==5);
+ } else if(!strcmp(mode,"shared")) {
    unsigned i;
    for(i=0;i<3;i++) {
      host_box=1U<<i;losses=2;interleave=1;
