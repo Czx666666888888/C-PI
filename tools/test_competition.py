@@ -67,6 +67,7 @@ qr = port[port.index('static uint32_t qr_stop;'):port.index('static uint8_t ring
 dispatch = port[port.index('void competition_poll('):port.index('uint8_t competition_drive_permitted(')]
 assert qr.count('move_field_slow(') == 2 and 'move_field_slow(' not in dispatch
 assert 'nav_id=move_field(q.x,q.y,q.yaw_deg)' in dispatch
+assert dispatch.index('q.phase==P_SCAN && q.slot==CP_E2 && !qr_prewarm(now)') < dispatch.index('nav_id=move_field(q.x,q.y,q.yaw_deg)')
 (out/'scan_actual.inc').write_text(qr, encoding='utf-8')
 check += port[port.index('static float field_heading('):port.index('static void competition_field_to_ops(')]
 check += port[port.index('static uint8_t ring_action'):port.index('static void reset_selector')]

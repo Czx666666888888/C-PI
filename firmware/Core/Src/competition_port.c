@@ -544,25 +544,34 @@ void competition_init(uint32_t now) {
 }
 static uint32_t qr_stop;
 #define QR_SCAN_DWELL_MS 5000U /* Q 点和每个搜索端点的静止扫码时间 */
+/* Start the camera once on departure. MC_QR owns the acceptance window. */
+static uint8_t qr_prewarm(uint32_t now) {
+    if(qr_task_sent) return 1;
+    if(!request_pi(PI_TASK_QR)) {fault(ME_REQUEST,0x72001,now);return 0;}
+    qr_task_sent=1;qr_at=now;qr_step=0;qr_locked=0;qr_stop=0;
+    return 1;
+}
 static void scan_poll(uint32_t now) {
     pi_qr_result_t qr;
-    if(!qr_task_sent) {
-        if(!request_pi(PI_TASK_QR)) {fault(ME_REQUEST,0x72001,now);return;}
-        qr_task_sent=1;qr_session_at=qr_at=now;qr_step=0;qr_locked=0;qr_stop=0;return;
-    }
+    if(!qr_task_sent) { (void)qr_prewarm(now);return; }
     if(task_fault()) {fault(ME_LINK,0x72002,now);return;}
     /* Bound each navigation request and Pi handshake, not the search session. */
-    if(now-qr_at>=30000U && (nav_id || qr_stop || !task_active(PI_TASK_QR))) {
+    if(now-qr_at>=30000U && (nav_id || qr_stop || !task_active(qr_locked?PI_TASK_STOP:PI_TASK_QR))) {
         fault(ME_TIMEOUT,0x7400B,now);return;
     }
-    if(!task_active(PI_TASK_QR)) return;
-    if(!g_mission.child_received) qr_at=now; /* Exclude Pi startup from the first dwell. */
-    g_mission.child_received=1;
     if(!qr_locked) {
+        if(!task_active(PI_TASK_QR)) return;
+        if(!g_mission.child_received) {
+            qr_session_at=qr_at=now;
+            g_mission.child_received=1;
+        }
         pi_link_get_qr(&qr);
         if(qr.valid && qr.length==15U && now-qr.last_rx_tick+qr.age_ms<=400U &&
            (int32_t)(qr.last_rx_tick-qr.age_ms-qr_session_at)>0 && mission_parse_code(&g_mission,qr.text,qr.length)) {
             memcpy(locked_code,qr.text,15);locked_code[15]=0;qr_locked=1;
+            /* STOP selects the primary camera without enabling block tracking. */
+            if(!request_pi(PI_TASK_STOP)) {fault(ME_REQUEST,0x7200A,now);return;}
+            qr_at=now;
             /* Cancel only our own search leg. Never overwrite a fault or another owner. */
             if(nav_id) {
                 if(g_ops_goal.request_id!=nav_id || g_ops_nav.ack_id!=nav_id ||
@@ -585,7 +594,9 @@ static void scan_poll(uint32_t now) {
     }
     if(nav_id) {if(!nav_done(now)) return;nav_id=0;qr_at=now;}
     if(qr_locked) {
-        float x,y;field_pose(&x,&y);
+        float x,y;
+        if(!task_active(PI_TASK_STOP)) return;
+        field_pose(&x,&y);
         if(fabsf(x-cfg()->points[CP_Q].x)>.005f || fabsf(y-cfg()->points[CP_Q].y)>.005f) {
             qr_at=now;
             nav_id=move_field_slow(cfg()->points[CP_Q].x,cfg()->points[CP_Q].y,cfg()->chassis_yaw_deg);
@@ -1060,6 +1071,7 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
     if(competition_limit_reached(now-g_mission.started,cfg()->match_limit_ms)) {fault(ME_TIMEOUT,0x74004,now);return;}
     if(road_limit_exceeded()) {fault(ME_NAV,0x7400E,now);return;}
     pi_link_get_task_info(&info);
+    if(qr_task_sent && !qr_locked && task_fault()) {fault(ME_LINK,0x72002,now);return;}
     if(expected_pi_task) {
         if(pi_bound && (info.generation!=expected_generation || info.state!=PI_TASK_ACTIVE || info.active_task!=expected_pi_task)) {
             fault(ME_REQUEST,0x7400C,now);return;
@@ -1085,6 +1097,7 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
             /* Exactly one field axis, including taught points; reject diagonals. */
             float x,y;field_pose(&x,&y);
             if(!route_axis(&q,x,y)) {fault(ME_CONFIG,0x74005,now);return;}
+            if(q.kind==MC_NAV && q.phase==P_SCAN && q.slot==CP_E2 && !qr_prewarm(now)) return;
             g_mission.request.x=q.x;
             if(q.kind==MC_TURN) {
                 if(!turn_window(&q,g_mission.picks,x,y)) {fault(ME_NAV,0x7400F,now);return;}

@@ -17,6 +17,25 @@ from vision.stability import PositionAverager, StableValue
 from communication.protocol import Parser, TaskCode, Type, encode, crc16
 
 class RecognitionTests(unittest.TestCase):
+    def test_departure_qr_then_stop_restores_primary_camera(self):
+        tasks, stop = SerialTasks(), threading.Event()
+        allowed = {TaskCode.STOP, TaskCode.QR}
+        commands = iter([TaskCode.QR, TaskCode.STOP, None])
+        def next_frame(previous, event, interrupt):
+            command = next(commands)
+            if command is None:
+                event.set()
+                return None
+            self.assertEqual(tasks.command(command, allowed, lambda: None), 0)
+            self.assertTrue(interrupt())
+            return None
+        with patch('cv2.VideoCapture') as video, patch('vision.capture.LatestCapture') as capture:
+            capture.return_value.next.side_effect = next_frame
+            config = dict(camera='material', qr_camera='qr', target_color=None, log_seconds=5)
+            camera_worker(config, Observation(), stop, qr_observation=QRObservation(), tasks=tasks)
+            self.assertEqual([call.args[0] for call in video.call_args_list], ['material', 'qr', 'material'])
+            self.assertEqual(capture.return_value.close.call_count, 3)
+
     def test_six_colors(self):
         hues = {'Red': (0,255,255), 'Yellow': (27,255,255),
                 'Blue': (115,255,255), 'Green': (60,255,255),

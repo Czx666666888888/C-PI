@@ -57,7 +57,13 @@ static char locked_code[16];
 static pi_qr_result_t qr_frame;
 static unsigned qr_requests,qr_moves,qr_completed;
 static int arrived;
-static int request_pi(int task) {qr_requests++;active=task;return 1;}
+static unsigned camera_returns,delay_stop;
+static int request_pi(int task) {
+    if(task==PI_TASK_QR) qr_requests++;
+    else {assert(task==PI_TASK_STOP && qr_locked);camera_returns++;}
+    if(task!=PI_TASK_STOP || !delay_stop) active=task;
+    return 1;
+}
 void pi_link_get_qr(pi_qr_result_t *qr) {*qr=qr_frame;}
 static int nav_done(uint32_t now) {(void)now;return arrived;}
 static uint32_t move_field_slow(float x,float y,float yaw) {
@@ -77,13 +83,19 @@ static void scan_tests(void) {
     g_mission.state=M_RUNNING;
     g_mission.request.x=settings.points[CP_Q].x;
     g_mission.request.y=settings.points[CP_Q].y;
-    scan_poll(now);
+    assert(qr_prewarm(now) && active==PI_TASK_QR);
+    now+=7000; /* Departure and ARM_SCAN do not consume scan dwell time. */
+    assert(qr_prewarm(now) && qr_requests==1);
     qr_frame=(pi_qr_result_t){.valid=1,.length=15,.last_rx_tick=99,.text="156+123+516+231"};
     active=0;now+=1800;scan_poll(now);assert(!nav_id);
+    qr_frame.last_rx_tick=now;
     active=PI_TASK_QR;scan_poll(++now);assert(!qr_locked && !nav_id);
+    qr_frame.last_rx_tick=now+1;qr_frame.age_ms=2;
+    scan_poll(++now);assert(!qr_locked && !camera_returns);
+    qr_frame.age_ms=0;
     qr_frame.text[14]='0';
     for(unsigned i=0;i<12;i++) {
-        now+=4999;scan_poll(now);assert(!nav_id);
+        now=qr_at+4999;scan_poll(now);assert(!nav_id);
         qr_frame.last_rx_tick=++now;scan_poll(now);
         assert(nav_id && !qr_locked && g_mission.state==M_RUNNING);
         assert(g_mission.request.x==(i%3==2?settings.points[CP_Q].x:settings.qr_search_x[i%3]));
@@ -94,6 +106,7 @@ static void scan_tests(void) {
     scan_poll(++now);assert(nav_id);
     qr_frame.text[14]='1';qr_frame.last_rx_tick=++now;scan_poll(now);
     assert(qr_locked && qr_moves==13 && !qr_completed && qr_stop && !nav_id);
+    assert(camera_returns==1 && active==PI_TASK_STOP);
     memcpy(qr_frame.text,"234+312+423+213",16);
     scan_poll(++now);assert(qr_moves==13 && !qr_completed && qr_stop==g_ops_goal.request_id);
     g_ops_nav.ack_id=qr_stop;g_ops_nav.state=OPS_NAV_STOPPED;
@@ -110,9 +123,13 @@ static void scan_tests(void) {
     assert(g_mission.state==M_FAILED && g_mission.raw_error==0x72009 && qr_moves==14);
     qr_stop=0;
     g_mission.state=M_RUNNING;g_mission.child_received=qr_task_sent=0;
-    scan_poll(++now);scan_poll(++now);
+    assert(qr_prewarm(++now));scan_poll(++now);
+    delay_stop=1;
     qr_frame.last_rx_tick=++now;scan_poll(now);
-    assert(qr_locked && qr_completed==2 && qr_moves==14 && !nav_id);
+    assert(qr_locked && camera_returns==2 && qr_completed==1);
+    active=PI_TASK_STOP;
+    qr_frame.last_rx_tick=++now;scan_poll(now);
+    assert(qr_locked && qr_completed==2 && qr_moves==14 && !nav_id && camera_returns==2);
     memset(&g_mission,0,sizeof(g_mission));active=nav_id=0;
     puts("PASS QR retries past 30s, one session, fresh valid lock, return to Q, stalled leg timeout");
 }
