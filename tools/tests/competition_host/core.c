@@ -29,8 +29,8 @@ static void field_test(void) {
     if(cfg()->enforce_road) assert(road_failure.side==1 && road_failure.x_mm==12);
     else assert(road_failure.x_mm==0); /* bypassed without computing a violation */
     ops_nav_move_to(-1.2f,2.8f,179);capture_start();
-    move_field(-2,1.05f,90);field_pose(&x,&y);
-    assert(fabsf(x+2)<.00001f && fabsf(y-1.05f)<.00001f && fabsf(field_heading()-90)<.001f);
+    move_field(cfg()->points[CP_R].x,cfg()->points[CP_R].y,90);field_pose(&x,&y);
+    assert(fabsf(x+1.90f)<.00001f && fabsf(y-1.05f)<.00001f && fabsf(field_heading()-90)<.001f);
     assert(vehicle_legal() && !whole_vehicle_home());
     printf("PASS relative OPS, transit limit %s, independent S2 parking check\n",cfg()->enforce_road?"ON":"OFF");
 }

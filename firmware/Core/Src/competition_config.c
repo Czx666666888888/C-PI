@@ -8,7 +8,7 @@
  * 先调共用行列，再调各环独立位置。同一行或列共用参数，防止拐点变斜线。 */
 #define EXIT_Y       0.05f    /* 出口 E2、扫码 Q、拐点 K 共用的行车线 */
 #define MID_X       (-1.05f)  /* 扫码 Q、转向 J、暂存观察 N 共用的中心线 */
-#define RAW_X       (-2.00f)  /* K 到原料 R 的接近线 */
+#define RAW_X       (-1.90f)  /* K 到原料 R 的接近线 */
 #define RAW_Y        1.05f    /* 原料盘实际抓取点，可与离站中心线不同 */
 #define CROSS_Y      1.05f    /* 原料离站 RLINE、J、粗加工观察 W */
 #define PROCESS_X   (-0.20f)  /* 粗加工三环、W、去暂存的拐点 WN */
