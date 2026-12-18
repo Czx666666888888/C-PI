@@ -45,7 +45,7 @@ const competition_config_t g_competition_config={
     .match_limit_ms=0U,      /* 整场不限时 */
     .action_timeout_ms=10000U, /* 机构单阶段超时，毫秒 */
     .raw_wait_ms=30000U,     /* 单次对齐等待，毫秒 */
-    .work_speed_mps=.05f,    /* 扫码搜索和接近原料的速度上限，米/秒 */
+    .work_speed_mps=.05f,    /* 仅扫码搜索和搜索后回到 Q 的速度上限，米/秒 */
     .qr_search_x={-.95f,-1.15f}, /* Q 中心读不到时按顺序搜索，最后回 Q */
 
     /* KEY 后预检就绪时锁定本轮 OPS 原点和航向，以下角度相对出发朝向，逆时针为正。 */

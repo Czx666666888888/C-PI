@@ -17,7 +17,7 @@ typedef struct {
 typedef struct {
     uint8_t verified; /* enable this configuration for a run, not a record of hardware results */
     uint32_t match_limit_ms, action_timeout_ms, raw_wait_ms;
-    float work_speed_mps; /* QR search and R approach only; preserves controller parameters */
+    float work_speed_mps; /* QR search and recentering only */
     float qr_search_x[2]; /* first and second QR search endpoints */
     float chassis_yaw_deg; /* S2 is the local zero heading */
     float raw_yaw_deg,c_yaw_deg,t_yaw_deg; /* relative to KEY heading; change only at J */

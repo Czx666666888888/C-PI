@@ -62,6 +62,11 @@ subprocess.run([str(arm_exe)], check=True)
 link = (root/'firmware/Core/Src/pi_link.c').read_text(encoding='utf-8')
 check = link[link.index('uint8_t pi_link_order_row'):link.index('/* The Pi orders observations')]
 qr = port[port.index('static void scan_poll('):port.index('static uint8_t ring_action')]
+# The two slow legs belong to QR search and recentering. Route dispatch,
+# including R and RLINE in both batches, uses the normal OPS controller.
+dispatch = port[port.index('void competition_poll('):port.index('uint8_t competition_drive_permitted(')]
+assert qr.count('move_field_slow(') == 2 and 'move_field_slow(' not in dispatch
+assert 'nav_id=move_field(q.x,q.y,q.yaw_deg)' in dispatch
 (out/'scan_actual.inc').write_text(qr, encoding='utf-8')
 check += port[port.index('static float field_heading('):port.index('static void competition_field_to_ops(')]
 check += port[port.index('static uint8_t ring_action'):port.index('static void reset_selector')]

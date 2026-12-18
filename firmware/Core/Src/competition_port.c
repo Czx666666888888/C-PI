@@ -969,7 +969,7 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
                 if(fabsf(x-cfg()->points[CP_J].x)>.01f || fabsf(y-cfg()->points[CP_J].y)>.01f) {fault(ME_NAV,0x7400F,now);return;}
                 nav_id=ops_nav_rotate_in_place(remainderf(q.yaw_deg-field_heading(),360.0f));
             } else if(q.slot==CP_S2 && q.phase==P_HOME) nav_id=ops_nav_move_to(start_x,start_y,start_yaw);
-            else if(q.slot==CP_R || q.slot==CP_RLINE) nav_id=move_field_slow(q.x,q.y,q.yaw_deg);
+            /* All route points use normal OPS braking. Only scan_poll uses the QR search cap. */
             else nav_id=move_field(q.x,q.y,q.yaw_deg);
             if(!nav_id) fault(ME_REQUEST,0x74006,now);
         } else if(q.kind==MC_OBSERVE) {
