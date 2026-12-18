@@ -10,6 +10,10 @@
 #include <stdlib.h>
 #include <string.h>
 static uint32_t test_clock;
+static uint32_t g_chassis_can_tx_drop_count;
+typedef struct { unsigned Instance; } CAN_HandleTypeDef;
+typedef struct { unsigned IDE,RTR,ExtId,DLC; } CAN_RxHeaderTypeDef;
+enum { CAN1=1, CAN_ID_EXT=4, CAN_RTR_DATA=0 };
 #define HAL_GetTick() test_clock
 #define taskENTER_CRITICAL()
 #define taskEXIT_CRITICAL()
@@ -270,6 +274,36 @@ int main(void) {
     puts("PASS Task06 ID5 nonzero boot, five relative heights and return to original mark");
     puts("PASS Task06 fixed reach without ID6, loss/reacquire, empty-hand XY at +720, placement without camera (synthetic)");
     puts("PASS Task06 STOW/TAKE A/B/C; decreasing returns -150/-180/-210 and idle hold (synthetic)");
+    for(int j=0;j<3;j++) {
+        CAN_HandleTypeDef bus={CAN1};
+        CAN_RxHeaderTypeDef h={CAN_ID_EXT,CAN_RTR_DATA,0x500,3};
+        uint8_t reply[8]={0xF3,2,0x6B};
+        char rows[8][22];
+        unsigned before=lift_moves,prev_stops=stops;
+        float mark=raw_lift;
+        g_mission.state=M_RUNNING;angle=210;
+        arm_box.id++;arm_box.action=ARM_SCAN;
+        competition_can_feedback(&bus,&h,reply);
+        step();raw_lift=mark; /* Ignore the motion while still reporting fresh feedback. */
+        reply[0]=0xFD;reply[1]=j==1?0:2;
+        if(!j) reply[2]=0;
+        competition_can_feedback(&bus,&h,reply);
+        for(int i=0;i<600 && ast==A_CLEAR;i++) {
+            task04_tick+=20;test_clock=task04_tick;
+            feedback[0].frames++;feedback[0].pos=mark;
+            feedback[0].pos_tick=feedback[0].vel_tick=test_clock;
+            competition_arm_poll(test_clock);
+        }
+        assert(arm_result.id==arm_box.id && arm_result.raw_error==0x81012 && ast==A_IDLE);
+        assert(lift_moves==before+1 && stops==prev_stops+1 && clear_diag.frames>0);
+        g_mission.state=M_FAILED;g_mission.raw_error=arm_result.raw_error;
+        reply[1]=0x9F;reply[2]=0x6B;competition_can_feedback(&bus,&h,reply);
+        assert(competition_format_oled(rows) && strstr(rows[0],"ARM:2"));
+        assert(strstr(rows[2],"F3:02") && strstr(rows[2],!j?"FD:--":j==1?"FD:00":"FD:02"));
+        assert(strstr(rows[4],"7200") && strstr(rows[5],":0") && strstr(rows[6],":0"));
+        for(int k=0;k<8;k++) assert(strlen(rows[k])<=21);
+    }
+    puts("PASS ID5 ARM:2 stalled with fresh feedback, invalid/00/02 replies, single move, STOP and frozen OLED");
     for(int j=0;j<3;j++) {
         char rows[8][22];
         reads=opens=enables=n=0;angle=j==1?60:145;reached=(j==0);

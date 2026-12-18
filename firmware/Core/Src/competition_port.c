@@ -30,6 +30,9 @@ typedef struct {
 #endif
 } axis_feedback_t;
 static volatile axis_feedback_t feedback[2]; /* motor5 lift, motor6 reach */
+/* Raw ID5 replies only. 0x100 distinguishes silence from status 00. */
+#define ID5_NO_REPLY 0x100U
+static volatile uint16_t enable_reply,move_reply;
 static volatile mission_request_t arm_box;
 static volatile mission_result_t arm_result;
 static volatile uint32_t task04_tick,task06_tick;
@@ -113,6 +116,10 @@ void competition_can_feedback(CAN_HandleTypeDef *can,const CAN_RxHeaderTypeDef *
        (h->ExtId!=0x500U && h->ExtId!=0x600U)) return;
 #if CPI_COMPETITION_ENABLE
     if(h->ExtId!=0x500U) return;
+    if(h->DLC==3U && d[2]==0x6BU) {
+        if(d[0]==0xF3U) enable_reply=d[1];
+        if(d[0]==0xFDU) move_reply=d[1];
+    }
 #endif
     index=(uint8_t)((h->ExtId>>8)-5U);a=&feedback[index];
 #if CPI_AXIS_POSITION_TEST
@@ -1016,6 +1023,14 @@ typedef enum { A_IDLE,A_CLEAR=2,A_ROTATE,A_ALIGN=5,A_LOWER,
                A_GRIP=8,A_RAISE,A_STOWED=12,A_OUT_ZERO,A_BACK_ZERO,A_BACK_WORK,A_RAW_BRAKE,A_RAW_RETURN,
                A_HOME_OPEN,A_HOME_ZERO } arm_state_t;
 static arm_state_t ast;
+/* Task06 freezes the clearance move before STOP can alter feedback. */
+static struct {
+    float start,goal,position,peak;
+    int rpm10;
+    uint32_t frames,drops;
+    uint16_t en,fd;
+    uint8_t issued;
+} clear_diag;
 /* Task06 publishes the last home sample before arm_finish clears ast and
  * stops the PID. CMD is the controller output, not an acknowledgement. */
 typedef struct {
@@ -1090,10 +1105,21 @@ static void move_lift(float target,uint32_t now) {
     if(!lift_ref.valid) {arm_finish(0x81016,0);return;}
     target+=lift_ref.zero;
     target_axis=target;delta=target-a.pos;pose_frames=a.frames;
+    if(ast==A_CLEAR) {
+        memset(&clear_diag,0,sizeof(clear_diag));
+        clear_diag.start=a.pos;
+        clear_diag.goal=target-lift_ref.zero;
+        move_reply=ID5_NO_REPLY;
+    }
     /* Already at the mark: wait for new feedback, avoid zero-length moves. */
     if(delta==0.0f && fabsf(a.rpm)<=2.0f) return;
     vTaskSuspendAll();
+    if(ast==A_CLEAR) {
+        clear_diag.issued=1;
+        clear_diag.drops=g_chassis_can_tx_drop_count;
+    }
     X_V2_Traj_Pos_Control(5U,delta<0?1U:0U,800U,800U,CPI_ID5_TEST_RPM,fabsf(delta),2U,false);
+    if(ast==A_CLEAR) clear_diag.drops=g_chassis_can_tx_drop_count-clear_diag.drops;
     (void)xTaskResumeAll();
 }
 static uint8_t lift_reached(uint32_t now) {
@@ -1108,6 +1134,7 @@ static uint8_t settled(uint8_t ok,uint32_t now) {
     return (uint8_t)(now-settled_at>=200U);
 }
 void competition_arm_init(void) {
+    enable_reply=move_reply=ID5_NO_REPLY;
     home_view.stage=0;home_cmd=0;
     lift_ref.valid=0U;raw_retreat=0;
     poll_rpm=0;last_poll=HAL_GetTick()-10U;
@@ -1173,6 +1200,15 @@ int16_t competition_arm_poll(uint32_t now) {
     }
     if(!valid || epoch!=gm_epoch || lift.epoch!=axis_epoch || lift.errors!=axis_errors) {arm_finish(0x81011,0);return 0;}
     if(aq.action==ARM_HOME) home_sample(now-phase_started,&gm,lift.rpm,lift_ref.valid);
+    if(ast==A_CLEAR && was_entered) {
+        float travel=fabsf(lift.pos-clear_diag.start);
+        if(travel>clear_diag.peak) clear_diag.peak=travel;
+        clear_diag.position=lift.pos-lift_ref.zero;
+        clear_diag.rpm10=(int)roundf(lift.rpm*10.0f);
+        clear_diag.frames=lift.frames-pose_frames;
+        clear_diag.en=enable_reply;
+        clear_diag.fd=move_reply;
+    }
     if(ast==A_ALIGN && aq.action==PICK_RAW && waiting_for_raw && !align_finished)
         arm_started=phase_started=now;
     if((ast!=A_ALIGN && now-phase_started>=cfg()->action_timeout_ms) ||
@@ -1208,6 +1244,7 @@ int16_t competition_arm_poll(uint32_t now) {
         if(!initialized) {
             if(fabsf(lift.rpm)>2.0f || (int32_t)(lift.pos_tick-phase_started)<=0 ||
                (int32_t)(lift.vel_tick-phase_started)<=0) return voltage;
+            enable_reply=ID5_NO_REPLY;
             vTaskSuspendAll();X_V2_En_Control(5U,true,false);(void)xTaskResumeAll();
             initialized=1;
             id6_relative_begin(&lift_ref,lift.pos,HAL_GetTick());
@@ -1332,6 +1369,20 @@ int16_t competition_arm_poll(uint32_t now) {
     return voltage;
 }
 uint8_t competition_format_oled(char rows[8][22]) {
+    if(g_mission.state==M_FAILED && g_mission.raw_error==0x81012U && arm_last_stage==A_CLEAR) {
+        char en[4]="--",fd[4]="--";
+        if(clear_diag.en<ID5_NO_REPLY) snprintf(en,sizeof(en),"%02X",(unsigned)clear_diag.en);
+        if(clear_diag.fd<ID5_NO_REPLY) snprintf(fd,sizeof(fd),"%02X",(unsigned)clear_diag.fd);
+        snprintf(rows[0],22,"ID5 ARM:2 REQ:%lu",(unsigned long)g_mission.request.id);
+        snprintf(rows[1],22,"ERR:8 RAW:00081012");
+        snprintf(rows[2],22,"F3:%s FD:%s CALL:%u",en,fd,(unsigned)clear_diag.issued);
+        snprintf(rows[3],22,"TXDROP:%lu RX:%lu",(unsigned long)clear_diag.drops,(unsigned long)clear_diag.frames);
+        snprintf(rows[4],22,"GOAL x10:%ld",lroundf(clear_diag.goal*10.0f));
+        snprintf(rows[5],22,"POS  x10:%ld",lroundf(clear_diag.position*10.0f));
+        snprintf(rows[6],22,"PEAK x10:%ld",lroundf(clear_diag.peak*10.0f));
+        snprintf(rows[7],22,"RPM x10:%d LOCK",clear_diag.rpm10);
+        return 1;
+    }
     if(home_view.stage && (g_mission.state==M_RUNNING ||
        (g_mission.state==M_FAILED && g_mission.raw_error==0x81012U))) {
         home_view_t v;
