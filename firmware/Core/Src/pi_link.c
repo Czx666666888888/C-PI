@@ -136,7 +136,7 @@ static void filter_target(const pi_target_t *target,uint8_t single_raw)
         reset_filter();
         return;
     }
-    /* Raw pickup alone follows the latest accepted near-side observation.
+    /* Raw pickup alone follows the unique requested colour in the latest frame.
      * Selection, age and coordinate limits still precede publication. */
     if (single_raw) {
         sample_count=0U;
@@ -742,7 +742,7 @@ static uint8_t station_ring(pi_target_t *t) {
     t->dx=row[match].dx;t->dy=row[match].dy;
     return 1;
 }
-/* Rank only when acquiring. On later frames only one continuous match
+/* Non-raw stations rank only when acquiring. On later frames only one continuous match
  * may extend this lock. A second plausible match invalidates the request. */
 static uint8_t automatic_block(pi_target_t *t,const pi_selection_t *s) {
     uint8_t i,n=loc_scratch.block_count,match=n,tie=0;
@@ -751,7 +751,11 @@ static uint8_t automatic_block(pi_target_t *t,const pi_selection_t *s) {
     for(i=0;i<n;i++) {
         const pi_block_t *b=&loc_scratch.blocks[i];
         if(b->color!=s->color) continue;
-        if(competition_locked) {
+        if(s->enabled==PI_SELECT_RAW) {
+            /* Every reported block of the requested colour is a candidate. */
+            if(match!=n) return 0;
+            match=i;
+        } else if(competition_locked) {
             int32_t dx=b->dx-competition_dx,dy=b->dy-competition_dy;
             if(dx*dx+dy*dy>(int64_t)s->continuity_px*s->continuity_px) continue;
             if(match!=n) return 0;
@@ -764,21 +768,6 @@ static uint8_t automatic_block(pi_target_t *t,const pi_selection_t *s) {
     }
     if(match==n || tie) return 0;
     t->dx=loc_scratch.blocks[match].dx;t->dy=loc_scratch.blocks[match].dy;
-    if(s->enabled==PI_SELECT_RAW) {
-        /* The near position is the one closest to the gripper, regardless
-         * of colour. Wait for the requested colour to occupy it. */
-        uint8_t peers=0;
-        best=pi_grip_distance_sq(t->dx,t->dy);
-        for(i=0;i<n;i++) {
-            const pi_block_t *b=&loc_scratch.blocks[i];
-            int32_t x=b->dx-t->dx,y=b->dy-t->dy;
-            if(i==match || !b->color || b->color>6U) continue;
-            if(pi_grip_distance_sq(b->dx,b->dy)<=best ||
-               4U*best>=(uint32_t)(x*x+y*y)) return 0;
-            peers++;
-        }
-        if(!peers && best>CPI_RAW_SINGLE_RADIUS_PX*CPI_RAW_SINGLE_RADIUS_PX) return 0;
-    }
     return 1;
 }
 /* Selector and filter publish together. Lost locks require explicit reset. */

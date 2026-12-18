@@ -39,7 +39,7 @@ typedef struct {
     uint32_t request;
     uint16_t stable_ms;
     int16_t dx,dy;
-    uint8_t want,seen,near_ok;
+    uint8_t want,seen,match_ok;
     const char *stage,*last;
 } raw_view_t;
 static volatile raw_view_t raw_view;
@@ -974,27 +974,31 @@ static void publish_raw_view(const mission_request_t *q) {
     raw_view_t v={0};
     pi_target_t selected;
     uint32_t best=UINT32_MAX;
+    uint8_t matches=0;
     v.request=q->id;v.want=q->color;v.last=raw_last;
     if(pi_bound && expected_pi_task==PI_TASK_BLOCK && task_active(PI_TASK_BLOCK)) {
         pi_link_get_localization(&loc);
         for(uint8_t i=0;loc.valid && i<loc.block_count;i++) {
             const pi_block_t *b=&loc.blocks[i];
             uint32_t d=pi_grip_distance_sq(b->dx,b->dy);
-            if(!b->color || b->color>6U || d>=best) continue;
+            if(!b->color || b->color>6U) continue;
+            if(b->color==q->color) ++matches;
+            if(d>=best) continue;
             best=d;v.seen=b->color;v.dx=b->dx-PI_GRIP_DX;v.dy=b->dy-PI_GRIP_DY;
         }
         pi_link_get_raw_target(&selected);
-        v.near_ok=(uint8_t)(selector_set && selected.valid && selected.color==q->color &&
+        v.match_ok=(uint8_t)(selector_set && selected.valid && selected.color==q->color &&
             selected.task_generation==expected_generation &&
             (int32_t)(selected.last_rx_tick-selected.age_ms-xy_wait_at)>0);
-        if(v.near_ok) {
+        if(v.match_ok) {
             v.seen=selected.color;v.dx=selected.dx-PI_GRIP_DX;v.dy=selected.dy-PI_GRIP_DY;
         }
         if(align_finished==2U) v.stage="RETRY";
         else if(align_finished==1U) v.stage="READY";
         else if(!v.seen) v.stage="WAIT BLOCK";
-        else if(v.seen!=v.want) v.stage="WAIT COLOR";
-        else if(!v.near_ok) v.stage="NEAR / LOCK";
+        else if(!v.match_ok && matches>1U) v.stage="DUP TARGET";
+        else if(!v.match_ok && !matches) v.stage="WAIT COLOR";
+        else if(!v.match_ok) v.stage="WAIT FRAME";
         else if(!xy_started) {
             pi_link_get_control_target(&selected);
             v.stage=selected.valid?"WAIT POSE":"WAIT FRAME";
@@ -1546,7 +1550,7 @@ uint8_t competition_format_oled(char rows[8][22]) {
             snprintf(rows[2],22,"SEEN: %s",colors[v.seen<=6?v.seen:0]);
             if(v.seen) snprintf(rows[3],22,"DX:%d DY:%d",(int)v.dx,(int)v.dy);
             else snprintf(rows[3],22,"DX:-- DY:--");
-            snprintf(rows[4],22,"NEAR:%s LAST:%s",v.near_ok?"YES":v.seen?"NO":"--",v.last?v.last:"--");
+            snprintf(rows[4],22,"MATCH:%s LAST:%s",v.match_ok?"YES":v.seen?"NO":"--",v.last?v.last:"--");
             snprintf(rows[5],22,"XY: %s",v.stage);
             snprintf(rows[6],22,"STABLE: %u/300ms",(unsigned)v.stable_ms);
             snprintf(rows[7],22,"B:%u ITEM:%u ERR:0",g_mission.batch+1U,g_mission.item+1U);

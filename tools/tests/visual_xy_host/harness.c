@@ -156,15 +156,11 @@ int main(int argc,char **argv) {
   assert(pi_link_request_task(PI_TASK_BLOCK));pi_link_process();ack_task();
   pi_selection_t s={PI_SELECT_RAW,5,0,0,0,0,CPI_PI_LOC_CLUSTER_RADIUS_PX};
   pi_link_select_block(&s);
-  auto_blocks(66,0,0,66);     /* exactly 96 px from the grip, outside old 48 px gate */
-  pi_link_select_block(&s);auto_blocks(67,0,0,999);
-  pi_link_select_block(&s);
-  auto_blocks(180,0,0,999);   /* lone far target */
-  auto_blocks(120,-30,1,999); /* wrong colour on near side */
-  auto_blocks(-40,-20,5,999); /* tie */
-  auto_blocks(120,-32,5,-32); /* nearest to gripper, second in frame */
-  auto_blocks(-31,120,5,-31);
-  auto_blocks(20,0,0,999);    /* jump */
+  auto_blocks(120,-32,5,999); /* two requested blocks, even with one much closer */
+  auto_blocks(180,0,0,180);   /* one far target */
+  auto_blocks(120,-30,1,120); /* nearer wrong colour, jump exceeds 24 px */
+  auto_blocks(120,119,1,120); /* no minimum spacing */
+  auto_blocks(-31,120,5,999); /* ambiguity during tracking invalidates the lock */
   assert(pi_link_raw_lock_lost());
   auto_blocks(-31,0,0,999);   /* old request stays invalid */
   pi_link_select_block(&s);auto_blocks(-31,0,0,-31);
@@ -192,7 +188,7 @@ int main(int argc,char **argv) {
   setup_xy();g_visual_xy_stop=1;cycle(0,0,1);
   assert(g_visual_y.hold_ready && g_visual_xy.state==VISUAL_XY_STOPPED);
   pi_link_select_block(&s);wire_pi=0;
-  visual(-63,-28,5,0); /* only one camera frame, gripper error -33,-8 */
+  visual(-150,-28,5,0); /* one frame, gripper error -120,-8 beyond former gate */
   pi_link_get_control_target(&t);assert(t.valid && g_pi_filter_info.support==1);
   assert(visual_xy_runtime_start(tick));
   cycle(0,0,0);cycle(0,0,0);
