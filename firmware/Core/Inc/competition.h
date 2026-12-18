@@ -60,6 +60,7 @@ void competition_poll(uint32_t now, uint8_t chassis_ready);
 uint8_t competition_drive_permitted(uint32_t now);
 void competition_arm_init(void);
 int16_t competition_arm_poll(uint32_t now);
+void competition_arm_query_id5(uint32_t now);
 /* Nonzero pins the startup diagnostic page instead of cycling. */
 uint8_t competition_format_oled(char rows[8][22]);
 #endif

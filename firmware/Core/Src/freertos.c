@@ -1030,6 +1030,7 @@ void StartTask06(void const * argument)
   for(;;) {
     g_6020_voltage_cmd=competition_arm_poll(HAL_GetTick());
     set_GM6020_motor_voltage(&hcan1,g_6020_voltage_cmd);
+    competition_arm_query_id5(HAL_GetTick());
     osDelay(TASK_TOWER_PERIOD_MS);
   }
 #elif CPI_VISUAL_XY_TEST

@@ -32,7 +32,7 @@ task_command = command + ['-I', str(out), '-I', str(root / 'firmware/Core/Inc'),
 if '--can-only' in sys.argv:
     subprocess.run(command + ['-DHOST_CAN_TX','-DCPI_COMPETITION_ENABLE=0'] +
                    list(map(str, sources)) + ['-o',str(exe)],check=True)
-    for scenario in ('shared','clamp','deadline','mailbox','retry','resume','gap','fifo1','invalid','wrap','irq'):
+    for scenario in ('shared','exhaust','stuck','stale_retry','tx_error','clamp','deadline','mailbox','retry','resume','gap','fifo1','invalid','wrap','irq'):
         subprocess.run([str(exe),scenario],check=True)
     sys.exit(0)
 if '--route-only' not in sys.argv:

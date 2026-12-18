@@ -15,7 +15,17 @@ static uint32_t fifo;
 static CAN_RxHeaderTypeDef header;
 static int16_t sent;
 uint32_t host_tsr,host_box=1;
+static unsigned losses, attempts, tx_error, stuck, aborted, age, interleave;
 void can_SendCmd(volatile uint8_t *cmd,uint8_t len);
+int host_abort(uint32_t box) {assert(host_primask && box==host_box);aborted++;return 0;}
+uint32_t host_tx_status(void) {
+ if(stuck) {if(!host_primask) tick++;return 0;}
+ if(interleave && !host_primask) {
+   uint8_t poll[]={5,0x35,0x6b};
+   interleave=0;can_SendCmd(poll,sizeof poll);
+ }
+ return host_tsr;
+}
 uint32_t HAL_GetTick(void) { return tick; }
 int HAL_CAN_ConfigFilter(CAN_HandleTypeDef *h,CAN_FilterTypeDef *f) { (void)h;(void)f;return HAL_OK; }
 uint32_t HAL_CAN_GetRxFifoFillLevel(CAN_HandleTypeDef *h,uint32_t f) { (void)h;return pending && f==fifo; }
@@ -36,7 +46,13 @@ int HAL_CAN_AddTxMessage(CAN_HandleTypeDef *h,CAN_TxHeaderTypeDef *r,uint8_t *b,
  if(r->StdId==0x200) return HAL_OK;
  assert(r->StdId==0x1ff && r->IDE==CAN_ID_STD);
  if(failed_sends){failed_sends--;tick++;return 1;}
- sent=(int16_t)((b[6]<<8)|b[7]);return HAL_OK;
+ sent=(int16_t)((b[6]<<8)|b[7]);
+ attempts++;
+ host_tsr=(CAN_TSR_TME0*host_box) |
+    ((tx_error?9U:losses?5U:3U)<<(host_box==1?0:host_box==2?8:16));
+ if(losses) losses--;
+ tick+=age;
+ return HAL_OK;
 }
 void lift_can_parse_xv2_feedback(uint32_t id,const uint8_t *p,uint8_t n) { (void)id;(void)p;(void)n; }
 static void receive(unsigned f,unsigned angle) {
@@ -55,21 +71,34 @@ int main(int argc,char **argv) {
  set_GM6020_motor_voltage(&hcan1,20000);assert(sent==0);
  gimbal_PID_init();gimbal_goto_30deg();assert(!gimbal_update(0,0));
  valid(0,1000);assert(gm6020_get_feedback(&info,&epoch) && info.rotor_angle==1000);
+ attempts=0;
  if(!strcmp(mode,"shared")) {
    unsigned i;
-   uint8_t poll[]={5,0x35,0x6b};
    for(i=0;i<3;i++) {
-     host_box=1U<<i;host_tsr=0;
+     host_box=1U<<i;losses=2;interleave=1;
      set_GM6020_motor_voltage(&hcan1,-5000);assert(sent==-5000 && !host_primask);
-     host_tsr=(CAN_TSR_TME0<<i)|((1U|(2U<<i))<<(8*i));
-     can_SendCmd(poll,sizeof poll);
-     set_GM6020_motor_voltage(&hcan1,0);
+     assert(!interleave);
    }
-   assert(g_gm_tx.ok==1 && g_gm_tx.arbitration==1 && g_gm_tx.error==1 && !g_gm_tx.unknown);
-   host_tsr=0;host_primask=1;
+   assert(attempts==9 && g_gm_tx.ok==3 && g_gm_tx.arbitration==6 && !g_6020_tx_drop_count);
+ } else if(!strcmp(mode,"exhaust")) {
+   losses=99;set_GM6020_motor_voltage(&hcan1,-5000);
+   assert(attempts==6 && g_gm_tx.arbitration==6 && g_6020_tx_drop_count==1);
+   losses=1;set_GM6020_motor_voltage(&hcan1,0);
+   assert(attempts==8 && sent==0 && g_6020_tx_drop_count==1);
+   age=1;losses=99;
    set_GM6020_motor_voltage(&hcan1,-5000);
-   chassis_can_send_currents(0,0,0,0);
-   assert(g_gm_tx.unknown==1 && host_primask);
+   assert(attempts==10 && g_6020_tx_drop_count==2);
+ } else if(!strcmp(mode,"stuck")) {
+   stuck=1;set_GM6020_motor_voltage(&hcan1,-5000);
+   assert(aborted==1 && attempts==1 && g_6020_tx_drop_count==1 && !host_primask);
+ } else if(!strcmp(mode,"stale_retry")) {
+   tick+=99;age=1;losses=1;
+   set_GM6020_motor_voltage(&hcan1,-5000);
+   assert(attempts==2 && sent==0 && !g_gm_tx.ok);
+ } else if(!strcmp(mode,"tx_error")) {
+   tx_error=1;host_primask=1;
+   set_GM6020_motor_voltage(&hcan1,-5000);
+   assert(attempts==1 && g_gm_tx.error==1 && g_6020_tx_drop_count==1 && host_primask);
  } else if(!strcmp(mode,"brake")) {
    gimbal_goto_zero();
    assert(gimbal_update(0,40)<0);assert(gimbal_yaw_speed_pid.ref==0);

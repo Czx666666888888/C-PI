@@ -59,6 +59,12 @@ static int SG90_StartAtAngle(int a) {
     opens++;SG90_SetAngle(a);return pwm_ok;
 }
 #include "arm_actual.inc"
+static void poll_and_query(uint32_t now) {
+    unsigned before=reads;
+    competition_arm_poll(now);
+    assert(reads==before);
+    competition_arm_query_id5(now);
+}
 static int raw_drift;
 void pi_link_get_raw_target(pi_target_t *t) {
     *t=(pi_target_t){.valid=1,.task=PI_TASK_BLOCK,.task_generation=raw_generation,
@@ -122,19 +128,19 @@ static void polling_test(void) {
     uint32_t stamp=100;
     test_clock=task04_tick=100;
     competition_arm_init();
-    competition_arm_poll(100);
+    poll_and_query(100);
     assert(reads==1 && !arm_ready);
-    test_clock=task04_tick=105;competition_arm_poll(105);assert(reads==1);
+    test_clock=task04_tick=105;poll_and_query(105);assert(reads==1);
     feedback[0].pos_seen=feedback[0].vel_seen=1;
     feedback[0].pos_tick=101;feedback[0].vel_tick=111;
-    test_clock=111;task04_tick=110;competition_arm_poll(110);
+    test_clock=111;task04_tick=110;poll_and_query(110);
     assert(reads==2 && arm_ready);
     assert(fresh_axis(&a,0,&stamp) && stamp==111);
-    test_clock=task04_tick=145;competition_arm_poll(145);assert(reads==3);
-    test_clock=task04_tick=155;competition_arm_poll(155);assert(reads==4);
+    test_clock=task04_tick=145;poll_and_query(145);assert(reads==3);
+    test_clock=task04_tick=155;poll_and_query(155);assert(reads==4);
     feedback[0].pos_tick=210;
     test_clock=210;assert(fresh_axis(&a,0,&stamp));
-    test_clock=task04_tick=211;competition_arm_poll(211);
+    test_clock=task04_tick=211;poll_and_query(211);
     assert(!arm_ready && reads==5);
     g_mission.state=M_WAIT_READY;
     startup_sample(211,1,1,1,1,0,0,0);
@@ -273,7 +279,7 @@ int main(void) {
             task04_tick+=20;test_clock=task04_tick;
             feedback[0]=(axis_feedback_t){.pos_seen=1,.vel_seen=1,.pos_tick=test_clock,
                 .vel_tick=test_clock,.pos=raw_lift,.rpm=j?0:3.5f};
-            competition_arm_poll(test_clock);
+            poll_and_query(test_clock);
             assert(competition_format_oled(rows));
             if(strstr(rows[0],"HOME OPEN")) assert(strstr(rows[5]," -> --"));
             if(j && n && !arm_result.done) angle=90; /* Stalled feedback differs from the goal. */

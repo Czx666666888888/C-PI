@@ -15,38 +15,56 @@ static volatile uint8_t feedback_seen;
 #define READ_CAN_TX_STATUS(h) ((h)->Instance->TSR)
 #endif
 volatile gm_tx_stats_t g_gm_tx;
-static uint32_t gm_pending;
+/* One GM writer (Task06). Capture its result before another sender
+ * reuses the mailbox. No IRQ masking while waiting for the bus. */
+typedef enum { GM_WAIT, GM_OK, GM_LOST, GM_ERROR, GM_UNKNOWN } gm_result_t;
+static volatile uint32_t gm_pending;
+static volatile gm_result_t gm_result;
+static uint8_t gm_nonzero;
 
-/* Sample completed nonzero GM requests before ANY sender reuses a mailbox.
- * TX interrupts are disabled. RX callbacks never consume these TSR flags. */
+static void gm_complete(gm_result_t result)
+{
+  gm_pending=0;
+  gm_result=result;
+  if (!gm_nonzero) return;
+  switch (result) {
+    case GM_OK: ++g_gm_tx.ok; break;
+    case GM_LOST: ++g_gm_tx.arbitration; break;
+    case GM_ERROR: ++g_gm_tx.error; break;
+    default: ++g_gm_tx.unknown; break;
+  }
+}
+
+/* Caller holds PRIMASK. Only TX completion bits belonging to our request. */
+static void gm_collect(CAN_HandleTypeDef *hcan)
+{
+  uint32_t box=gm_pending, tsr, status;
+  if (!box) return;
+  tsr=READ_CAN_TX_STATUS(hcan);
+  if (!(tsr & (CAN_TSR_TME0*box))) return;
+  status=tsr >> (box==1U ? 0U : box==2U ? 8U : 16U);
+  if (!(status&CAN_TSR_RQCP0)) gm_complete(GM_UNKNOWN);
+  else if (status&CAN_TSR_TXOK0) gm_complete(GM_OK);
+  else if (status&CAN_TSR_TERR0) gm_complete(GM_ERROR);
+  else if (status&CAN_TSR_ALST0) gm_complete(GM_LOST);
+  else gm_complete(GM_UNKNOWN);
+}
+
 int can1_try_send(CAN_HandleTypeDef *hcan, CAN_TxHeaderTypeDef *header,
                   uint8_t data[8], uint32_t *mailbox)
 {
-  uint32_t mask=__get_PRIMASK(), i;
+  uint32_t mask=__get_PRIMASK();
   int accepted;
   __disable_irq();
-  if (gm_pending) {
-    uint32_t tsr=READ_CAN_TX_STATUS(hcan);
-    for (i=0;i<3U;i++) {
-      uint32_t bit=1U<<i, status=tsr>>(8U*i);
-      if (!(gm_pending&bit) || !(tsr&(CAN_TSR_TME0<<i))) continue;
-      gm_pending &= ~bit;
-      if (!(status&CAN_TSR_RQCP0)) ++g_gm_tx.unknown;
-      else if (status&CAN_TSR_TXOK0) ++g_gm_tx.ok;
-      else if (status&CAN_TSR_ALST0) ++g_gm_tx.arbitration;
-      else if (status&CAN_TSR_TERR0) ++g_gm_tx.error;
-      else ++g_gm_tx.unknown;
-    }
-  }
-  if (header->IDE==CAN_ID_STD && header->StdId==0x1FFU && !gm6020_get_feedback(0,0))
-    data[6]=data[7]=0;
+  gm_collect(hcan);
   accepted=HAL_CAN_AddTxMessage(hcan,header,data,mailbox)==HAL_OK;
   if (accepted) {
-    /* Completion between snapshot and HAL mailbox selection is ambiguous. */
-    if (gm_pending & *mailbox) ++g_gm_tx.unknown;
-    gm_pending &= ~*mailbox;
-    if (header->IDE==CAN_ID_STD && header->StdId==0x1FFU && (data[6] || data[7]))
-      gm_pending |= *mailbox;
+    if (gm_pending & *mailbox) gm_complete(GM_UNKNOWN);
+    if (header->IDE==CAN_ID_STD && header->StdId==0x1FFU) {
+      gm_nonzero=(data[6] || data[7]);
+      gm_result=GM_WAIT;
+      gm_pending=*mailbox;
+    }
   }
   __set_PRIMASK(mask);
   return accepted;
@@ -119,43 +137,48 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
 
 void set_GM6020_motor_voltage(CAN_HandleTypeDef* hcan,int16_t v1)
 {
-  CAN_TxHeaderTypeDef tx_header = {0};
-  uint8_t             tx_data[8] = {0};
-  uint32_t            tx_mailbox = 0;
-  uint32_t            start_tick = HAL_GetTick();
+  CAN_TxHeaderTypeDef header={0};
+  uint8_t data[8]={0};
+  uint32_t box=0, epoch, current, attempts=0, start=HAL_GetTick();
+  if (!gm6020_get_feedback(0,&epoch)) v1=0;
+  if (v1>GM6020_VOLTAGE_LIMIT) v1=GM6020_VOLTAGE_LIMIT;
+  if (v1<-GM6020_VOLTAGE_LIMIT) v1=-GM6020_VOLTAGE_LIMIT;
+  header.StdId=0x1FFU;
+  header.IDE=CAN_ID_STD;
+  header.RTR=CAN_RTR_DATA;
+  header.DLC=8U;
 
-  if (!gm6020_get_feedback(0, 0)) v1 = 0;
-  if (v1 > GM6020_VOLTAGE_LIMIT) v1 = GM6020_VOLTAGE_LIMIT;
-  if (v1 < -GM6020_VOLTAGE_LIMIT) v1 = -GM6020_VOLTAGE_LIMIT;
-    
-  tx_header.StdId = 0x1FF;
-  tx_header.IDE   = CAN_ID_STD;
-  tx_header.RTR   = CAN_RTR_DATA;
-  tx_header.DLC   = 8;//数据长度为8字节
- 
-  tx_data[6] = (v1>>8)&0xFF;//高八位
-  tx_data[7] =    (v1)&0xFF;//低八位
-
-  while (HAL_CAN_GetTxMailboxesFreeLevel(hcan) == 0U)
-  {
-    if ((HAL_GetTick() - start_tick) >= GM6020_CAN_TX_TIMEOUT_MS)
-    {
-      g_6020_tx_drop_count++;
-      return;
+  /* NART remains enabled. Retry only confirmed arbitration losses, never
+   * an ambiguous completion. All attempts share the original 2 ms budget. */
+  while (attempts<6U && HAL_GetTick()-start<GM6020_CAN_TX_TIMEOUT_MS) {
+    uint32_t mask;
+    int queued;
+    if (!HAL_CAN_GetTxMailboxesFreeLevel(hcan)) continue;
+    mask=__get_PRIMASK();
+    __disable_irq();
+    if (!gm6020_get_feedback(0,&current) || current!=epoch) v1=0;
+    data[6]=(uint8_t)((uint16_t)v1>>8);
+    data[7]=(uint8_t)v1;
+    queued=HAL_GetTick()-start<GM6020_CAN_TX_TIMEOUT_MS &&
+           can1_try_send(hcan,&header,data,&box);
+    __set_PRIMASK(mask);
+    if (!queued) continue;
+    ++attempts;
+    while (gm_pending) {
+      if (!(READ_CAN_TX_STATUS(hcan)&(CAN_TSR_TME0*box)) &&
+          HAL_GetTick()-start<GM6020_CAN_TX_TIMEOUT_MS) continue;
+      mask=__get_PRIMASK();
+      __disable_irq();
+      gm_collect(hcan);
+      if (gm_pending && HAL_GetTick()-start>=GM6020_CAN_TX_TIMEOUT_MS) {
+        (void)HAL_CAN_AbortTxRequest(hcan,gm_pending);
+        gm_pending=0;
+        gm_result=GM_ERROR;
+      }
+      __set_PRIMASK(mask);
     }
+    if (gm_result==GM_OK) return;
+    if (gm_result!=GM_LOST) break;
   }
-
-  for (;;)
-  {
-    /* Recheck after mailbox waiting and before every retry. */
-    if (!gm6020_get_feedback(0, 0)) v1 = 0;
-    tx_data[6] = (uint8_t)((uint16_t)v1 >> 8);
-    tx_data[7] = (uint8_t)v1;
-    if (can1_try_send(hcan, &tx_header, tx_data, &tx_mailbox)) break;
-    if ((HAL_GetTick() - start_tick) >= GM6020_CAN_TX_TIMEOUT_MS)
-    {
-      g_6020_tx_drop_count++;
-      return;
-    }
-  }
+  ++g_6020_tx_drop_count;
 }

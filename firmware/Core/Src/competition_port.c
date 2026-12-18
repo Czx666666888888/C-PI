@@ -1114,6 +1114,16 @@ void competition_arm_init(void) {
     ast=A_IDLE;aq.id=0;task06_tick=HAL_GetTick();arm_ready=0;initialized=idle_pose=0;arm_fault=0;
     visual_y_align_init();
 }
+/* Task06 sends GM first. Only then solicit an extended-frame reply from ID5. */
+void competition_arm_query_id5(uint32_t now) {
+    if(arm_cancel || peer_late(now,task04_tick) || competition_config_error()) return;
+    if(now-last_poll<10U) return;
+    last_poll=now;
+    vTaskSuspendAll();
+    X_V2_Read_Sys_Params(5U,poll_rpm?S_VEL:S_CPOS);
+    (void)xTaskResumeAll();
+    poll_rpm^=1U;
+}
 int16_t competition_arm_poll(uint32_t now) {
     mission_request_t box;axis_feedback_t lift;moto_info_t gm;uint32_t epoch;uint8_t valid;
     int16_t voltage=0;uint8_t was_entered=entered;
@@ -1127,14 +1137,6 @@ int16_t competition_arm_poll(uint32_t now) {
         return 0;
     }
     if(competition_config_error()) return 0;
-    /* ID5 每个 Task06 周期只读一项，位置和速度交替，错过周期不补发。 */
-    if(now-last_poll>=10U) {
-        last_poll=now;
-        vTaskSuspendAll();
-        X_V2_Read_Sys_Params(5U,poll_rpm?S_VEL:S_CPOS);
-        (void)xTaskResumeAll();
-        poll_rpm^=1U;
-    }
     valid=(uint8_t)(fresh_axis(&lift,0,&now) && gm6020_get_feedback(&gm,&epoch));
     arm_ready=valid;
     if(initialized && (!valid || epoch!=gm_epoch || lift.epoch!=axis_epoch || lift.errors!=axis_errors)) {

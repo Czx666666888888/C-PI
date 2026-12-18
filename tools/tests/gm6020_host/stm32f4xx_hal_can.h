@@ -7,10 +7,13 @@
 #define CAN_TSR_ALST0 4U
 #define CAN_TSR_TERR0 8U
 #ifdef HOST_CAN_TX
-extern uint32_t host_tsr;
-#define READ_CAN_TX_STATUS(h) host_tsr
+uint32_t host_tx_status(void);
+#define READ_CAN_TX_STATUS(h) ((void)(h),host_tx_status())
+int host_abort(uint32_t box);
+#define HAL_CAN_AbortTxRequest(h,b) host_abort(b)
 #else
-#define READ_CAN_TX_STATUS(h) 0U
+#define READ_CAN_TX_STATUS(h) ((void)(h),(7U<<26)|0x030303U)
+#define HAL_CAN_AbortTxRequest(h,b) ((void)0)
 #endif
 #define CAN_ID_STD 0U
 #define CAN_ID_EXT 4U
