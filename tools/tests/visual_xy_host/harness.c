@@ -182,12 +182,18 @@ int main(int argc,char **argv) {
   pi_link_select_block(&s);auto_blocks(60,-30,1,60);
   puts("automatic raw and station locks PASS");return 0;
  }
- if(!strcmp(mode,"raw_first")) {
+ if(!strcmp(mode,"raw_first") || !strcmp(mode,"raw_aligned")) {
   pi_selection_t s={PI_SELECT_RAW,5,0,0,0,0,CPI_PI_LOC_CLUSTER_RADIUS_PX};
   pi_target_t t;
   setup_xy();g_visual_xy_stop=1;cycle(0,0,1);
   assert(g_visual_y.hold_ready && g_visual_xy.state==VISUAL_XY_STOPPED);
   pi_link_select_block(&s);wire_pi=0;
+  if(!strcmp(mode,"raw_aligned")) {
+   visual(-36,-14,5,0);assert(visual_xy_runtime_start(tick));
+   for(unsigned i=0;i<30 && !terminal();i++) {hb();cycle(0,0,0);assert(!vx && !vy);}
+   assert(g_visual_xy.state==VISUAL_XY_REACHED && g_ops_goal.command==2);
+   puts("raw aligned -6,+6 stops without second dwell PASS");return 0;
+  }
   visual(-150,-28,5,0); /* one frame, gripper error -120,-8 beyond former gate */
   pi_link_get_control_target(&t);assert(t.valid && g_pi_filter_info.support==1);
   assert(visual_xy_runtime_start(tick));

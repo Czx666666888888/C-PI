@@ -822,9 +822,14 @@ static uint8_t raw_moving(const raw_point_t *a,const raw_point_t *b,float tolera
  * pixel scale. Bound continuous corrections and sample again at rest. */
 static uint8_t raw_track(const pi_target_t *t,uint32_t now) {
     raw_point_t p;uint32_t capture=t->last_rx_tick-t->age_ms;
-    uint8_t correcting=(uint8_t)(g_visual_xy.state==VISUAL_XY_RUNNING &&
-        (abs(t->dx-PI_GRIP_DX)>=NAV_VISUAL_LIMIT_PX || abs(t->dy-PI_GRIP_DY)>=NAV_VISUAL_LIMIT_PX));
-    if(correcting && !raw_watch.paused) {
+    /* Inside the XY deadband there is no translation to compensate. Do
+     * not restart arming or settling for a missing historic OPS sample. */
+    if(abs(t->dx-PI_GRIP_DX)<NAV_VISUAL_LIMIT_PX &&
+       abs(t->dy-PI_GRIP_DY)<NAV_VISUAL_LIMIT_PX) {
+        raw_watch.paused=raw_watch.driving=raw_watch.active=0;
+        return 1;
+    }
+    if(g_visual_xy.state==VISUAL_XY_RUNNING && !raw_watch.paused) {
         if(!raw_watch.driving) {raw_watch.driving=1;raw_watch.drive_since=now;}
         if(now-raw_watch.drive_since>=160U) {
             raw_watch.paused=1;raw_watch.pause_at=now;raw_watch.resting=0;
@@ -885,7 +890,9 @@ static void alignment_poll(uint32_t now) {
             raw_interrupted(q,lost);
             return;
         }
-        if(xy_started && !raw_track(&latest,now)) {raw_interrupted(q,0);return;}
+        if(xy_started && !xy_stop && !work_hold && !raw_track(&latest,now)) {
+            raw_interrupted(q,0);return;
+        }
     }
     /* The XY runtime submits STOP. Wait for that exact stop before enabling
      * OPS position hold. Keep this hold through the matching transfer pair. */
@@ -896,16 +903,32 @@ static void alignment_poll(uint32_t now) {
         xy_stop=0;
         hold_at=now;work_hold=ops_nav_hold_at(g_ops_pose.x_m,g_ops_pose.y_m,g_ops_pose.yaw_deg);
         if(!work_hold) fault(ME_REQUEST,0x73005,now);
-        else if(raw) {
-            /* Require a stationary sample pair even for a short correction. */
-            raw_watch.paused=1;raw_watch.pause_at=now;raw_watch.resting=0;
-        }
+        else if(raw) {raw_watch.paused=0;source_stable=0;}
         return;
     }
     if(work_hold) {
         if(g_ops_nav.ack_id!=work_hold || g_ops_nav.state!=OPS_NAV_HOLDING) {
-            if(raw) source_stable=0;
+            if(raw) {source_stable=0;hold_at=now;}
             return;
+        }
+        if(raw) {
+            /* HOLD owns the chassis. Only fresh camera captures advance
+             * the 300 ms window, without an encoder history lookup. */
+            uint32_t capture=latest.last_rx_tick-latest.age_ms;
+            if((int32_t)(capture-hold_at)<=0) return;
+            if(abs(latest.dx-PI_GRIP_DX)>=NAV_VISUAL_LIMIT_PX ||
+               abs(latest.dy-PI_GRIP_DY)>=NAV_VISUAL_LIMIT_PX) {raw_retry();return;}
+            if(source_stable && (int32_t)(capture-raw_watch.last)<0) {
+                raw_last="TIME";source_stable=0;hold_at=now;return;
+            }
+            if(source_stable && (latest.seq==stable_seq || capture==raw_watch.last)) return;
+            raw_watch.last=capture;stable_seq=latest.seq;
+            if(!source_stable || abs(latest.dx-stable_dx)>3 || abs(latest.dy-stable_dy)>3) {
+                source_stable=1;source_stable_at=capture;
+                stable_dx=latest.dx;stable_dy=latest.dy;return;
+            }
+            if(capture-source_stable_at<300U) return;
+            raw_generation=expected_generation;align_finished=1;return;
         }
         /* Last empty-hand check before the view can be occluded. */
         pi_link_get_alignment_target(&target,1U);
@@ -914,18 +937,6 @@ static void alignment_poll(uint32_t now) {
            target.color!=(ring_action(q)?0:q->color) || abs(target.dx)>=NAV_VISUAL_LIMIT_PX ||
            abs(target.dy)>=NAV_VISUAL_LIMIT_PX) {
             (void)ops_nav_stop();work_hold=0;align_finished=2;return;
-        }
-        if(raw) {
-            if(abs(latest.dx-PI_GRIP_DX)>=NAV_VISUAL_LIMIT_PX ||
-               abs(latest.dy-PI_GRIP_DY)>=NAV_VISUAL_LIMIT_PX) {raw_retry();return;}
-            if(raw_watch.paused || (int32_t)(raw_watch.last-hold_at)<=0) return;
-            /* Only new camera samples after the matching HOLD count. */
-            if(!source_stable || abs(latest.dx-stable_dx)>3 || abs(latest.dy-stable_dy)>3) {
-                source_stable=1;source_stable_at=raw_watch.last;stable_seq=latest.seq;
-                stable_dx=latest.dx;stable_dy=latest.dy;return;
-            }
-            if(raw_watch.last-source_stable_at<300U || latest.seq==stable_seq) return;
-            raw_generation=expected_generation;
         }
         align_finished=1;return;
     }

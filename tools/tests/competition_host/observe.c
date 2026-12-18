@@ -195,18 +195,29 @@ static void raw_tests(void) {
     assert(xy_started);raw_frame(1650,.008f,24,0,5);assert(xy_started && xy_id==2);
     raw_frame(1700,.008f,24,0,1);assert(align_finished==2 && cancels==2);
     xy_started=align_finished=source_stable=0;xy_wait_at=1700;
-    raw_frame(1750,.008f,0,0,5);raw_frame(2050,.008f,0,0,5);
+    /* Video case: already aligned at -6,+6. Live OPS is valid, but no
+     * historical pose falls within 40 ms of the camera capture. */
+    raw_count=0;g_ops_pose.rx_tick=1890;
+    target=(pi_target_t){.valid=1,.source_type=7,.task=PI_TASK_BLOCK,.task_generation=4,
+        .seq=1,.last_rx_tick=1890,.age_ms=100,.dx=PI_GRIP_DX-6,.dy=PI_GRIP_DY+6,.color=5};
+    alignment_poll(1890);assert(xy_started && !align_finished);
+    g_ops_pose.rx_tick=2050;target.last_rx_tick=2050;target.seq++;
+    alignment_poll(2050);assert(!align_finished);
     g_visual_xy.state=VISUAL_XY_REACHED;g_ops_goal.request_id=7;
     raw_frame(2060,.008f,0,0,5);assert(xy_stop==7);
     g_ops_nav.ack_id=7;g_ops_nav.state=OPS_NAV_STOPPED;alignment_poll(2070);
     g_ops_nav.ack_id=8;g_ops_nav.state=OPS_NAV_HOLDING;
-    raw_frame(2130,.008f,0,0,5);assert(work_hold==8 && !align_finished);
+    alignment_poll(2080);assert(!source_stable); /* sample before STOP */
+    raw_frame(2130,.008f,0,0,5);assert(work_hold==8 && source_stable && !align_finished);
     raw_frame(2260,.008f,0,0,5);assert(work_hold && !align_finished);
-    raw_frame(2350,.008f,5,0,5);assert(!align_finished);
-    raw_frame(2649,.008f,5,0,5);assert(!align_finished);
+    raw_frame(2350,.008f,-6,6,5);assert(!align_finished && source_stable_at==2350);
+    g_ops_pose.rx_tick=2649;alignment_poll(2649);assert(raw_watch.last==2350);
+    target.age_ms=100;target.last_rx_tick=2749;target.seq++;
+    g_ops_pose.rx_tick=2749;raw_count=0;alignment_poll(2749);assert(!align_finished);
     publish_raw_view(&g_mission.request);assert(raw_view.stable_ms==299);
-    raw_frame(2650,.008f,5,0,5);assert(align_finished==1 && work_hold==8);
-    align_finished=0;raw_frame(2700,.008f,18,0,5);
+    target.last_rx_tick=2750;alignment_poll(2750);assert(!align_finished); /* same sequence */
+    target.seq++;alignment_poll(2750);assert(align_finished==1 && work_hold==8 && raw_generation==4);
+    align_finished=0;raw_frame(2800,.008f,18,0,5);
     assert(!work_hold && align_finished==2 && g_ops_goal.request_id==9);
     xy_started=align_finished=0;filter_wait=1;
     raw_frame(3000,0,-33,-8,5);publish_raw_view(&g_mission.request);

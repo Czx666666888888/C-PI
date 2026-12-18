@@ -12,7 +12,7 @@ volatile visual_xy_debug_t g_visual_xy;
 volatile uint32_t g_visual_xy_stop;
 static uint32_t armed_at, started, pose_at, pose_frames, settled_at;
 static uint16_t hold_seq;
-static uint8_t task_requested, pose_settling, settling;
+static uint8_t task_requested, pose_settling, settling, raw_pickup;
 static pi_target_t binding;
 static uint32_t loss_at, last_publication, bound_rx_errors;
 static uint8_t enabled,xy_task;
@@ -75,7 +75,7 @@ void visual_xy_test_init(uint32_t now) {
     enabled=CPI_VISUAL_XY_TEST;xy_task=CPI_VISUAL_XY_TASK;
     g_visual_xy.runtime_request=0;
     g_visual_xy.aligned=0U;
-    armed_at=now;task_requested=pose_settling=settling=0U;
+    armed_at=now;task_requested=pose_settling=settling=raw_pickup=0U;
     g_visual_xy.loss=g_visual_xy.recovery_frames=0U;g_visual_xy.loss_ms=0U;
     g_visual_y_supervised=0U;
     ops_nav_visual_supervise(0U,0U);
@@ -206,7 +206,7 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
         }
         if(g_ops_goal.request_id!=g_ops_nav.ack_id || g_ops_nav.state==OPS_NAV_RUNNING ||
            g_ops_nav.state==OPS_NAV_ARMING || g_ops_nav.state==OPS_NAV_HOLDING) { finish(VISUAL_XY_FAULT,5U);return; }
-        binding=target;started=now;
+        binding=target;started=now;raw_pickup=raw_ready;
         bound_rx_errors=g_pi_rx_errors;
         g_visual_y_expected_color=binding.color;
         g_visual_y_supervised=(uint8_t)(CPI_VISUAL_XY_TEST && !g_visual_xy.runtime_request);
@@ -261,11 +261,12 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
     if(chassis_xy()) {
         g_visual_xy.aligned=(uint8_t)(!g_visual_xy.loss && g_visual_y.hold_ready &&
                                       g_ops_nav.state==OPS_NAV_HOLDING);
-        /* KEY holds continuously. A match action needs another fresh observation
-         * after navigation settles before releasing the chassis to Task04. */
+        /* Raw pickup checks fresh frames for 300 ms after STOP and HOLD.
+         * Other match actions keep the extra dwell here. */
         if(g_visual_xy.runtime_request) {
             if(!g_visual_xy.aligned || abs(target.dx)>=NAV_VISUAL_LIMIT_PX ||
                abs(target.dy)>=NAV_VISUAL_LIMIT_PX) settling=0U;
+            else if(raw_pickup) finish(VISUAL_XY_REACHED,0U);
             else if(!settling) { settling=1U;settled_at=now;hold_seq=target.seq; }
             else if(now-settled_at>=200U && hold_seq!=target.seq) finish(VISUAL_XY_REACHED,0U);
         }
