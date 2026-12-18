@@ -7,6 +7,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#define taskENTER_CRITICAL()
+#define taskEXIT_CRITICAL()
 static competition_config_t settings;
 static const competition_config_t *cfg(void) {return &settings;}
 #include "ops_navigation.h"
@@ -57,7 +59,9 @@ static int nav_done(uint32_t now) {(void)now;return arrived;}
 static uint32_t move_field_slow(float x,float y,float yaw) {
     assert(!nav_id && y==settings.points[CP_Q].y && yaw==settings.chassis_yaw_deg);
     g_mission.request.x=x;
-    return ++qr_moves;
+    qr_moves++;
+    g_ops_nav.state=OPS_NAV_RUNNING;
+    return g_ops_nav.ack_id=++g_ops_goal.request_id;
 }
 static void accepted(uint32_t now,int error,int mechanical,int material) {
     (void)now;assert(!error && mechanical && !material);qr_completed++;
@@ -80,16 +84,25 @@ static void scan_tests(void) {
         now+=2500;arrived=1;scan_poll(now);arrived=0;assert(!nav_id);
     }
     assert(now>30000 && qr_requests==1 && qr_moves==12 && !qr_completed);
-    now+=1500;scan_poll(now);
+    now+=499;scan_poll(now);assert(!nav_id);
+    scan_poll(++now);assert(nav_id);
     qr_frame.text[14]='1';qr_frame.last_rx_tick=++now;scan_poll(now);
-    assert(qr_locked && qr_moves==13 && !qr_completed);
+    assert(qr_locked && qr_moves==13 && !qr_completed && qr_stop && !nav_id);
     memcpy(qr_frame.text,"234+312+423+213",16);
-    arrived=1;scan_poll(++now);assert(qr_moves==14 && !qr_completed);
+    scan_poll(++now);assert(qr_moves==13 && !qr_completed && qr_stop==g_ops_goal.request_id);
+    g_ops_nav.ack_id=qr_stop;g_ops_nav.state=OPS_NAV_STOPPED;
+    scan_poll(++now);assert(qr_moves==14 && !qr_completed && !qr_stop);
+    arrived=1;
     scan_poll(++now);
     assert(qr_completed==1 && qr_requests==1 && !strcmp(locked_code,"156+123+516+231"));
     assert(g_mission.request.x==settings.points[CP_Q].x);
     nav_id=1;arrived=0;scan_poll(qr_at+30000);
     assert(g_mission.state==M_FAILED && g_mission.raw_error==0x7400B);
+    g_mission.state=M_RUNNING;nav_id=0;qr_stop=++g_ops_goal.request_id;
+    g_ops_nav.ack_id=qr_stop;g_ops_nav.state=OPS_NAV_LINK_LOST;
+    scan_poll(qr_at+10);
+    assert(g_mission.state==M_FAILED && g_mission.raw_error==0x72009 && qr_moves==14);
+    qr_stop=0;
     memset(&g_mission,0,sizeof(g_mission));active=nav_id=0;
     puts("PASS QR retries past 30s, one session, fresh valid lock, return to Q, stalled leg timeout");
 }
@@ -116,14 +129,26 @@ static void raw_frame(uint32_t now,float x,int dx,int dy,unsigned color) {
 }
 static void raw_tests(void) {
     raw_point_t a={{0,0,0,0},0,0,0}, b=a;
-    b.pose.x=.005f;b.dx=-12;assert(!raw_moving(&a,&b));
-    b.dy=6;assert(raw_moving(&a,&b));b.dy=0;b.dx=8;assert(raw_moving(&a,&b));
-    b=a;b.pose.y=-.005f;b.dy=-8;assert(!raw_moving(&a,&b));
-    b=a;b.pose.yaw=1.5707963f;a.dx=100;b.dy=-100;assert(!raw_moving(&a,&b));
+    b.pose.x=.005f;b.dx=-12;assert(!raw_moving(&a,&b,10));
+    b.dy=11;assert(raw_moving(&a,&b,10));b.dy=0;b.dx=12;assert(raw_moving(&a,&b,10));
+    b=a;b.pose.y=-.005f;b.dy=-8;assert(!raw_moving(&a,&b,10));
+    b=a;b.pose.yaw=1.5707963f;a.dx=100;b.dy=-100;assert(!raw_moving(&a,&b,10));
     g_mission.request=(mission_request_t){.id=9,.kind=MC_ARM,.action=PICK_RAW,.color=5,.item=1};
     expected_pi_task=PI_TASK_BLOCK;selector_set=need_align=1;xy_wait_at=10;
     raw_frame(100,0,40,0,1);raw_frame(450,0,40,0,1);assert(!xy_started);
-    raw_frame(500,0,40,0,5);raw_frame(700,0,40,0,5);assert(!xy_started);
+    active=PI_TASK_BLOCK;
+    frame.valid=1;frame.block_count=1;
+    frame.blocks[0]=(pi_block_t){.color=1,.dx=PI_GRIP_DX+30,.dy=PI_GRIP_DY};
+    publish_raw_view(&g_mission.request);
+    assert(!strcmp(raw_view.stage,"WAIT COLOR") && raw_view.dx==30 && !raw_view.near_ok);
+    frame.blocks[0].color=5;frame.blocks[0].dx=PI_GRIP_DX+120;
+    publish_raw_view(&g_mission.request);
+    assert(!strcmp(raw_view.stage,"NEAR / LOCK") && !raw_view.near_ok);
+    frame=(pi_localization_t){0};
+    raw_frame(500,0,40,0,5);assert(xy_started && !align_finished);
+    raw_frame(700,0,44,0,5);assert(xy_started && !align_finished);
+    publish_raw_view(&g_mission.request);
+    assert(raw_view.want==5 && raw_view.seen==5 && raw_view.near_ok && raw_view.dx==44);
     raw_frame(800,0,40,0,5);assert(xy_started);
     g_visual_xy.state=VISUAL_XY_RUNNING;
     raw_frame(820,0,40,0,5);raw_frame(900,.004f,32,0,5);assert(!align_finished);
@@ -133,11 +158,11 @@ static void raw_tests(void) {
     raw_frame(980,.008f,24,0,5);assert(raw_watch.paused && !align_finished);
     raw_frame(1040,.008f,24,0,5);raw_frame(1160,.008f,24,0,5);
     assert(!raw_watch.paused && !align_finished);
-    raw_frame(1200,.008f,24,5,5);assert(align_finished==2 && cancels==1);
+    raw_frame(1200,.008f,24,12,5);assert(align_finished==2 && cancels==1);
     assert(g_mission.request.id==9 && g_mission.request.item==1 && !g_mission.picks);
     xy_started=align_finished=source_stable=0;xy_wait_at=1200;g_visual_xy.state=VISUAL_XY_OFF;
     raw_frame(1250,.008f,24,0,2);raw_frame(1350,.008f,24,0,5);raw_frame(1550,.008f,24,0,5);
-    assert(!xy_started);raw_frame(1650,.008f,24,0,5);assert(xy_started && xy_id==2);
+    assert(xy_started);raw_frame(1650,.008f,24,0,5);assert(xy_started && xy_id==2);
     raw_frame(1700,.008f,24,0,1);assert(align_finished==2 && cancels==2);
     xy_started=align_finished=source_stable=0;xy_wait_at=1700;
     raw_frame(1750,.008f,0,0,5);raw_frame(2050,.008f,0,0,5);
@@ -146,7 +171,13 @@ static void raw_tests(void) {
     g_ops_nav.ack_id=7;g_ops_nav.state=OPS_NAV_STOPPED;alignment_poll(2070);
     g_ops_nav.ack_id=8;g_ops_nav.state=OPS_NAV_HOLDING;
     raw_frame(2130,.008f,0,0,5);assert(work_hold==8 && !align_finished);
-    raw_frame(2260,.008f,5,0,5);assert(!work_hold && align_finished==2 && g_ops_goal.request_id==9);
+    raw_frame(2260,.008f,0,0,5);assert(work_hold && !align_finished);
+    raw_frame(2350,.008f,5,0,5);assert(!align_finished);
+    raw_frame(2649,.008f,5,0,5);assert(!align_finished);
+    publish_raw_view(&g_mission.request);assert(raw_view.stable_ms==299);
+    raw_frame(2650,.008f,5,0,5);assert(align_finished==1 && work_hold==8);
+    align_finished=0;raw_frame(2700,.008f,18,0,5);
+    assert(!work_hold && align_finished==2 && g_ops_goal.request_id==9);
     submissions=0;g_visual_xy.state=VISUAL_XY_OFF;
     xy_started=need_align=align_finished=source_stable=0;xy_wait_at=0;
     memset(&target,0,sizeof(target));memset(&g_mission,0,sizeof(g_mission));

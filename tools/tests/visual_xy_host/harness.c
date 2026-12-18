@@ -156,6 +156,9 @@ int main(int argc,char **argv) {
   assert(pi_link_request_task(PI_TASK_BLOCK));pi_link_process();ack_task();
   pi_selection_t s={PI_SELECT_RAW,5,0,0,0,0,CPI_PI_LOC_CLUSTER_RADIUS_PX};
   pi_link_select_block(&s);
+  auto_blocks(66,0,0,66);     /* exactly 96 px from the grip, outside old 48 px gate */
+  pi_link_select_block(&s);auto_blocks(67,0,0,999);
+  pi_link_select_block(&s);
   auto_blocks(180,0,0,999);   /* lone far target */
   auto_blocks(120,-30,1,999); /* wrong colour on near side */
   auto_blocks(-40,-20,5,999); /* tie */

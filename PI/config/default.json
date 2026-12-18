@@ -130,8 +130,8 @@
   "stable_frames": 3,
   "stable_tolerance_px": 35,
   "qr_enabled": true,
-  "qr_every_frames": 3,
-  "qr_stable_frames": 3,
-  "qr_interval_seconds": 1.0,
+  "qr_every_frames": 1,
+  "qr_stable_frames": 2,
+  "qr_interval_seconds": 0.2,
   "qr_max_age_ms": 1500
 }

@@ -761,7 +761,7 @@ static uint8_t automatic_block(pi_target_t *t,const pi_selection_t *s) {
                4U*best>=(uint32_t)(x*x+y*y)) return 0;
             peers++;
         }
-        if(!peers && !close_single(best)) return 0;
+        if(!peers && best>CPI_RAW_SINGLE_RADIUS_PX*CPI_RAW_SINGLE_RADIUS_PX) return 0;
     }
     return 1;
 }

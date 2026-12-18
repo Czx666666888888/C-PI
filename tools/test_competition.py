@@ -61,7 +61,7 @@ subprocess.run([str(arm_exe)], check=True)
 # Use the same row geometry and observation checks as the firmware.
 link = (root/'firmware/Core/Src/pi_link.c').read_text(encoding='utf-8')
 check = link[link.index('uint8_t pi_link_order_row'):link.index('/* The Pi orders observations')]
-qr = port[port.index('static void scan_poll('):port.index('static uint8_t ring_action')]
+qr = port[port.index('static uint32_t qr_stop;'):port.index('static uint8_t ring_action')]
 # The two slow legs belong to QR search and recentering. Route dispatch,
 # including R and RLINE in both batches, uses the normal OPS controller.
 dispatch = port[port.index('void competition_poll('):port.index('uint8_t competition_drive_permitted(')]
@@ -70,6 +70,7 @@ assert 'nav_id=move_field(q.x,q.y,q.yaw_deg)' in dispatch
 (out/'scan_actual.inc').write_text(qr, encoding='utf-8')
 check += port[port.index('static float field_heading('):port.index('static void competition_field_to_ops(')]
 check += port[port.index('static uint8_t ring_action'):port.index('static void reset_selector')]
+check += port[port.index('/* Raw OLED snapshot'):port.index('static volatile mission_request_t arm_box')]
 check += port[port.index('/* Task04 only. Compare observations'):port.index('void competition_poll(')]
 (out/'observe_actual.inc').write_text(check, encoding='utf-8')
 observe_exe = out/'observe.exe'

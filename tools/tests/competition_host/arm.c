@@ -130,6 +130,18 @@ static void startup_oled_test(void) {
     for(int i=0;i<8;i++) assert(strlen(rows[i])<=21);
     g_mission.state=M_RUNNING;
     assert(!competition_format_oled(rows) && strstr(rows[0],"WAIT TASK CODE"));
+    ast=A_ALIGN;g_mission.request.action=PICK_RAW;g_mission.request.id=12;
+    raw_view=(raw_view_t){.request=12,.want=6,.seen=6,.near_ok=1,.dx=-6,.dy=4,
+                          .stable_ms=241,.stage="STABILITY"};
+    assert(competition_format_oled(rows) && strstr(rows[0],"ARM:5"));
+    assert(strstr(rows[1],"LIGHT BLUE") && strstr(rows[2],"LIGHT BLUE"));
+    assert(strstr(rows[3],"DX:-6 DY:4") && strstr(rows[4],"YES"));
+    assert(strstr(rows[5],"STABILITY") && strstr(rows[6],"241/300ms"));
+    for(int i=0;i<8;i++) assert(strlen(rows[i])<=21);
+    raw_view.seen=0;raw_view.near_ok=0;raw_view.stage="WAIT BLOCK";
+    assert(competition_format_oled(rows) && strstr(rows[3],"DX:-- DY:--"));
+    g_mission.request.id++;assert(!competition_format_oled(rows));
+    ast=A_IDLE;g_mission.request=(mission_request_t){0};
     memset((void*)feedback,0,sizeof(feedback));
     puts("PASS startup OLED live, late readiness, transport debounce, missing/stale feedback, stability, normal pages");
 }

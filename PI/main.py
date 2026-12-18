@@ -118,7 +118,7 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
     frames = config.get('stable_frames', 3)
     tolerance = config.get('stable_tolerance_px', 35)
     stable_rings = PositionAverager(frames, tolerance)
-    stable_qr = StableValue(config.get('qr_stable_frames', 3))
+    stable_qr = StableValue(config.get('qr_stable_frames', 2))
 
     def reset_confirmation():
         for filter_ in (stable_rings, stable_qr):
@@ -259,7 +259,7 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
                     annotated = frame.copy()
                 result = localization.result()
                 scan_qr = (task in (None, TaskCode.QR) and qr_detector is not None and qr_observation is not None
-                           and scan_count % config.get('qr_every_frames', 3) == 0)
+                           and scan_count % config.get('qr_every_frames', 1) == 0)
                 scan_count += 1
                 if scan_qr:
                     text, points = qr_detector.detect(frame)
@@ -484,7 +484,7 @@ def run(config, mode, stop, duration=0, preview=False):
                     if active_task == TaskCode.QR:
                         qr_payload = qr_observation.payload(now, config.get('qr_max_age_ms', 1500))
                         due = now if qr_payload[3:] != last_sent_qr else qr_due
-                        outgoing.append((Type.QR_RESULT, due, config.get('qr_interval_seconds', 1.0)))
+                        outgoing.append((Type.QR_RESULT, due, config.get('qr_interval_seconds', 0.2)))
                     for kind, due, interval in outgoing:
                         if now < due:
                             continue
@@ -547,8 +547,8 @@ def main(vision_only=False):
         parser.error('Expected 0-4 block workers and 1-30 Hz coordinates')
     if config['baud'] != 115200 or config['retry_seconds'] < .1 or config['max_age_ms'] <= 0 or config['log_seconds'] <= 0:
         parser.error('Invalid UART/timing configuration')
-    if (config.get('stable_frames', 3) < 1 or config.get('stable_tolerance_px', 35) < 0 or config.get('qr_stable_frames', 3) < 1
-            or config.get('qr_every_frames', 3) < 1 or config.get('qr_interval_seconds', 1) < .1
+    if (config.get('stable_frames', 3) < 1 or config.get('stable_tolerance_px', 35) < 0 or config.get('qr_stable_frames', 2) < 1
+            or config.get('qr_every_frames', 1) < 1 or config.get('qr_interval_seconds', .2) < .1
             or config.get('qr_max_age_ms', 1500) <= 0):
         parser.error('Invalid detection/QR timing configuration')
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')

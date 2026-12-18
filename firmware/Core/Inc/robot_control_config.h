@@ -84,6 +84,7 @@
 #define CPI_PI_IMAGE_HEIGHT 480U /* Pi图像高度，px */
 #define CPI_PI_CLUSTER_RADIUS_PX 12U /* 旧TARGET共识半径，px */
 #define CPI_PI_LOC_CLUSTER_RADIUS_PX 24U /* 定位共识半径，px */
+#define CPI_RAW_SINGLE_RADIUS_PX 96U /* 原料单件允许启动底盘对齐的半径，非抓取容差 */
 #define CPI_PI_LOC_FILTER_WINDOW_MS 350U /* 定位滤波窗口，ms */
 #define CPI_PI_LOC_CONTROL_TIMEOUT_MS 400U /* 定位数据控制最大年龄，ms */
 /* User-selected wiring: OPS9 -> C-board 4-pin USART1, CRSF unplugged.

@@ -63,7 +63,18 @@ class RecognitionTests(unittest.TestCase):
         self.assertEqual(gate.update([(None, 19, -22)]), [])
         self.assertEqual(gate.update([(None, 22, -24)]), [(None, 19, -22)])
 
-    def test_qr_requires_three_consecutive_identical_reads(self):
+    def test_match_qr_defaults(self):
+        config = json.loads((Path(__file__).resolve().parents[1] / 'config/default.json').read_text(encoding='utf8'))
+        self.assertEqual(config['qr_every_frames'], 1)
+        self.assertEqual(config['qr_stable_frames'], 2)
+        self.assertEqual(config['qr_interval_seconds'], .2)
+        gate = StableValue(config['qr_stable_frames'])
+        code = '156+123+516+231'
+        for value in (code, None, code, '234+312+423+213', code):
+            self.assertIsNone(gate.update(value))
+        self.assertEqual(gate.update(code), code)
+
+    def test_qr_requires_three_consecutive_identical_reads_when_configured(self):
         gate = StableValue(3)
         for text in ('123+321', '123+321', None, '123+321', '321+123', '321+123'):
             self.assertIsNone(gate.update(text))
