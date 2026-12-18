@@ -257,4 +257,25 @@ int main(void) {
     puts("PASS Task06 ID5 nonzero boot, five relative heights and return to original mark");
     puts("PASS Task06 fixed reach without ID6, loss/reacquire, empty-hand XY at +720, placement without camera (synthetic)");
     puts("PASS Task06 STOW/TAKE A/B/C; decreasing returns -150/-180/-210 and idle hold (synthetic)");
+    for(int j=0;j<3;j++) {
+        char rows[8][22];
+        reads=opens=enables=n=0;angle=j==1?60:145;reached=0;
+        arm_box.id++;arm_box.action=ARM_HOME;arm_result=(mission_result_t){0};
+        g_mission.state=M_RUNNING;competition_arm_init();
+        for(int i=0;i<600 && !arm_result.done;i++) {
+            task04_tick+=20;test_clock=task04_tick;
+            feedback[0]=(axis_feedback_t){.pos_seen=1,.vel_seen=1,.pos_tick=test_clock,
+                .vel_tick=test_clock,.pos=raw_lift,.rpm=j?0:3.5f};
+            competition_arm_poll(test_clock);
+            assert(competition_format_oled(rows));
+        }
+        assert(ast==A_IDLE && arm_result.raw_error==0x81012 && opens==1);
+        g_mission.state=M_FAILED;g_mission.raw_error=arm_result.raw_error;
+        assert(competition_format_oled(rows) && strstr(rows[1],"00081012"));
+        assert(strstr(rows[0],j==0?"ID5 STOP":j==1?"GM TO 0":"GM TO 210"));
+        assert(strstr(rows[6],j?"MAX:42":"MAX:0"));
+        if(!j) assert(strstr(rows[3],"35") && !enables && !n);
+        for(int k=0;k<8;k++) assert(strlen(rows[k])<=21);
+    }
+    puts("PASS latched 81012 OLED: ID5 speed, GM zero waypoint and GM 210");
 }

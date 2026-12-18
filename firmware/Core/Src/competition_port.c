@@ -1016,6 +1016,31 @@ typedef enum { A_IDLE,A_CLEAR=2,A_ROTATE,A_ALIGN=5,A_LOWER,
                A_GRIP=8,A_RAISE,A_STOWED=12,A_OUT_ZERO,A_BACK_ZERO,A_BACK_WORK,A_RAW_BRAKE,A_RAW_RETURN,
                A_HOME_OPEN,A_HOME_ZERO } arm_state_t;
 static arm_state_t ast;
+/* Task06 publishes the last home sample before arm_finish clears ast and
+ * stops the PID. CMD is the controller output, not an acknowledgement. */
+typedef struct {
+    uint32_t elapsed;
+    int16_t rpm,cmd;
+    uint16_t angle10,start10,peak;
+    int lift_rpm10;
+    uint8_t stage,zero;
+} home_view_t;
+static volatile home_view_t home_view;
+static int16_t home_cmd;
+static void home_sample(uint32_t elapsed,const moto_info_t *gm,float rpm,uint8_t zero) {
+    home_view_t v;
+    v.stage=(uint8_t)ast;v.elapsed=elapsed;v.zero=zero;
+    v.angle10=(uint16_t)(((uint32_t)gm->rotor_angle*3600U+4096U)/8192U);
+    v.rpm=gm->rotor_speed;v.lift_rpm10=(int)roundf(rpm*10.0f);
+    if(home_view.stage!=v.stage) {
+        v.start10=v.angle10;v.peak=0;home_cmd=0;
+    } else {
+        v.start10=home_view.start10;v.peak=home_view.peak;
+    }
+    v.cmd=home_cmd;
+    if(abs(v.cmd)>v.peak) v.peak=(uint16_t)abs(v.cmd);
+    taskENTER_CRITICAL();home_view=v;taskEXIT_CRITICAL();
+}
 static mission_request_t aq;
 static uint32_t arm_started,phase_started,pose_frames,axis_epoch,axis_errors,gm_epoch;
 static uint32_t last_poll,settled_at;
@@ -1083,6 +1108,7 @@ static uint8_t settled(uint8_t ok,uint32_t now) {
     return (uint8_t)(now-settled_at>=200U);
 }
 void competition_arm_init(void) {
+    home_view.stage=0;home_cmd=0;
     lift_ref.valid=0U;raw_retreat=0;
     poll_rpm=0;last_poll=HAL_GetTick()-10U;
     ast=A_IDLE;aq.id=0;task06_tick=HAL_GetTick();arm_ready=0;initialized=idle_pose=0;arm_fault=0;
@@ -1144,6 +1170,7 @@ int16_t competition_arm_poll(uint32_t now) {
         return 0;
     }
     if(!valid || epoch!=gm_epoch || lift.epoch!=axis_epoch || lift.errors!=axis_errors) {arm_finish(0x81011,0);return 0;}
+    if(aq.action==ARM_HOME) home_sample(now-phase_started,&gm,lift.rpm,lift_ref.valid);
     if(ast==A_ALIGN && aq.action==PICK_RAW && waiting_for_raw && !align_finished)
         arm_started=phase_started=now;
     if((ast!=A_ALIGN && now-phase_started>=cfg()->action_timeout_ms) ||
@@ -1259,9 +1286,12 @@ int16_t competition_arm_poll(uint32_t now) {
         case A_STOWED:SG90_SetAngle(cfg()->grip_open_deg);phase_started=now;break;
         default:break;
         }
-        return ast==A_IDLE?0:gimbal_update(gm.rotor_angle,gm.rotor_speed);
+        voltage=ast==A_IDLE?0:gimbal_update(gm.rotor_angle,gm.rotor_speed);
+        if(aq.action==ARM_HOME) home_cmd=voltage;
+        return voltage;
     }
     voltage=gimbal_update(gm.rotor_angle,gm.rotor_speed);
+    if(aq.action==ARM_HOME) home_cmd=voltage;
     if(ast==A_CLEAR && settled(lift_reached(now),now))
         phase(car_action() && car_path.via_zero?A_OUT_ZERO:A_ROTATE,now);
     else if((ast==A_OUT_ZERO || ast==A_BACK_ZERO || ast==A_BACK_WORK) &&
@@ -1271,6 +1301,7 @@ int16_t competition_arm_poll(uint32_t now) {
     }
     else if(ast==A_ROTATE && settled(gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed),now)) {
         if(aq.action==ARM_HOME) {
+            home_view.stage=0;
             arm_finish(0,0); /* already opened, zeroed and settled at 210 */
         }
         else if(aq.action==ARM_VIEW) arm_finish(0,1);
@@ -1289,6 +1320,24 @@ int16_t competition_arm_poll(uint32_t now) {
     return voltage;
 }
 uint8_t competition_format_oled(char rows[8][22]) {
+    if(home_view.stage && (g_mission.state==M_RUNNING ||
+       (g_mission.state==M_FAILED && g_mission.raw_error==0x81012U))) {
+        home_view_t v;
+        const char *stage;
+        taskENTER_CRITICAL();v=home_view;taskEXIT_CRITICAL();
+        stage=v.stage==A_HOME_OPEN?"OPEN / ID5 STOP":v.stage==A_HOME_ZERO?"ID5 ZERO":
+              v.stage==A_OUT_ZERO?"GM TO 0":"GM TO 210";
+        snprintf(rows[0],22,"HOME %s",stage);
+        if(g_mission.state==M_FAILED) snprintf(rows[1],22,"ERR:8 RAW:00081012");
+        else snprintf(rows[1],22,"INIT - DRIVE OFF");
+        snprintf(rows[2],22,"STEP:%u %lums",(unsigned)v.stage,(unsigned long)v.elapsed);
+        snprintf(rows[3],22,"ID5 RPMx10:%d",v.lift_rpm10);
+        snprintf(rows[4],22,"ZERO:%u GM RPM:%d",(unsigned)v.zero,(int)v.rpm);
+        snprintf(rows[5],22,"GM %u.%u -> %u.%u",v.start10/10U,v.start10%10U,v.angle10/10U,v.angle10%10U);
+        snprintf(rows[6],22,"CMD:%d MAX:%u",(int)v.cmd,(unsigned)v.peak);
+        snprintf(rows[7],22,"%s",g_mission.state==M_FAILED?"FAULT LATCHED RESET":"WAIT HOME");
+        return 1;
+    }
     if(g_mission.state==M_FAILED && g_mission.raw_error==0x7400EU) {
         static const char *const edge[]={"X-","X+","Y-","Y+"};
         snprintf(rows[0],22,"S2 ROAD LIMIT");
@@ -1320,7 +1369,7 @@ uint8_t competition_format_oled(char rows[8][22]) {
     }
     snprintf(rows[0],22,"%s",g_mission.code[0]?g_mission.code:"S2 WAIT TASK CODE");
     snprintf(rows[1],22,"STATE:%u PHASE:%u",(unsigned)g_mission.state,(unsigned)g_mission.phase);
-    snprintf(rows[2],22,"B:%u ITEM:%u ARM:%u",g_mission.batch+1U,g_mission.item+1U,(unsigned)ast);
+    snprintf(rows[2],22,"B:%u ITEM:%u ARM:%u",g_mission.batch+1U,g_mission.item+1U,(unsigned)(g_mission.state==M_FAILED?arm_last_stage:ast));
     snprintf(rows[3],22,"ACT PICK:%u PUT:%u",g_mission.picks,g_mission.places);
     snprintf(rows[4],22,"ERR:%u RAW:%08lX",(unsigned)g_mission.error,(unsigned long)g_mission.raw_error);
     snprintf(rows[5],22,"REQ:%lu LOG:%u",(unsigned long)g_mission.request.id,g_mission.log_count);
