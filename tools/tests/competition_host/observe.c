@@ -83,14 +83,14 @@ static void scan_tests(void) {
     active=PI_TASK_QR;scan_poll(++now);assert(!qr_locked && !nav_id);
     qr_frame.text[14]='0';
     for(unsigned i=0;i<12;i++) {
-        now+=1499;scan_poll(now);assert(!nav_id);
+        now+=4999;scan_poll(now);assert(!nav_id);
         qr_frame.last_rx_tick=++now;scan_poll(now);
         assert(nav_id && !qr_locked && g_mission.state==M_RUNNING);
         assert(g_mission.request.x==(i%3==2?settings.points[CP_Q].x:settings.qr_search_x[i%3]));
         now+=2500;arrived=1;scan_poll(now);arrived=0;assert(!nav_id);
     }
     assert(now>30000 && qr_requests==1 && qr_moves==12 && !qr_completed);
-    now+=1499;scan_poll(now);assert(!nav_id);
+    now+=4999;scan_poll(now);assert(!nav_id);
     scan_poll(++now);assert(nav_id);
     qr_frame.text[14]='1';qr_frame.last_rx_tick=++now;scan_poll(now);
     assert(qr_locked && qr_moves==13 && !qr_completed && qr_stop && !nav_id);

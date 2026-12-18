@@ -535,7 +535,7 @@ void competition_init(uint32_t now) {
     if(competition_config_error()) fault(ME_CONFIG,competition_config_error(),now);
 }
 static uint32_t qr_stop;
-#define QR_SCAN_DWELL_MS 1500U /* Q 点和每个搜索端点的静止扫码时间 */
+#define QR_SCAN_DWELL_MS 5000U /* Q 点和每个搜索端点的静止扫码时间 */
 static void scan_poll(uint32_t now) {
     pi_qr_result_t qr;
     if(!qr_task_sent) {
