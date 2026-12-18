@@ -48,6 +48,7 @@ void pi_link_get_localization(pi_localization_t *l) {*l=frame;}
 void pi_link_get_control_target(pi_target_t *t) {*t=target;if(filter_wait)t->valid=0;}
 void pi_link_get_raw_target(pi_target_t *t) {*t=target;}
 static void field_pose(float *x,float *y) {*x=g_mission.request.x;*y=g_mission.request.y;}
+static int request_pi(int task);
 #include "observe_actual.inc"
 
 static uint8_t qr_task_sent,qr_step,qr_locked;
@@ -56,8 +57,9 @@ static char locked_code[16];
 static pi_qr_result_t qr_frame;
 static unsigned qr_requests,qr_moves,qr_completed;
 static int arrived;
-static unsigned camera_returns,delay_stop;
+static unsigned camera_returns,delay_stop,block_requests;
 static int request_pi(int task) {
+    if(task==PI_TASK_BLOCK) {block_requests++;pi_bound=0;expected_pi_task=task;return 1;}
     if(task==PI_TASK_QR) qr_requests++;
     else {assert(task==PI_TASK_STOP && qr_locked);camera_returns++;}
     if(task!=PI_TASK_STOP || !delay_stop) active=task;
@@ -160,6 +162,29 @@ static void raw_tests(void) {
     b=a;b.pose.y=-.005f;b.dy=-8;assert(!raw_moving(&a,&b,10));
     b=a;b.pose.yaw=1.5707963f;a.dx=100;b.dy=-100;assert(!raw_moving(&a,&b,10));
     g_mission.request=(mission_request_t){.id=9,.kind=MC_ARM,.action=PICK_RAW,.color=5,.item=1};
+    {
+        mission_request_t q=g_mission.request;
+        assert(raw_block_session(&q,10) && !block_requests);
+        need_align=1;active=PI_TASK_BLOCK;
+        assert(raw_block_session(&q,20) && block_requests==1 && !pi_bound);
+        assert(raw_block_session(&q,30) && block_requests==1);
+        pi_bound=1;publish_raw_view(&q);assert(!strcmp(raw_view.stage,"NO LOC"));
+        frame.received=1;publish_raw_view(&q);assert(!strcmp(raw_view.stage,"STALE LOC"));
+        assert(raw_block_session(&q,2000) && block_requests==1);
+        frame.valid=1;publish_raw_view(&q);assert(!strcmp(raw_view.stage,"EMPTY FRAME"));
+        assert(raw_block_session(&q,3499) && block_requests==1);
+        assert(raw_block_session(&q,3500) && block_requests==2 && !pi_bound);
+        pi_bound=1;frame.block_count=1;frame.blocks[0].color=q.color;
+        assert(raw_block_session(&q,5500) && block_requests==2);
+        frame.blocks[0].color=1;xy_started=1;
+        assert(raw_block_session(&q,7500) && block_requests==2);
+        xy_started=0;
+        assert(raw_block_session(&q,9000) && block_requests==3);
+        pi_bound=1;q.id++;
+        assert(raw_block_session(&q,9010) && block_requests==4);
+        frame=(pi_localization_t){0};pi_bound=1;raw_last=NULL;
+        puts("PASS raw BLOCK after lift, empty/colour rescan, no restart during motion, new item");
+    }
     expected_pi_task=PI_TASK_BLOCK;selector_set=need_align=1;xy_wait_at=10;
     raw_frame(100,0,40,0,1);raw_frame(450,0,40,0,1);assert(!xy_started);
     active=PI_TASK_BLOCK;

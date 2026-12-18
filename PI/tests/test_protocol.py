@@ -70,6 +70,16 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(len(payload), 76)
         self.assertEqual(Parser().feed(frame), [(7, 0, payload)])
 
+    def test_block_rescan_starts_new_tracking_revision(self):
+        tasks = SerialTasks()
+        cleared = []
+        for revision in (1, 2):
+            status = tasks.command(TaskCode.BLOCK, {TaskCode.BLOCK},
+                                   lambda: cleared.append(True), restart_block=True)
+            self.assertEqual(status, 0)
+            self.assertEqual(tasks.snapshot()[:2], (TaskCode.BLOCK, revision))
+            self.assertEqual(len(cleared), revision)
+
     def test_task_switch_clears_results_but_retry_keeps_confirmation(self):
         tasks = SerialTasks()
         allowed = {TaskCode.STOP, TaskCode.QR, TaskCode.BLOCK}

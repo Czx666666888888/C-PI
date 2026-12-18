@@ -138,7 +138,7 @@ static void startup_oled_test(void) {
     for(int i=0;i<8;i++) assert(strlen(rows[i])<=21);
     raw_view.last="FILTER";
     assert(competition_format_oled(rows) && strstr(rows[4],"LAST:FILTER"));
-    raw_view.seen=0;raw_view.match_ok=0;raw_view.stage="WAIT BLOCK";
+    raw_view.seen=0;raw_view.match_ok=0;raw_view.stage="EMPTY FRAME";
     assert(competition_format_oled(rows) && strstr(rows[3],"DX:-- DY:--"));
     g_mission.request.id++;assert(!competition_format_oled(rows));
     ast=A_IDLE;g_mission.request=(mission_request_t){0};

@@ -785,6 +785,29 @@ static struct {
     uint8_t active,driving,paused,resting;
 } raw_watch;
 static const char *raw_last;
+/* Start a new Pi tracker only at the observation height. A locked tracker
+ * can keep searching its previous crop after a block leaves the turntable. */
+static uint32_t raw_session_id,raw_search_at;
+static uint8_t raw_block_session(const mission_request_t *q,uint32_t now) {
+    static pi_localization_t loc;
+    if(!need_align || align_finished || xy_started || xy_stop || work_hold) {
+        raw_search_at=now;
+        return 1;
+    }
+    if(raw_session_id==q->id) {
+        if(!pi_bound || !task_active(PI_TASK_BLOCK)) {raw_search_at=now;return 1;}
+        pi_link_get_localization(&loc);
+        if(!loc.valid) {raw_search_at=now;return 1;}
+        for(uint8_t i=0;i<loc.block_count;i++) {
+            if(loc.blocks[i].color==q->color) {raw_search_at=now;return 1;}
+        }
+        if(now-raw_search_at<1500U) return 1;
+        raw_last="RESCAN";
+    }
+    if(!request_pi(PI_TASK_BLOCK)) return 0;
+    raw_session_id=q->id;raw_search_at=now;selector_set=0;
+    return 1;
+}
 
 static void raw_record_pose(void) {
     raw_pose_t *p;
@@ -1026,7 +1049,9 @@ static void publish_raw_view(const mission_request_t *q) {
         }
         if(align_finished==2U) v.stage="RETRY";
         else if(align_finished==1U) v.stage="READY";
-        else if(!v.seen) v.stage="WAIT BLOCK";
+        else if(!v.seen && !loc.received) v.stage="NO LOC";
+        else if(!v.seen && !loc.valid) v.stage="STALE LOC";
+        else if(!v.seen) v.stage=loc.block_count?"NO VALID COLOR":"EMPTY FRAME";
         else if(!v.match_ok && matches>1U) v.stage="DUP TARGET";
         else if(!v.match_ok && !matches) v.stage="WAIT COLOR";
         else if(!v.match_ok) v.stage="WAIT FRAME";
@@ -1100,7 +1125,7 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
         dispatched=1;nav_id=0;xy_started=0;
         waiting_for_raw=0;request_watch_at=now;
         if(q.kind==MC_ARM && q.action==PICK_RAW) {
-            raw_last=NULL;raw_count=0;memset(&raw_watch,0,sizeof(raw_watch));
+            raw_session_id=0;raw_last=NULL;raw_count=0;memset(&raw_watch,0,sizeof(raw_watch));
         }
         if(q.kind!=MC_ARM || q.action!=ALIGN_SLOT) selector_set=0;
         else {source_stable=0;xy_wait_at=now;} /* retain the OBS_SLOT identity */
@@ -1158,7 +1183,10 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
     }
     else {
         if(!action_window(&q)) {fault(ME_NAV,0x74008,now);return;}
-        if(q.action==PICK_RAW || q.action==PICK_C || q.action==ALIGN_SLOT) {
+        if(q.action==PICK_RAW) {
+            if(task_fault()) {fault(ME_LINK,0x7400A,now);return;}
+            if(need_align && !raw_block_session(&q,now)) {fault(ME_REQUEST,0x74009,now);return;}
+        } else if(q.action==PICK_C || q.action==ALIGN_SLOT) {
             uint8_t wanted=ring_action(&q)?PI_TASK_RING:PI_TASK_BLOCK;
             if(expected_pi_task!=wanted && !request_pi(wanted)) {fault(ME_REQUEST,0x74009,now);return;}
             if(task_fault()) {fault(ME_LINK,0x7400A,now);return;}
@@ -1167,8 +1195,8 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
             xy_started=0;reset_selector(&q);
             taskENTER_CRITICAL();align_released=0;align_finished=0;taskEXIT_CRITICAL();
         }
-        alignment_poll(now);
-        if(q.action==PICK_RAW && need_align) publish_raw_view(&q);
+        if(q.action!=PICK_RAW || raw_session_id==q.id) alignment_poll(now);
+        if(q.action==PICK_RAW && need_align && raw_session_id==q.id) publish_raw_view(&q);
         taskENTER_CRITICAL();r=arm_result;taskEXIT_CRITICAL();
         if(arm_received_id==q.id) g_mission.child_received=1;
         if(r.id==q.id && r.done) {
