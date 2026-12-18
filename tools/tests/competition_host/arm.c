@@ -162,21 +162,25 @@ int main(void) {
         assert(opens==1 && grip==settings.grip_open_deg && !enables && !n);
         while(task04_tick-grip_at+20<settings.grip_settle_ms) step();
         assert(!enables && !n && !lift_ref.valid);
-        step();assert(enables==1 && !n && !lift_ref.valid);
-        for(int i=0;i<10;i++) step();
-        assert(lift_ref.valid && !n && !arm_result.done);
+        step();assert(!enables && !n && !lift_ref.valid);
         reached=0;
         for(int i=0;i<15;i++) step();
-        assert(!arm_result.done && n==1);
+        assert(!arm_result.done && n==1 && !enables && !lift_ref.valid);
         reached=1;
-        for(int i=0;i<60 && !arm_result.done;i++) step();
+        for(int i=0;i<40 && ast!=A_HOME_ZERO;i++) {
+            step();assert(!enables && !lift_ref.valid);
+        }
+        assert(ast==A_HOME_ZERO && angle==210);
+        step();assert(enables==1 && !lift_ref.valid);
+        for(int i=0;i<9;i++) {step();assert(!arm_result.done && !lift_ref.valid);}
+        step();assert(arm_result.done && lift_ref.valid);
         assert(arm_result.mechanical && angle==210 && lift_ref.valid && !lift_moves);
         assert(enables==1 && opens==1 && !closes && grip==settings.grip_open_deg);
         assert(fabsf(lift_ref.zero+242.3f)<0.01f);
         if(starts[j]==30 || starts[j]==60) assert(n==2 && commands[0]==0 && commands[1]==210);
         else assert(n==1 && commands[0]==210);
     }
-    puts("PASS ARM_HOME open once, dwell, ID5 zero before rotation, 210 hold, 60 via 0, PWM failure");
+    puts("PASS ARM_HOME open once, dwell, 210 hold before ID5 zero, 60 via 0, PWM failure");
     for(int slot=0;slot<3;slot++) for(int take=0;take<2;take++) {
         n=0;arm_box.id++;arm_box.slot=slot;arm_box.color=1;arm_box.action=take?TAKE:STOW;
         for(int i=0;i<250 && ast!=A_BACK_WORK;i++) step();
@@ -259,7 +263,7 @@ int main(void) {
     puts("PASS Task06 STOW/TAKE A/B/C; decreasing returns -150/-180/-210 and idle hold (synthetic)");
     for(int j=0;j<3;j++) {
         char rows[8][22];
-        reads=opens=enables=n=0;angle=j==1?60:145;reached=0;
+        reads=opens=enables=n=0;angle=j==1?60:145;reached=(j==0);
         arm_box.id++;arm_box.action=ARM_HOME;arm_result=(mission_result_t){0};
         g_mission.state=M_RUNNING;competition_arm_init();
         for(int i=0;i<600 && !arm_result.done;i++) {
@@ -272,9 +276,9 @@ int main(void) {
         assert(ast==A_IDLE && arm_result.raw_error==0x81012 && opens==1);
         g_mission.state=M_FAILED;g_mission.raw_error=arm_result.raw_error;
         assert(competition_format_oled(rows) && strstr(rows[1],"00081012"));
-        assert(strstr(rows[0],j==0?"ID5 STOP":j==1?"GM TO 0":"GM TO 210"));
-        assert(strstr(rows[6],j?"MAX:42":"MAX:0"));
-        if(!j) assert(strstr(rows[3],"35") && !enables && !n);
+        assert(strstr(rows[0],j==0?"ID5 ZERO":j==1?"GM TO 0":"GM TO 210"));
+        assert(strstr(rows[6],"MAX:42"));
+        if(!j) assert(strstr(rows[3],"35") && !enables && n==1 && commands[0]==210);
         for(int k=0;k<8;k++) assert(strlen(rows[k])<=21);
     }
     puts("PASS latched 81012 OLED: ID5 speed, GM zero waypoint and GM 210");

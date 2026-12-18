@@ -1177,38 +1177,47 @@ int16_t competition_arm_poll(uint32_t now) {
        now-arm_started>=cfg()->raw_wait_ms+12U*cfg()->action_timeout_ms) {
         arm_finish(0x81012U,0);return 0;
     }
-    /* Start with an empty hand. No lift move or gimbal drive before zero. */
-    if(ast==A_HOME_OPEN) {
-        if(!was_entered) {
-            entered=1;home_mark=lift.pos;
-            if(!SG90_StartAtAngle(cfg()->grip_open_deg)) arm_finish(0x81017,0);
-            return 0;
-        }
-        if(fabsf(lift.pos-home_mark)>2.0f) {arm_finish(0x81016,0);return 0;}
-        if(now-phase_started<cfg()->grip_settle_ms || fabsf(lift.rpm)>2.0f ||
-           (int32_t)(lift.pos_tick-phase_started)<=0 || (int32_t)(lift.vel_tick-phase_started)<=0)
-            return 0;
-        vTaskSuspendAll();X_V2_En_Control(5U,true,false);(void)xTaskResumeAll();
-        initialized=1;
-        id6_relative_begin(&lift_ref,lift.pos,HAL_GetTick());
-        phase(A_HOME_ZERO,now);
+    /* The marked height must remain unchanged through the empty-hand turn.
+     * home_mark is only a drift guard, not the ID5 software origin. */
+    if(ast==A_HOME_OPEN && !was_entered) {
+        entered=1;home_mark=lift.pos;
+        if(!SG90_StartAtAngle(cfg()->grip_open_deg)) arm_finish(0x81017,0);
         return 0;
     }
-    if(aq.action==ARM_HOME) {
-        int status=id6_relative_step(&lift_ref,lift.pos,lift.rpm,lift.pos_tick,lift.vel_tick);
-        if(status<0 || (status>0 && (fabsf(id6_relative_deg(&lift_ref,lift.pos))>2.0f ||
-                                     fabsf(lift.rpm)>2.0f))) {
-            arm_finish(0x81016,0);return 0;
+    if(aq.action==ARM_HOME && fabsf(lift.pos-home_mark)>2.0f) {
+        arm_finish(0x81016,0);return 0;
+    }
+    if(ast==A_HOME_OPEN) {
+        float deg=(float)gm.rotor_angle*360.0f/8192.0f;
+        if(now-phase_started<cfg()->grip_settle_ms) return 0;
+        /* Preserve the decreasing B/C return via zero at boot too. */
+        phase(deg>2.0f && deg<=competition_car_path(2U).slot_deg+2.0f?
+              A_OUT_ZERO:A_ROTATE,now);
+        return 0;
+    }
+    if(ast==A_HOME_ZERO) {
+        int status;
+        /* Keep the same 210 degree PID target and output on every tick,
+         * including the ID5 enable, observation and handoff ticks. */
+        voltage=gimbal_update(gm.rotor_angle,gm.rotor_speed);
+        home_cmd=voltage;
+        if(!settled(gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed),now))
+            return voltage;
+        if(!initialized) {
+            if(fabsf(lift.rpm)>2.0f || (int32_t)(lift.pos_tick-phase_started)<=0 ||
+               (int32_t)(lift.vel_tick-phase_started)<=0) return voltage;
+            vTaskSuspendAll();X_V2_En_Control(5U,true,false);(void)xTaskResumeAll();
+            initialized=1;
+            id6_relative_begin(&lift_ref,lift.pos,HAL_GetTick());
+            return voltage;
         }
-        if(ast==A_HOME_ZERO) {
-            if(status>0) {
-                /* Preserve the decreasing B/C return via zero at boot too. */
-                float deg=(float)gm.rotor_angle*360.0f/8192.0f;
-                phase(deg>2.0f && deg<=competition_car_path(2U).slot_deg+2.0f?
-                      A_OUT_ZERO:A_ROTATE,now);
-            }
-            return 0;
+        status=id6_relative_step(&lift_ref,lift.pos,lift.rpm,lift.pos_tick,lift.vel_tick);
+        if(status<0) {arm_finish(0x81016,0);return 0;}
+        if(status>0) {
+            home_view.stage=0;
+            arm_finish(0,0);
         }
+        return voltage;
     }
     /* Only before the close command. A moving camera cannot provide a
      * calibrated lift parallax model. Veto loss, colour changes and offsets
@@ -1301,8 +1310,9 @@ int16_t competition_arm_poll(uint32_t now) {
     }
     else if(ast==A_ROTATE && settled(gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed),now)) {
         if(aq.action==ARM_HOME) {
-            home_view.stage=0;
-            arm_finish(0,0); /* already opened, zeroed and settled at 210 */
+            /* Carry the completed 210 degree settling interval into ZERO. */
+            phase(A_HOME_ZERO,now);
+            settling=1;
         }
         else if(aq.action==ARM_VIEW) arm_finish(0,1);
         else if(aq.action==PICK_RAW || aq.action==PICK_C || aq.action==ALIGN_SLOT) {
@@ -1325,7 +1335,7 @@ uint8_t competition_format_oled(char rows[8][22]) {
         home_view_t v;
         const char *stage;
         taskENTER_CRITICAL();v=home_view;taskEXIT_CRITICAL();
-        stage=v.stage==A_HOME_OPEN?"OPEN / ID5 STOP":v.stage==A_HOME_ZERO?"ID5 ZERO":
+        stage=v.stage==A_HOME_OPEN?"OPEN":v.stage==A_HOME_ZERO?"ID5 ZERO":
               v.stage==A_OUT_ZERO?"GM TO 0":"GM TO 210";
         snprintf(rows[0],22,"HOME %s",stage);
         if(g_mission.state==M_FAILED) snprintf(rows[1],22,"ERR:8 RAW:00081012");
