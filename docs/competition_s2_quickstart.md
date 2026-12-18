@@ -50,11 +50,16 @@ python3 main.py --mode combined --config config/default.json
 |---|---|
 | WAIT PI / WAIT BLOCK | 等待物料任务切换或有效物料帧 |
 | WAIT COLOR / NEAR / LOCK | 近侧颜色不符，或距离、唯一性、连续性未通过 |
-| FILTER / OPS / ARMING XY | 等待滤波、定位或机构就绪 |
+| FILTER / WAIT POSE | 正在收集滤波样本，或等本轮新目标与 OPS 位姿匹配 |
+| ARMING XY / WAIT GM HOLD | 等待 XY 启动条件，或等待 GM6020 到位并保持 |
 | ALIGN XY / CHECK MOTION | 底盘微调，间歇停车排查转盘运动 |
 | STOP XY / OPS HOLD | 等待视觉停车确认及定位锁定 |
 | STABILITY | 对齐后新帧累计 300 ms，偏差任一轴漂移超过 3 像素会重新计时 |
 | RETRY / READY | 重新获取同色目标，或已满足下降条件 |
+
+NEAR 旁的 LAST 保留本次抓取最近一次跟踪异常。LOCK 表示已锁目标失配，FRAME 表示原始目标无效或过期，FILTER 表示启动中滤波目标失效，POSE 表示没有相差 40 ms 以内的 OPS 样本，TIME 表示估算采集时间倒退，MOVE 表示运动检查未通过，LINK 表示 XY 返回原因码 8。LAST 不代表当前仍有故障。
+
+原料区等待滤波时保留新样本。底盘尚未启动时若失锁，取消待启动请求并保持机械臂，重新选料。运动中失锁仍停车并等待释放，禁止按旧坐标续跑。实机 UNVERIFIED。
 
 按 KEY 后，OLED 固定显示 S2 CHECK。CHASSIS 为底盘初始化，OPS9 为有效定位，PI UART 为心跳，ID5 POS/RPM 分别为位置和速度反馈，右侧毫秒数为距上次有效回包的时间（达到 100 ms 即失效）。比赛时 Task06 每 10 ms 交替查询一项，GM6020 为编码器反馈，ARM 为 Task06 汇总就绪状态。WAIT 表示等待，OK 表示就绪，LOST 表示曾经就绪后失效。预检持续刷新，超过 10 秒也不会锁死。**按 KEY 后设备即使延迟上线也会自动启动，请保持场地净空，检修前断电。**全部 OK 时还需连续稳定 200 ms 且 OPS 新增两帧（F2/2）。预检通过后记录当前 OPS 位置和航向作为本轮零点，自动继续比赛。转场时反馈有效且心跳在线，允许偶发一次 Pi 接收错误或 CAN 发送丢帧，200 ms 内再次出错会停车。机构动作期间仍严格检查。
 

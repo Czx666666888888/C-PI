@@ -165,8 +165,10 @@ int main(int argc,char **argv) {
   auto_blocks(120,-32,5,-32); /* nearest to gripper, second in frame */
   auto_blocks(-31,120,5,-31);
   auto_blocks(20,0,0,999);    /* jump */
+  assert(pi_link_raw_lock_lost());
   auto_blocks(-31,0,0,999);   /* old request stays invalid */
   pi_link_select_block(&s);auto_blocks(-31,0,0,-31);
+  assert(!pi_link_raw_lock_lost());
   { pi_target_t newest,filtered;
     tick+=60;hb();visual(-23,-20,5,0);
     pi_link_get_raw_target(&newest);pi_link_get_control_target(&filtered);

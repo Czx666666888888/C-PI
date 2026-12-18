@@ -124,6 +124,7 @@ void pi_link_configure_filter(const pi_filter_config_t *config);
 void pi_link_get_control_target(pi_target_t *target);
 /* Newest selected RAW measurement, veto only. Never use it for drive commands. */
 void pi_link_get_raw_target(pi_target_t *target);
+uint8_t pi_link_raw_lock_lost(void);
 /* Gripper in raw LOCALIZATION coordinates. */
 #define PI_GRIP_DX (290 - 320)
 #define PI_GRIP_DY (240 - 260)

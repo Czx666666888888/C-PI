@@ -24,7 +24,11 @@ static int16_t stable_dx,stable_dy;
 static uint8_t need_align,align_finished,expected_pi_task,xy_started,source_stable;
 static unsigned submissions,cancels;
 static uint32_t raw_generation;
-static void reset_selector(const mission_request_t *q) {(void)q;assert(0);}
+static unsigned resets,lost,filter_wait;
+uint8_t pi_link_raw_lock_lost(void) {return lost;}
+static void reset_selector(const mission_request_t *q) {
+    assert(q->action==PICK_RAW && !xy_started && lost);lost=0;resets++;
+}
 uint32_t ops_nav_hold_at(float x,float y,float yaw) {
     assert(x==g_ops_pose.x_m && y==g_ops_pose.y_m && yaw==g_ops_pose.yaw_deg);
     submissions++;return ++g_ops_goal.request_id;
@@ -42,7 +46,7 @@ static int task_fault(void) {return 0;}
 static int task_active(int t) {return active==t;}
 static void fault(mission_error_t e,uint32_t raw,uint32_t now) {mission_fail(&g_mission,e,raw,now);}
 void pi_link_get_localization(pi_localization_t *l) {*l=frame;}
-void pi_link_get_control_target(pi_target_t *t) {*t=target;}
+void pi_link_get_control_target(pi_target_t *t) {*t=target;if(filter_wait)t->valid=0;}
 void pi_link_get_raw_target(pi_target_t *t) {*t=target;}
 static void field_pose(float *x,float *y) {*x=g_mission.request.x;*y=g_mission.request.y;}
 #include "observe_actual.inc"
@@ -178,6 +182,21 @@ static void raw_tests(void) {
     raw_frame(2650,.008f,5,0,5);assert(align_finished==1 && work_hold==8);
     align_finished=0;raw_frame(2700,.008f,18,0,5);
     assert(!work_hold && align_finished==2 && g_ops_goal.request_id==9);
+    xy_started=align_finished=0;filter_wait=1;
+    raw_frame(3000,0,-33,-8,5);publish_raw_view(&g_mission.request);
+    assert(!xy_started && !resets && raw_view.near_ok && !strcmp(raw_view.stage,"FILTER"));
+    filter_wait=0;raw_frame(3050,0,-33,-8,5);assert(xy_started);
+    g_visual_xy.state=VISUAL_XY_WAIT_LINK;
+    lost=1;target.valid=0;alignment_poll(3060);alignment_poll(3070);
+    assert(!xy_started && !align_finished && resets==1 && !strcmp(raw_last,"LOCK"));
+    raw_frame(3100,0,-33,-7,5);assert(xy_started);
+    g_visual_xy.state=VISUAL_XY_WAIT_HOLD;publish_raw_view(&g_mission.request);
+    assert(!strcmp(raw_view.stage,"WAIT GM HOLD") && !strcmp(raw_view.last,"LOCK"));
+    filter_wait=1;raw_frame(3150,0,-33,-8,5);
+    assert(!xy_started && !align_finished && resets==1 && !strcmp(raw_last,"FILTER"));
+    filter_wait=0;raw_frame(3200,0,-33,-8,5);assert(xy_started);
+    g_visual_xy.state=VISUAL_XY_RUNNING;lost=1;target.valid=0;alignment_poll(3210);
+    assert(align_finished==2 && resets==1);lost=0;
     submissions=0;g_visual_xy.state=VISUAL_XY_OFF;
     xy_started=need_align=align_finished=source_stable=0;xy_wait_at=0;
     memset(&target,0,sizeof(target));memset(&g_mission,0,sizeof(g_mission));

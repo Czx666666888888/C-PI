@@ -617,6 +617,13 @@ void pi_link_get_raw_target(pi_target_t *target) {
        !fresh(target,HAL_GetTick(),CPI_PI_LOC_CONTROL_TIMEOUT_MS)) target->valid=0;
 }
 static uint8_t competition_locked, competition_lost;
+uint8_t pi_link_raw_lock_lost(void) {
+    uint8_t lost;
+    taskENTER_CRITICAL();
+    lost=(uint8_t)(competition_selection.enabled==PI_SELECT_RAW && competition_lost);
+    taskEXIT_CRITICAL();
+    return lost;
+}
 static int16_t competition_dx, competition_dy;
 static uint8_t ring_slot,ring_empty;
 static uint16_t ring_radius;

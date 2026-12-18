@@ -40,7 +40,7 @@ typedef struct {
     uint16_t stable_ms;
     int16_t dx,dy;
     uint8_t want,seen,near_ok;
-    const char *stage;
+    const char *stage,*last;
 } raw_view_t;
 static volatile raw_view_t raw_view;
 static volatile mission_request_t arm_box;
@@ -762,6 +762,7 @@ static struct {
     uint32_t last,drive_since,pause_at;
     uint8_t active,driving,paused,resting;
 } raw_watch;
+static const char *raw_last;
 
 static void raw_record_pose(void) {
     raw_pose_t *p;
@@ -809,11 +810,11 @@ static uint8_t raw_track(const pi_target_t *t,uint32_t now) {
         }
     } else raw_watch.driving=0;
     if(raw_watch.active && capture==raw_watch.last) return 1;
-    if(raw_watch.active && (int32_t)(capture-raw_watch.last)<0) return 0;
-    if(!raw_point(t,&p)) return 0;
+    if(raw_watch.active && (int32_t)(capture-raw_watch.last)<0) {raw_last="TIME";return 0;}
+    if(!raw_point(t,&p)) {raw_last="POSE";return 0;}
     /* Veto a departing block during XY, without requiring a stationary
      * 3 px lock until the base has aligned and returned to OPS hold. */
-    if(raw_watch.active && raw_moving(&raw_watch.anchor,&p,NAV_VISUAL_LIMIT_PX)) return 0;
+    if(raw_watch.active && raw_moving(&raw_watch.anchor,&p,NAV_VISUAL_LIMIT_PX)) {raw_last="MOVE";return 0;}
     if(!raw_watch.active || (p.at-raw_watch.anchor.at>=160U &&
        hypotf(p.pose.x-raw_watch.anchor.pose.x,p.pose.y-raw_watch.anchor.pose.y)>=.001f))
         raw_watch.anchor=p;
@@ -823,7 +824,7 @@ static uint8_t raw_track(const pi_target_t *t,uint32_t now) {
         if(!raw_watch.resting || hypotf(p.pose.x-r->pose.x,p.pose.y-r->pose.y)>=.001f ||
            fabsf(remainderf(p.pose.yaw-r->pose.yaw,6.2831853f))>.0035f) {
             *r=p;raw_watch.resting=1;
-        } else if(raw_moving(r,&p,NAV_VISUAL_LIMIT_PX)) return 0;
+        } else if(raw_moving(r,&p,NAV_VISUAL_LIMIT_PX)) {raw_last="MOVE";return 0;}
         else if(capture-r->at>=100U) {
             raw_watch.paused=raw_watch.driving=0;raw_watch.anchor=p;
         }
@@ -834,6 +835,18 @@ static void raw_retry(void) {
     if(work_hold) {(void)ops_nav_stop();work_hold=0;}
     else if(!xy_stop) visual_xy_runtime_cancel();
     xy_stop=0;raw_watch.paused=0;source_stable=0;align_finished=2;
+}
+/* Before the first drive request, cancel XY without dropping the arm's
+ * existing hold. Once driving, always use the full stop/release path. */
+static void raw_interrupted(const mission_request_t *q,uint8_t lost) {
+    source_stable=0;
+    if(xy_started) {
+        if(xy_stop || work_hold || (g_visual_xy.state!=VISUAL_XY_WAIT_LINK &&
+           g_visual_xy.state!=VISUAL_XY_WAIT_HOLD)) {raw_retry();return;}
+        visual_xy_runtime_cancel();
+        xy_started=0;
+    }
+    if(lost) reset_selector(q);
 }
 static void alignment_poll(uint32_t now) {
     pi_target_t target;const mission_request_t *q=&g_mission.request;
@@ -846,12 +859,12 @@ static void alignment_poll(uint32_t now) {
         pi_link_get_raw_target(&latest);
         if(!latest.valid || latest.task!=PI_TASK_BLOCK || latest.task_generation!=expected_generation ||
            latest.color!=q->color || (int32_t)(latest.last_rx_tick-latest.age_ms-xy_wait_at)<=0) {
-            source_stable=0;
-            if(xy_started) raw_retry();
-            else if(now-xy_wait_at>1000U) reset_selector(q);
+            uint8_t lost=pi_link_raw_lock_lost();
+            if(lost || xy_started) raw_last=lost?"LOCK":"FRAME";
+            raw_interrupted(q,lost);
             return;
         }
-        if(xy_started && !raw_track(&latest,now)) {raw_retry();return;}
+        if(xy_started && !raw_track(&latest,now)) {raw_interrupted(q,0);return;}
     }
     /* The XY runtime submits STOP. Wait for that exact stop before enabling
      * OPS position hold. Keep this hold through the matching transfer pair. */
@@ -902,9 +915,8 @@ static void alignment_poll(uint32_t now) {
            target.color!=(ring_action(q)?0:q->color) ||
            (int32_t)(target.last_rx_tick-target.age_ms-xy_wait_at)<=0) {
             source_stable=0;
-            /* No target in a new raw visit means WAIT, never skip that colour.
-             * A failed lock can be retired and reacquired while still ungrasped. */
-            if(now-xy_wait_at>1000U) reset_selector(q);
+            /* Do not erase fresh raw samples while consensus is building. */
+            if(!raw && now-xy_wait_at>1000U) reset_selector(q);
             return;
         }
         if(q->action==ALIGN_SLOT) {
@@ -933,8 +945,9 @@ static void alignment_poll(uint32_t now) {
         xy_started=1;return;
     }
     /* A lock can also disappear during the XY pose-ready dwell. */
-    if(g_visual_xy.state==VISUAL_XY_WAIT_LINK) {
+    if(g_visual_xy.state==VISUAL_XY_WAIT_LINK || (raw && g_visual_xy.state==VISUAL_XY_WAIT_HOLD)) {
         pi_link_get_control_target(&target);
+        if(raw && !target.valid) {raw_last="FILTER";raw_interrupted(q,pi_link_raw_lock_lost());return;}
         if(!target.valid) {visual_xy_runtime_cancel();align_finished=2;return;}
     }
     visual_xy_test_poll(now,1);
@@ -946,6 +959,7 @@ static void alignment_poll(uint32_t now) {
         /* Only before contact may we reacquire this same target.
          * All link/OPS/actuator failures are latched by the global gates. */
         if(g_visual_xy.reason==8U && pi_link_heartbeat_online() && g_ops_pose.valid) {
+            if(raw) raw_last="LINK";
             visual_xy_runtime_cancel();align_finished=2;return;
         }
         fault(ME_TARGET,0x73000U+g_visual_xy.reason,now);
@@ -958,7 +972,7 @@ static void publish_raw_view(const mission_request_t *q) {
     raw_view_t v={0};
     pi_target_t selected;
     uint32_t best=UINT32_MAX;
-    v.request=q->id;v.want=q->color;
+    v.request=q->id;v.want=q->color;v.last=raw_last;
     if(pi_bound && expected_pi_task==PI_TASK_BLOCK && task_active(PI_TASK_BLOCK)) {
         pi_link_get_localization(&loc);
         for(uint8_t i=0;loc.valid && i<loc.block_count;i++) {
@@ -979,7 +993,10 @@ static void publish_raw_view(const mission_request_t *q) {
         else if(!v.seen) v.stage="WAIT BLOCK";
         else if(v.seen!=v.want) v.stage="WAIT COLOR";
         else if(!v.near_ok) v.stage="NEAR / LOCK";
-        else if(!xy_started) v.stage="FILTER / OPS";
+        else if(!xy_started) {
+            pi_link_get_control_target(&selected);
+            v.stage=selected.valid?"WAIT POSE":"FILTER";
+        }
         else if(xy_stop) v.stage="STOP XY";
         else if(work_hold) {
             v.stage=source_stable?"STABILITY":"OPS HOLD";
@@ -988,6 +1005,7 @@ static void publish_raw_view(const mission_request_t *q) {
                 v.stable_ms=(uint16_t)(ms>300U?300U:ms);
             }
         } else if(raw_watch.paused) v.stage="CHECK MOTION";
+        else if(g_visual_xy.state==VISUAL_XY_WAIT_HOLD) v.stage="WAIT GM HOLD";
         else v.stage=g_visual_xy.state==VISUAL_XY_RUNNING?"ALIGN XY":"ARMING XY";
     } else v.stage="WAIT PI";
     taskENTER_CRITICAL();raw_view=v;taskEXIT_CRITICAL();
@@ -1045,7 +1063,7 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
         dispatched=1;nav_id=0;xy_started=0;
         waiting_for_raw=0;request_watch_at=now;
         if(q.kind==MC_ARM && q.action==PICK_RAW) {
-            raw_count=0;memset(&raw_watch,0,sizeof(raw_watch));
+            raw_last=NULL;raw_count=0;memset(&raw_watch,0,sizeof(raw_watch));
         }
         if(q.kind!=MC_ARM || q.action!=ALIGN_SLOT) selector_set=0;
         else {source_stable=0;xy_wait_at=now;} /* retain the OBS_SLOT identity */
@@ -1526,7 +1544,7 @@ uint8_t competition_format_oled(char rows[8][22]) {
             snprintf(rows[2],22,"SEEN: %s",colors[v.seen<=6?v.seen:0]);
             if(v.seen) snprintf(rows[3],22,"DX:%d DY:%d",(int)v.dx,(int)v.dy);
             else snprintf(rows[3],22,"DX:-- DY:--");
-            snprintf(rows[4],22,"NEAR: %s",v.near_ok?"YES":v.seen?"NO":"--");
+            snprintf(rows[4],22,"NEAR:%s LAST:%s",v.near_ok?"YES":v.seen?"NO":"--",v.last?v.last:"--");
             snprintf(rows[5],22,"XY: %s",v.stage);
             snprintf(rows[6],22,"STABLE: %u/300ms",(unsigned)v.stable_ms);
             snprintf(rows[7],22,"B:%u ITEM:%u ERR:0",g_mission.batch+1U,g_mission.item+1U);
