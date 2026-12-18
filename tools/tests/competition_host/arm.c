@@ -272,11 +272,14 @@ int main(void) {
                 .vel_tick=test_clock,.pos=raw_lift,.rpm=j?0:3.5f};
             competition_arm_poll(test_clock);
             assert(competition_format_oled(rows));
+            if(strstr(rows[0],"HOME OPEN")) assert(strstr(rows[5]," -> --"));
+            if(j && n && !arm_result.done) angle=90; /* Stalled feedback differs from the goal. */
         }
         assert(ast==A_IDLE && arm_result.raw_error==0x81012 && opens==1);
         g_mission.state=M_FAILED;g_mission.raw_error=arm_result.raw_error;
         assert(competition_format_oled(rows) && strstr(rows[1],"00081012"));
         assert(strstr(rows[0],j==0?"ID5 ZERO":j==1?"GM TO 0":"GM TO 210"));
+        assert(strstr(rows[5],j==0?"GM 210.0 -> 210.0":j==1?"GM 90.0 -> 0.0":"GM 90.0 -> 210.0"));
         assert(strstr(rows[6],"MAX:42"));
         if(!j) assert(strstr(rows[3],"35") && !enables && n==1 && commands[0]==210);
         for(int k=0;k<8;k++) assert(strlen(rows[k])<=21);

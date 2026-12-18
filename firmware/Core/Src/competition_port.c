@@ -1021,7 +1021,7 @@ static arm_state_t ast;
 typedef struct {
     uint32_t elapsed;
     int16_t rpm,cmd;
-    uint16_t angle10,start10,peak;
+    uint16_t angle10,peak;
     int lift_rpm10;
     uint8_t stage,zero;
 } home_view_t;
@@ -1033,9 +1033,9 @@ static void home_sample(uint32_t elapsed,const moto_info_t *gm,float rpm,uint8_t
     v.angle10=(uint16_t)(((uint32_t)gm->rotor_angle*3600U+4096U)/8192U);
     v.rpm=gm->rotor_speed;v.lift_rpm10=(int)roundf(rpm*10.0f);
     if(home_view.stage!=v.stage) {
-        v.start10=v.angle10;v.peak=0;home_cmd=0;
+        v.peak=0;home_cmd=0;
     } else {
-        v.start10=home_view.start10;v.peak=home_view.peak;
+        v.peak=home_view.peak;
     }
     v.cmd=home_cmd;
     if(abs(v.cmd)>v.peak) v.peak=(uint16_t)abs(v.cmd);
@@ -1343,7 +1343,12 @@ uint8_t competition_format_oled(char rows[8][22]) {
         snprintf(rows[2],22,"STEP:%u %lums",(unsigned)v.stage,(unsigned long)v.elapsed);
         snprintf(rows[3],22,"ID5 RPMx10:%d",v.lift_rpm10);
         snprintf(rows[4],22,"ZERO:%u GM RPM:%d",(unsigned)v.zero,(int)v.rpm);
-        snprintf(rows[5],22,"GM %u.%u -> %u.%u",v.start10/10U,v.start10%10U,v.angle10/10U,v.angle10%10U);
+        if(v.stage==A_HOME_OPEN) {
+            snprintf(rows[5],22,"GM %u.%u -> --",v.angle10/10U,v.angle10%10U);
+        } else {
+            unsigned target10=v.stage==A_OUT_ZERO?0U:(unsigned)(COMP_WORK_DEG*10.0f+0.5f);
+            snprintf(rows[5],22,"GM %u.%u -> %u.%u",v.angle10/10U,v.angle10%10U,target10/10U,target10%10U);
+        }
         snprintf(rows[6],22,"CMD:%d MAX:%u",(int)v.cmd,(unsigned)v.peak);
         snprintf(rows[7],22,"%s",g_mission.state==M_FAILED?"FAULT LATCHED RESET":"WAIT HOME");
         return 1;
