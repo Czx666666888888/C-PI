@@ -63,10 +63,10 @@ static void arm(mission_t *m,uint8_t b,uint8_t i,uint8_t p,uint8_t a,uint8_t s,u
     add(m,MC_ARM,a,s,c,b,i,p,0,0,0);
 }
 static uint8_t different_yaw(float a,float b) {return (uint8_t)(fabsf(remainderf(a-b,360.0f))>.01f);}
-static void turn(mission_t *m,uint8_t b,uint8_t p,float yaw) {
-    competition_point_t j=g_competition_config.points[CP_J];
+static void turn_at(mission_t *m,uint8_t b,uint8_t p,uint8_t point,float yaw) {
+    competition_point_t pivot=g_competition_config.points[point];
     if(!different_yaw(m->build_yaw,yaw)) return;
-    m->build_yaw=yaw;add(m,MC_TURN,0,CP_J,0,b,0,p,j.x,j.y,1);
+    m->build_yaw=yaw;add(m,MC_TURN,0,point,0,b,0,p,pivot.x,pivot.y,1);
 }
 /* Observe only after the empty arm has reached the shared carry height. */
 static void observe(mission_t *m,uint8_t batch,uint8_t item,uint8_t phase,
@@ -80,11 +80,9 @@ static void observe(mission_t *m,uint8_t batch,uint8_t item,uint8_t phase,
 static void build_batches(mission_t *m) {
     uint8_t b,i,c,s;
     arm(m,0,0,P_SCAN,ARM_STOW,0,0);
-    /* Q -> J -> R. Keep the approach axis-aligned if R is retaught off the centreline. */
-    nav(m,0,0,P_RAW,CP_J,1);
-    turn(m,0,P_RAW,g_competition_config.raw_yaw_deg);
-    if(fabsf(g_competition_config.points[CP_R].y-g_competition_config.points[CP_J].y)>.0001f)
-        nav(m,0,0,P_RAW,CP_RLINE,1);
+    /* First approach only: continue along the scan lane, turn at K, then enter R. */
+    nav(m,0,0,P_RAW,CP_K,1);
+    turn_at(m,0,P_RAW,CP_K,g_competition_config.raw_yaw_deg);
     nav(m,0,0,P_RAW,CP_R,1);
     for(b=0;b<2U;b++) {
         for(i=0;i<3U;i++) {
@@ -92,7 +90,7 @@ static void build_batches(mission_t *m) {
         }
         arm(m,b,2,P_RAW,ARM_STOW,0,0);
         nav(m,b,0,P_C_PLACE,CP_RLINE,0);nav(m,b,0,P_C_PLACE,CP_J,1);
-        turn(m,b,P_C_PLACE,g_competition_config.c_yaw_deg);nav(m,b,0,P_C_PLACE,CP_W,1);
+        turn_at(m,b,P_C_PLACE,CP_J,g_competition_config.c_yaw_deg);nav(m,b,0,P_C_PLACE,CP_W,1);
         observe(m,b,0,P_C_PLACE,OBS_ROW,1,0);
         for(i=0;i<3U;i++) {
             c=m->colors[b][i];s=m->cslots[b][i];
@@ -109,7 +107,7 @@ static void build_batches(mission_t *m) {
             arm(m,b,i,P_C_PICK,ARM_STOW,0,0);nav(m,b,i,P_C_PICK,CP_W,0);
         }
         if(different_yaw(m->build_yaw,g_competition_config.t_yaw_deg)) {
-            nav(m,b,0,P_T_PLACE,CP_J,1);turn(m,b,P_T_PLACE,g_competition_config.t_yaw_deg);nav(m,b,0,P_T_PLACE,CP_W,1);
+            nav(m,b,0,P_T_PLACE,CP_J,1);turn_at(m,b,P_T_PLACE,CP_J,g_competition_config.t_yaw_deg);nav(m,b,0,P_T_PLACE,CP_W,1);
         }
         nav(m,b,0,P_T_PLACE,CP_WN,1);nav(m,b,0,P_T_PLACE,CP_N,1);
         observe(m,b,0,P_T_PLACE,OBS_ROW,1,0);
@@ -124,7 +122,7 @@ static void build_batches(mission_t *m) {
             arm(m,b,i,P_T_PLACE,ARM_STOW,0,0);nav(m,b,i,P_T_PLACE,CP_N,0);
         }
         nav(m,b,0,b?P_HOME:P_RAW,CP_J,1); /* N -> J */
-        turn(m,b,b?P_HOME:P_RAW,b?g_competition_config.chassis_yaw_deg:g_competition_config.raw_yaw_deg);
+        turn_at(m,b,b?P_HOME:P_RAW,CP_J,b?g_competition_config.chassis_yaw_deg:g_competition_config.raw_yaw_deg);
         if(!b) { nav(m,1,0,P_RAW,CP_RLINE,1);nav(m,1,0,P_RAW,CP_R,0); } /* J -> R; no refill fiction */
     }
     nav(m,1,2,P_HOME,CP_Q,1); /* J -> Q, no QR request */

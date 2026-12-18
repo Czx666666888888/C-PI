@@ -62,7 +62,8 @@ static void whole(const char *code) {
         if(q.kind==MC_NAV) {
             if(q.phase==P_RAW && raw==0) {
                 assert(first_approach<2U);
-                assert(q.slot==(first_approach==0U?CP_J:CP_R));
+                assert(q.slot==(first_approach==0U?CP_K:CP_R));
+                if(!first_approach) assert(qr==1 && q.yaw_deg==cfg()->chassis_yaw_deg);
                 if(first_approach==1U) assert(q.yaw_deg==cfg()->raw_yaw_deg);
                 first_approach++;
             }
@@ -76,7 +77,19 @@ static void whole(const char *code) {
         }
         if(q.kind==MC_TURN) {
             assert(m.arm_stowed && !m.hand.color);
-            assert(fabsf(x+1.05f)<.0001f && fabsf(y-1.05f)<.0001f);
+            assert(q.slot==(turns?CP_J:CP_K));
+            assert(turn_window(&q,m.picks,x,y) && !turn_window(&q,m.picks,x+.011f,y));
+            assert(fabsf(x-q.x)<.0001f && fabsf(y-q.y)<.0001f);
+            if(!turns) {
+                float initial=g_ops_pose.yaw_deg;
+                unsigned outside=0;
+                for(unsigned deg=0;deg<=90;deg++) {
+                    g_ops_pose.yaw_deg=initial+deg;
+                    if(!vehicle_legal()) outside++;
+                }
+                g_ops_pose.yaw_deg=initial;
+                if(outside) printf("WARNING K turn: %u of 91 sampled headings outside configured road margin\n",outside);
+            }
             assert(turns<sizeof(turn_yaw)/sizeof(turn_yaw[0]) && q.yaw_deg==turn_yaw[turns]);
             yaw=q.yaw_deg;turns++;
             g_ops_pose.yaw_deg+=remainderf(yaw-field_heading(),360.f);
@@ -123,7 +136,7 @@ static void whole(const char *code) {
     assert(m.log_count<MISSION_LOG_SIZE);
     for(unsigned i=0;i<m.log_count;i++) assert(!m.log[i].material);
     assert(yaw==0 && turns==(g_competition_config.raw_yaw_deg==0?0U:7U));
-    printf("whole %s: %u requests, %u legs, %u J turns, P12/D12 PASS\n",code,m.length,navs,turns);
+    printf("whole %s: %u requests, %u legs, %u turns, P12/D12 PASS\n",code,m.length,navs,turns);
 }
 static mission_request_t advance_to(uint8_t action,uint8_t batch) {
     for(unsigned n=0;n<224;n++) {mission_request_t q=next();if(q.kind==MC_ARM && q.action==action && q.batch==batch)return q;complete(q,"156+123+516+231");}

@@ -507,6 +507,12 @@ static uint8_t vehicle_legal(void) {
 static uint8_t road_limit_exceeded(void) {
     return (uint8_t)(cfg()->enforce_road && !vehicle_legal());
 }
+static uint8_t turn_window(const mission_request_t *q,uint8_t picks,float x,float y) {
+    /* The return to raw still carries batch 0 at J. Only the initial trip has no picks. */
+    uint8_t pivot=(q->phase==P_RAW && q->batch==0U && !picks)?CP_K:CP_J;
+    return q->slot==pivot && fabsf(x-cfg()->points[pivot].x)<=.01f &&
+           fabsf(y-cfg()->points[pivot].y)<=.01f;
+}
 static uint8_t action_window(const mission_request_t *q) {
     competition_point_t p;float x,y;uint8_t point;
     if(q->action==ARM_HOME || q->action==ARM_STOW) return 1;
@@ -1048,7 +1054,7 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
             float x,y;field_pose(&x,&y);
             if(fabsf(x-q.x)>.02f && fabsf(y-q.y)>.02f) {fault(ME_CONFIG,0x74005,now);return;}
             if(q.kind==MC_TURN) {
-                if(fabsf(x-cfg()->points[CP_J].x)>.01f || fabsf(y-cfg()->points[CP_J].y)>.01f) {fault(ME_NAV,0x7400F,now);return;}
+                if(!turn_window(&q,g_mission.picks,x,y)) {fault(ME_NAV,0x7400F,now);return;}
                 nav_id=ops_nav_rotate_in_place(remainderf(q.yaw_deg-field_heading(),360.0f));
             } else if(q.slot==CP_S2 && q.phase==P_HOME) nav_id=ops_nav_move_to(start_x,start_y,start_yaw);
             /* All route points use normal OPS braking. Only scan_poll uses the QR search cap. */
