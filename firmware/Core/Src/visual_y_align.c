@@ -208,7 +208,14 @@ uint8_t visual_y_align_prepare_hold(int16_t *voltage) {
 }
 /* Task06 in chassis-only KEY mode never enters the ID6 command processor. */
 uint8_t visual_y_chassis_hold(int16_t *voltage) {
-    uint8_t status=visual_y_align_prepare_hold(voltage);
+    uint8_t status;
+#if CPI_COMPETITION_ENABLE
+    /* Task04 monitors transit. Start this hold with its own CAN baseline. */
+    if(!prepare_started) {
+        gimbal_can_errors=g_6020_tx_drop_count;can_errors=g_chassis_can_tx_drop_count;
+    }
+#endif
+    status=visual_y_align_prepare_hold(voltage);
     if(gimbal_can_errors!=g_6020_tx_drop_count || can_errors!=g_chassis_can_tx_drop_count)
         status=4U;
     g_visual_y.hold_ready=(uint8_t)(status==1U && prepare_holding);

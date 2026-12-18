@@ -87,17 +87,21 @@ static void startup_oled_test(void) {
     assert(strstr(rows[4],"WAIT") && strstr(rows[6],"WAIT"));
     feedback[0].pos_seen=1;feedback[0].pos_tick=199;
     test_clock=200;startup_sample(200,1,0,1,1,0,0,0);
-    g_mission.state=M_FAILED;g_mission.raw_error=0x74001;
+    test_clock=12000;startup_sample(test_clock,1,0,1,1,0,0,0);
+    assert(!peer_late(100,101) && !peer_late(20,UINT32_MAX-28) && peer_late(20,UINT32_MAX-29));
+    assert(!transport_fault(100,1,1,0,0) && transport_fault(299,1,0,1,0));
+    assert(!transport_fault(300,1,0,0,1) && transport_fault(500,0,0,1,0));
+    assert(transport_fault(501,1,1,1,0));
     memset((void*)feedback,0,sizeof(feedback));
-    assert(competition_format_oled(rows) && strstr(rows[0],"00074001"));
-    assert(strstr(rows[2],"LOST") && strstr(rows[4],"OK") && strstr(rows[5],"MISS"));
-    assert(strstr(rows[6],"OK") && strstr(rows[7],"MISS"));
+    assert(competition_format_oled(rows) && strstr(rows[0],"S2 CHECK"));
+    assert(strstr(rows[2],"LOST") && strstr(rows[4],"LOST") && strstr(rows[5],"WAIT"));
+    assert(strstr(rows[6],"OK") && strstr(rows[7],"WAIT"));
     for(int i=0;i<8;i++) assert(strlen(rows[i])<=21);
     feedback[0].pos_seen=feedback[0].vel_seen=1;
     feedback[0].pos_tick=feedback[0].vel_tick=300;
     test_clock=300;startup_sample(300,1,1,1,1,1,180,1);
-    assert(competition_format_oled(rows) && strstr(rows[7],"180ms F1/2"));
-    g_mission.raw_error=0x7400E;
+    assert(competition_format_oled(rows) && strstr(rows[0],"180ms F1/2"));
+    g_mission.state=M_FAILED;g_mission.raw_error=0x7400E;
     road_failure.x_mm=12;road_failure.y_mm=50;road_failure.yaw_tenths=-14;
     road_failure.rect=0;road_failure.side=1;road_failure.over_mm=4;
     assert(competition_format_oled(rows) && strstr(rows[1],"0007400E"));
@@ -107,7 +111,7 @@ static void startup_oled_test(void) {
     g_mission.state=M_RUNNING;
     assert(!competition_format_oled(rows) && strstr(rows[0],"WAIT TASK CODE"));
     memset((void*)feedback,0,sizeof(feedback));
-    puts("PASS startup OLED live, latched 74001, missing/stale feedback, stability, normal pages");
+    puts("PASS startup OLED live, late readiness, transport debounce, missing/stale feedback, stability, normal pages");
 }
 static void polling_test(void) {
     char rows[8][22];
@@ -208,6 +212,15 @@ int main(void) {
         if(arm_box.action==PICK_RAW || arm_box.action==PICK_C || arm_box.action==ALIGN_SLOT) {
             for(int i=0;i<100 && !need_align;i++) step();
             assert(need_align && ast==A_ALIGN && angle==210 && fabsf(raw_lift+242.3f-720)<0.01f);
+            if(arm_box.action==PICK_RAW) {
+                int saved_closes=closes,saved_moves=lift_moves;
+                waiting_for_raw=1;
+                for(int i=0;i<8000;i++) step();
+                waiting_for_raw=0;
+                assert(ast==A_ALIGN && aq.id==arm_box.id && need_align && !align_finished);
+                assert(saved_closes==closes && saved_moves==lift_moves);
+                puts("PASS raw wait 160s, same request, no lift/grip");
+            }
             step();align_finished=2;step();
             assert(need_align && align_released==2 && ast==A_ALIGN);
             align_released=0;align_finished=1;step();

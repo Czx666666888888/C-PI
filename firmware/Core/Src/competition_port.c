@@ -36,6 +36,7 @@ static volatile uint32_t task04_tick,task06_tick;
 static volatile uint32_t arm_fault;
 static volatile uint32_t arm_received_id;
 static volatile uint32_t raw_generation;
+static volatile uint8_t waiting_for_raw;
 static volatile uint8_t raw_retreat; /* Task06 requests a stop before returning open. */
 static volatile uint8_t arm_cancel,need_align,align_finished,align_released,arm_ready;
 /* Captured once at the boundary fault, before the scheduler latches it. */
@@ -58,6 +59,7 @@ static uint8_t stable,source_stable,selector_set;
 static char locked_code[16];
 static uint32_t pi_errors,ops_errors,can_errors;
 static uint16_t gm_errors;
+static uint32_t request_watch_at;
 
 static const competition_config_t *cfg(void) {return &g_competition_config;}
 static uint8_t fresh_axis(axis_feedback_t *a,uint8_t index,uint32_t *sample_at) {
@@ -67,7 +69,22 @@ static uint8_t fresh_axis(axis_feedback_t *a,uint8_t index,uint32_t *sample_at) 
     now=HAL_GetTick();*sample_at=now;
     return (uint8_t)(a->pos_seen && a->vel_seen && now-a->pos_tick<100U && now-a->vel_tick<100U);
 }
-/* Task04 publishes the preflight inputs before fault cancellation stops ID5 polling. */
+/* A peer may publish its heartbeat after this task sampled now. */
+static uint8_t peer_late(uint32_t now,uint32_t tick) {
+    return (uint8_t)((int32_t)(now-tick)>=50);
+}
+/* Only cyclic traffic during transit may lose one packet. Never mask a
+ * one-shot arm command, invalid pose, lost heartbeat or feedback fault. */
+static uint8_t transport_fault(uint32_t now,uint8_t transit,uint32_t pi,uint32_t can,uint16_t gm) {
+    static uint8_t recent;
+    static uint32_t last;
+    if(recent && now-last>=200U) recent=0;
+    if(!pi && !can && !gm) return 0;
+    if(!transit || recent || pi>1U || can>1U || gm>1U || pi+can+gm!=1U) return 1;
+    recent=1;last=now;
+    return 0;
+}
+/* Task04 publishes live preflight inputs. */
 typedef struct {
     uint8_t ok,seen,stable_ms,frames;
     uint32_t pos_age,vel_age;
@@ -860,22 +877,29 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
     if(g_mission.state==M_WAIT_READY) {
         uint8_t ops=g_ops_pose.valid,pi=pi_link_heartbeat_online(),arm=arm_ready;
         uint8_t gm=gm6020_get_feedback(0,0);
-        ready=(uint8_t)(chassis_ready && ops && pi && arm && gm);
+        ready=(uint8_t)(chassis_ready && ops && pi && arm && gm && !peer_late(now,task06_tick));
         startup_sample(now,chassis_ready,ops,pi,gm,arm,
             ready && stable?now-stable_at:0U,ready && stable?g_ops_pose.frames-stable_frames:0U);
-        if(now-g_mission.started>=10000U) {fault(ME_TIMEOUT,0x74001,now);return;}
         if(!ready) {stable=0;return;}
         if(!stable) {stable=1;stable_at=now;stable_frames=g_ops_pose.frames;return;}
         if(now-stable_at<200U || g_ops_pose.frames-stable_frames<2U) return;
         capture_start();
-        if(!whole_vehicle_home()) {fault(ME_CONFIG,0x74002,now);return;}
         pi_errors=g_pi_rx_errors;ops_errors=g_ops_nav.rx_errors;can_errors=g_chassis_can_tx_drop_count;gm_errors=g_6020_tx_drop_count;
         mission_ready(&g_mission,now);
     }
     if(!chassis_ready || !g_ops_pose.valid || !pi_link_heartbeat_online() || g_control_mode!=CONTROL_MODE_AUTO ||
-       g_pi_rx_errors!=pi_errors || g_ops_nav.rx_errors!=ops_errors ||
-       g_chassis_can_tx_drop_count!=can_errors || g_6020_tx_drop_count!=gm_errors || arm_fault || now-task06_tick>=50U) {
+       g_ops_nav.rx_errors!=ops_errors || arm_fault || peer_late(now,task06_tick)) {
         fault(arm_fault?ME_ARM:ME_LINK,arm_fault?arm_fault:0x74003U,now);return;
+    }
+    {
+        uint32_t pi=g_pi_rx_errors,can=g_chassis_can_tx_drop_count;
+        uint16_t gm=g_6020_tx_drop_count;
+        uint8_t transit=(uint8_t)(g_mission.awaiting &&
+            (g_mission.request.kind==MC_NAV || g_mission.request.kind==MC_TURN));
+        if(transport_fault(now,transit,pi-pi_errors,can-can_errors,(uint16_t)(gm-gm_errors))) {
+            fault(ME_LINK,0x74003U,now);return;
+        }
+        pi_errors=pi;can_errors=can;gm_errors=gm;
     }
     if(competition_limit_reached(now-g_mission.started,cfg()->match_limit_ms)) {fault(ME_TIMEOUT,0x74004,now);return;}
     if(road_limit_exceeded()) {fault(ME_NAV,0x7400E,now);return;}
@@ -895,6 +919,7 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
     }
     if(!dispatched && mission_next(&g_mission,now,&q)) {
         dispatched=1;nav_id=0;xy_started=0;
+        waiting_for_raw=0;request_watch_at=now;
         if(q.kind==MC_ARM && q.action==PICK_RAW) {
             raw_count=0;memset(&raw_watch,0,sizeof(raw_watch));
         }
@@ -932,7 +957,11 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
     }
     if(!g_mission.awaiting) return;
     q=g_mission.request;
-    if(q.kind!=MC_QR && now-g_mission.submitted>=(q.kind==MC_ARM?cfg()->raw_wait_ms+12U*cfg()->action_timeout_ms:30000U)) {
+    /* Pause only while observing at R, before XY owns any movement. */
+    waiting_for_raw=(uint8_t)(q.kind==MC_ARM && q.action==PICK_RAW && arm_received_id==q.id &&
+        need_align && !align_finished && !xy_started && pi_bound && task_active(PI_TASK_BLOCK));
+    if(waiting_for_raw) request_watch_at=now;
+    if(q.kind!=MC_QR && now-request_watch_at>=(q.kind==MC_ARM?cfg()->raw_wait_ms+12U*cfg()->action_timeout_ms:30000U)) {
         fault(ME_TIMEOUT,0x7400B,now);return;
     }
     if(q.kind==MC_NAV || q.kind==MC_TURN) {
@@ -971,7 +1000,7 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
     }
 }
 uint8_t competition_drive_permitted(uint32_t now) {
-    if(g_mission.state!=M_RUNNING || now-task06_tick>=50U || !pi_link_heartbeat_online()) return 0;
+    if(g_mission.state!=M_RUNNING || peer_late(now,task06_tick) || !pi_link_heartbeat_online()) return 0;
     if(raw_retreat || (g_mission.request.kind==MC_ARM && g_mission.request.action==PICK_RAW &&
        need_align && raw_watch.paused)) return 0;
     if(work_hold) return (uint8_t)(g_ops_goal.request_id==work_hold && g_ops_nav.ack_id==work_hold &&
@@ -1063,8 +1092,12 @@ int16_t competition_arm_poll(uint32_t now) {
     mission_request_t box;axis_feedback_t lift;moto_info_t gm;uint32_t epoch;uint8_t valid;
     int16_t voltage=0;uint8_t was_entered=entered;
     task06_tick=now;
-    if(arm_cancel || now-task04_tick>=50U) {
-        if(ast!=A_IDLE || initialized) {arm_stop();initialized=0;ast=A_IDLE;}
+    if(arm_cancel || peer_late(now,task04_tick)) {
+        if(ast!=A_IDLE || initialized) {
+            if(!arm_cancel && !arm_fault) arm_fault=0x81015U;
+            arm_stop();initialized=0;ast=A_IDLE;
+        }
+        arm_ready=0;
         return 0;
     }
     if(competition_config_error()) return 0;
@@ -1111,6 +1144,8 @@ int16_t competition_arm_poll(uint32_t now) {
         return 0;
     }
     if(!valid || epoch!=gm_epoch || lift.epoch!=axis_epoch || lift.errors!=axis_errors) {arm_finish(0x81011,0);return 0;}
+    if(ast==A_ALIGN && aq.action==PICK_RAW && waiting_for_raw && !align_finished)
+        arm_started=phase_started=now;
     if((ast!=A_ALIGN && now-phase_started>=cfg()->action_timeout_ms) ||
        now-arm_started>=cfg()->raw_wait_ms+12U*cfg()->action_timeout_ms) {
         arm_finish(0x81012U,0);return 0;
@@ -1254,7 +1289,6 @@ int16_t competition_arm_poll(uint32_t now) {
     return voltage;
 }
 uint8_t competition_format_oled(char rows[8][22]) {
-    uint8_t timeout=(uint8_t)(g_mission.state==M_FAILED && g_mission.raw_error==0x74001U);
     if(g_mission.state==M_FAILED && g_mission.raw_error==0x7400EU) {
         static const char *const edge[]={"X-","X+","Y-","Y+"};
         snprintf(rows[0],22,"S2 ROAD LIMIT");
@@ -1268,23 +1302,20 @@ uint8_t competition_format_oled(char rows[8][22]) {
         snprintf(rows[7],22,"PICK:%u DROP:%u",g_mission.picks,g_mission.places);
         return 1;
     }
-    if(g_mission.state==M_WAIT_READY || timeout) {
+    if(g_mission.state==M_WAIT_READY) {
         static const char *const labels[]={"CHASSIS","OPS9","PI UART","ID5 POS","ID5 RPM","GM6020","ARM"};
         startup_view_t v;
         uint8_t i;
         taskENTER_CRITICAL();v=startup_view;taskEXIT_CRITICAL();
-        if(timeout) snprintf(rows[0],22,"S2 FAIL RAW:00074001");
-        else snprintf(rows[0],22,"S2 CHECK %ums F%u/2",(unsigned)v.stable_ms,(unsigned)v.frames);
+        snprintf(rows[0],22,"S2 CHECK %ums F%u/2",(unsigned)v.stable_ms,(unsigned)v.frames);
         for(i=0;i<7;i++) {
             unsigned bit=1U<<i;
-            const char *status=(v.ok&bit)?"OK":(v.seen&bit)?"LOST":timeout?"MISS":"WAIT";
+            const char *status=(v.ok&bit)?"OK":(v.seen&bit)?"LOST":"WAIT";
             uint32_t age=i==3U?v.pos_age:i==4U?v.vel_age:UINT32_MAX;
             if(age==UINT32_MAX) snprintf(rows[i+1],22,"%-8s %s",labels[i],status);
             else snprintf(rows[i+1],22,"%-8s %s %lums",labels[i],status,
                           (unsigned long)(age>99999U?99999U:age));
         }
-        if(timeout && v.ok==127U)
-            snprintf(rows[7],22,"ARM OK %ums F%u/2",(unsigned)v.stable_ms,(unsigned)v.frames);
         return 1;
     }
     snprintf(rows[0],22,"%s",g_mission.code[0]?g_mission.code:"S2 WAIT TASK CODE");
