@@ -76,7 +76,18 @@ static void whole(const char *code) {
     for(unsigned n=0;n<224;n++) {
         if(!mission_next(&m,++tick,&q)) {assert(m.state==M_COMPLETE);break;}
         assert(!mission_next(&m,tick,&unused)); /* exactly one outstanding */
-        if(q.kind==MC_QR) {qr++;assert(qr==1 && yaw==0);}
+        if(!n) assert(q.kind==MC_ARM && q.action==ARM_HOME);
+        else if(!raw) {
+            assert(m.arm_stowed);
+            if(q.kind==MC_ARM) {
+                assert(q.action==PICK_RAW && first_approach==2 && qr==1);
+                assert(m.program[m.pc-1].kind==MC_NAV && m.program[m.pc-1].slot==CP_R);
+            }
+        }
+        if(q.kind==MC_QR) {
+            qr++;assert(qr==1 && yaw==0 && m.arm_stowed);
+            assert(m.program[m.pc-1].kind==MC_NAV && m.program[m.pc-1].slot==CP_Q);
+        }
         if(q.kind==MC_NAV) {
             if(q.phase==P_RAW && raw==0) {
                 assert(first_approach<2U);

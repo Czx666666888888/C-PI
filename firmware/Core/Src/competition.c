@@ -79,8 +79,7 @@ static void observe(mission_t *m,uint8_t batch,uint8_t item,uint8_t phase,
 }
 static void build_batches(mission_t *m) {
     uint8_t b,i,c,s;
-    arm(m,0,0,P_SCAN,ARM_STOW,0,0);
-    /* First approach only: continue along the scan lane, turn at K, then enter R. */
+    /* ARM_HOME stays stowed through QR and K. First lift move belongs to PICK_RAW at R. */
     nav(m,0,0,P_RAW,CP_K,1);
     turn_at(m,0,P_RAW,CP_K,g_competition_config.raw_yaw_deg);
     nav(m,0,0,P_RAW,CP_R,1);
@@ -136,7 +135,6 @@ void mission_init(mission_t *m, uint32_t now) {
     m->build_yaw=g_competition_config.chassis_yaw_deg;
     arm(m,0,0,P_START,ARM_HOME,0,0);
     nav(m,0,0,P_SCAN,CP_E2,1);nav(m,0,0,P_SCAN,CP_Q,1);
-    arm(m,0,0,P_SCAN,ARM_SCAN,0,0);
     add(m,MC_QR,0,0,0,0,0,P_SCAN,g_competition_config.points[CP_Q].x,g_competition_config.points[CP_Q].y,0);
 }
 void mission_ready(mission_t *m,uint32_t now) {

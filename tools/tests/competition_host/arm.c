@@ -219,6 +219,11 @@ int main(void) {
         else assert(n==1 && commands[0]==210);
     }
     puts("PASS ARM_HOME open once, dwell, 210 hold before ID5 zero, 60 via 0, PWM failure");
+    /* Leave the completed HOME request in the mailbox through a long QR search. */
+    for(int i=0;i<1600;i++) step();
+    assert(ast==A_IDLE && !lift_moves && !closes && opens==1 && idle_pose && idle_lift==0);
+    assert(fabsf(raw_lift-lift_ref.zero)<.01f);
+    puts("PASS ID5 remains at HOME zero without motion or grip commands for 32s");
     for(int slot=0;slot<3;slot++) for(int take=0;take<2;take++) {
         n=0;arm_box.id++;arm_box.slot=slot;arm_box.color=1;arm_box.action=take?TAKE:STOW;
         for(int i=0;i<250 && ast!=A_BACK_WORK;i++) step();
