@@ -79,16 +79,18 @@ static void scan_tests(void) {
     g_mission.request.y=settings.points[CP_Q].y;
     scan_poll(now);
     qr_frame=(pi_qr_result_t){.valid=1,.length=15,.last_rx_tick=99,.text="156+123+516+231"};
-    scan_poll(++now);assert(!qr_locked);
+    active=0;now+=1800;scan_poll(now);assert(!nav_id);
+    active=PI_TASK_QR;scan_poll(++now);assert(!qr_locked && !nav_id);
     qr_frame.text[14]='0';
     for(unsigned i=0;i<12;i++) {
-        now+=1500;qr_frame.last_rx_tick=now;scan_poll(now);
+        now+=1499;scan_poll(now);assert(!nav_id);
+        qr_frame.last_rx_tick=++now;scan_poll(now);
         assert(nav_id && !qr_locked && g_mission.state==M_RUNNING);
         assert(g_mission.request.x==(i%3==2?settings.points[CP_Q].x:settings.qr_search_x[i%3]));
         now+=2500;arrived=1;scan_poll(now);arrived=0;assert(!nav_id);
     }
     assert(now>30000 && qr_requests==1 && qr_moves==12 && !qr_completed);
-    now+=499;scan_poll(now);assert(!nav_id);
+    now+=1499;scan_poll(now);assert(!nav_id);
     scan_poll(++now);assert(nav_id);
     qr_frame.text[14]='1';qr_frame.last_rx_tick=++now;scan_poll(now);
     assert(qr_locked && qr_moves==13 && !qr_completed && qr_stop && !nav_id);
@@ -107,6 +109,10 @@ static void scan_tests(void) {
     scan_poll(qr_at+10);
     assert(g_mission.state==M_FAILED && g_mission.raw_error==0x72009 && qr_moves==14);
     qr_stop=0;
+    g_mission.state=M_RUNNING;g_mission.child_received=qr_task_sent=0;
+    scan_poll(++now);scan_poll(++now);
+    qr_frame.last_rx_tick=++now;scan_poll(now);
+    assert(qr_locked && qr_completed==2 && qr_moves==14 && !nav_id);
     memset(&g_mission,0,sizeof(g_mission));active=nav_id=0;
     puts("PASS QR retries past 30s, one session, fresh valid lock, return to Q, stalled leg timeout");
 }

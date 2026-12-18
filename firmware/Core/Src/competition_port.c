@@ -535,6 +535,7 @@ void competition_init(uint32_t now) {
     if(competition_config_error()) fault(ME_CONFIG,competition_config_error(),now);
 }
 static uint32_t qr_stop;
+#define QR_SCAN_DWELL_MS 1500U /* Q 点和每个搜索端点的静止扫码时间 */
 static void scan_poll(uint32_t now) {
     pi_qr_result_t qr;
     if(!qr_task_sent) {
@@ -547,6 +548,7 @@ static void scan_poll(uint32_t now) {
         fault(ME_TIMEOUT,0x7400B,now);return;
     }
     if(!task_active(PI_TASK_QR)) return;
+    if(!g_mission.child_received) qr_at=now; /* Exclude Pi startup from the first dwell. */
     g_mission.child_received=1;
     if(!qr_locked) {
         pi_link_get_qr(&qr);
@@ -584,7 +586,7 @@ static void scan_poll(uint32_t now) {
         }
         accepted(now,0,1,0);return;
     }
-    if(now-qr_at>=500U) {
+    if(now-qr_at>=QR_SCAN_DWELL_MS) {
         float x;
         /* 未识别到有效任务码时，循环搜索两个端点并回 Q，不重复提交 Pi 任务。 */
         x=qr_step<2U?cfg()->qr_search_x[qr_step]:cfg()->points[CP_Q].x;
