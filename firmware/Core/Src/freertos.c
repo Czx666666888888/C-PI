@@ -661,6 +661,7 @@ void StartTask02(void const * argument)
     uint32_t can_esr = hcan1.Instance->ESR;
     if (can_esr & CAN_ESR_BOFF)
     {
+      ++g_can_bus_off_count;
       HAL_GPIO_WritePin(LED2_GPIO_Port, LED2_Pin, GPIO_PIN_SET);
       HAL_CAN_Stop(&hcan1);
       osDelay(TASK_CAN_RECOVERY_MS);

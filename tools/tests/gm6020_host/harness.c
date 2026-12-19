@@ -17,6 +17,7 @@ static int16_t sent;
 uint32_t host_tsr,host_box=1;
 static unsigned losses, attempts, tx_error, stuck, aborted, age, interleave;
 static unsigned fault_fragment,unknown,id5_count[2];
+static unsigned poll_attempts,poll_reject;
 void can_SendCmd(volatile uint8_t *cmd,uint8_t len);
 int host_abort(uint32_t box) {assert(host_primask && box==host_box);aborted++;return 0;}
 uint32_t host_tx_status(void) {
@@ -54,7 +55,10 @@ int HAL_CAN_AddTxMessage(CAN_HandleTypeDef *h,CAN_TxHeaderTypeDef *r,uint8_t *b,
    return HAL_OK;
  }
  if(r->IDE==CAN_ID_EXT) {
+   if(b[0]==0xAA) {assert((r->ExtId>>8)==0);return HAL_OK;}
    assert(r->ExtId==0x500 && r->DLC==2 && b[0]==0x35 && b[1]==0x6b);
+   poll_attempts++;
+   if(poll_reject) {--poll_reject;tick++;return 1;}
    return HAL_OK;
  }
  assert(r->DLC==8);
@@ -140,6 +144,23 @@ int main(int argc,char **argv) {
    stuck=0;age=2;
    can_SendCmd(move,sizeof move);
    assert(id5_count[1]==1 && g_id5_tx.timeout==2 && g_chassis_can_tx_drop_count==6);
+   assert(g_can_command_drops==6);
+   {
+     uint8_t poll[]={5,0x35,0x6b}, wheels[41]={0,0xAA,0,41};
+     for(unsigned j=0;j<4;j++) {
+       wheels[4+9*j]=j+1;wheels[5+9*j]=0xF6;wheels[12+9*j]=0x6B;
+     }
+     wheels[40]=0x6B;
+     mailbox_wait=5;can_SendCmd(poll,sizeof poll);
+     assert(poll_attempts==1 && g_chassis_can_tx_drop_count==6);
+     poll_reject=7;can_SendCmd(poll,sizeof poll);
+     assert(poll_attempts==7 && poll_reject==1 && g_chassis_can_tx_drop_count==7);
+     assert(g_can_command_drops==6 && g_can_drop_addr==5 && g_can_drop_cmd==0x35);
+     mailbox_wait=6;can_SendCmd(wheels,sizeof wheels);
+     assert(g_chassis_can_tx_drop_count==8 && g_can_command_drops==6);
+     wheels[5]=0xFD;mailbox_wait=5;can_SendCmd(wheels,sizeof wheels);
+     assert(g_chassis_can_tx_drop_count==9 && g_can_command_drops==7);
+   }
  } else if(!strcmp(mode,"shared")) {
    unsigned i;
    for(i=0;i<3;i++) {

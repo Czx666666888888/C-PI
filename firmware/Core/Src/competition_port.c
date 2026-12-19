@@ -154,8 +154,7 @@ static uint8_t expected_pi_task,pi_bound;
 static uint8_t stable,selector_set;
 
 static char locked_code[16];
-static uint32_t pi_errors,ops_errors,can_errors;
-static uint16_t gm_errors;
+
 static uint32_t request_watch_at;
 
 static const competition_config_t *cfg(void) {return &g_competition_config;}
@@ -172,15 +171,7 @@ static uint8_t peer_late(uint32_t now,uint32_t tick) {
 }
 /* Only cyclic traffic during transit may lose one packet. Never mask a
  * one-shot arm command, invalid pose, lost heartbeat or feedback fault. */
-static uint8_t transport_fault(uint32_t now,uint8_t transit,uint32_t pi,uint32_t can,uint16_t gm) {
-    static uint8_t recent;
-    static uint32_t last;
-    if(recent && now-last>=200U) recent=0;
-    if(!pi && !can && !gm) return 0;
-    if(!transit || recent || pi>1U || can>1U || gm>1U || pi+can+gm!=1U) return 1;
-    recent=1;last=now;
-    return 0;
-}
+#include "competition_comm.h"
 /* Task04 publishes live preflight inputs. */
 typedef struct {
     uint8_t ok,seen,stable_ms,frames;
@@ -730,6 +721,8 @@ static uint8_t action_window(const mission_request_t *q) {
     return 0;
 }
 void competition_init(uint32_t now) {
+    memset(&comm_budget,0,sizeof(comm_budget));
+    memset((void *)&comm_failure,0,sizeof(comm_failure));
     memset((void *)&recovery,0,sizeof(recovery));
     memset(&view_ops,0,sizeof(view_ops));
     startup_view.pos_age=startup_view.vel_age=UINT32_MAX;
@@ -1252,6 +1245,23 @@ static inline uint8_t arm_window(const mission_request_t *q,uint32_t now,uint32_
     fault(ME_NAV,error,now);return 0;
 }
 #include "station_recovery.inc"
+static comm_sample_t comm_sample(uint32_t now,uint8_t ready) {
+    comm_sample_t s={0};
+    uint32_t tick;
+    s.stage=comm_stage(&g_mission);s.batch=g_mission.batch;
+    s.ready=ready;s.automatic=g_control_mode==CONTROL_MODE_AUTO;
+    s.pose=g_ops_pose.valid;s.ops_age=g_ops_pose.age_ms;
+    s.jump=g_ops_nav.state==OPS_NAV_POSE_JUMP;s.ops_rx=g_ops_nav.rx_errors;
+    taskENTER_CRITICAL();
+    tick=task06_tick;
+    s.pi_age=pi_link_heartbeat_age_ms();s.online=pi_link_heartbeat_online();
+    s.pi_rx=g_pi_rx_errors;s.can=g_chassis_can_tx_drop_count;s.gm=g_6020_tx_drop_count;
+    s.bus_off=g_can_bus_off_count;s.oneshot=g_can_command_drops;
+    s.addr=g_can_drop_addr;s.cmd=g_can_drop_cmd;
+    taskEXIT_CRITICAL();
+    s.late=(int32_t)(now-tick)>0?now-tick:0U;
+    return s;
+}
 void competition_poll(uint32_t now,uint8_t chassis_ready) {
     mission_request_t q;mission_result_t r;pi_task_info_t info;uint8_t ready;
     task04_tick=now;
@@ -1268,22 +1278,18 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
         if(!stable) {stable=1;stable_at=now;stable_frames=g_ops_pose.frames;return;}
         if(now-stable_at<200U || g_ops_pose.frames-stable_frames<2U) return;
         capture_start();
-        pi_errors=g_pi_rx_errors;ops_errors=g_ops_nav.rx_errors;can_errors=g_chassis_can_tx_drop_count;gm_errors=g_6020_tx_drop_count;
+        comm_base=comm_sample(now,chassis_ready);
         mission_ready(&g_mission,now);
     }
-    if(!chassis_ready || !g_ops_pose.valid || !pi_link_heartbeat_online() || g_control_mode!=CONTROL_MODE_AUTO ||
-       g_ops_nav.rx_errors!=ops_errors || arm_fault || peer_late(now,task06_tick)) {
-        fault(arm_fault?ME_ARM:ME_LINK,arm_fault?arm_fault:0x74003U,now);return;
-    }
     {
-        uint32_t pi=g_pi_rx_errors,can=g_chassis_can_tx_drop_count;
-        uint16_t gm=g_6020_tx_drop_count;
-        uint8_t transit=(uint8_t)(g_mission.awaiting &&
-            (g_mission.request.kind==MC_NAV || g_mission.request.kind==MC_TURN));
-        if(transport_fault(now,transit,pi-pi_errors,can-can_errors,(uint16_t)(gm-gm_errors))) {
-            fault(ME_LINK,0x74003U,now);return;
+        comm_sample_t sample_now=comm_sample(now,chassis_ready);
+        uint32_t code=comm_check(now,&sample_now);
+        if(arm_fault) {fault(ME_ARM,arm_fault,now);return;}
+        if(code) {
+            sample_now.code=code;
+            comm_failure=sample_now;
+            fault(ME_LINK,code,now);return;
         }
-        pi_errors=pi;can_errors=can;gm_errors=gm;
     }
     if(competition_limit_reached(now-g_mission.started,cfg()->match_limit_ms)) {fault(ME_TIMEOUT,0x74004,now);return;}
     if(road_limit_exceeded()) {fault(ME_NAV,0x7400E,now);return;}
@@ -1991,6 +1997,7 @@ int16_t competition_arm_poll(uint32_t now) {
 }
 uint8_t competition_format_oled(char rows[8][22]) {
     rack_diag_t diag;
+    if(g_mission.state==M_FAILED && g_mission.error==ME_LINK && comm_oled(rows,g_mission.raw_error)) return 1;
     if(g_mission.state==M_RUNNING && recovery_oled(rows,HAL_GetTick())) return 1;
     taskENTER_CRITICAL();diag=rack_diag;taskEXIT_CRITICAL();
     if(g_mission.state==M_RUNNING && slot_active() && rack.active && !arm_fault) {

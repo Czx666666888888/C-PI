@@ -18,6 +18,8 @@
 chassis_motor_info_t g_chassis_motors[CHASSIS_CAN_MOTOR_NUM] = {0};
 
 uint32_t g_chassis_can_tx_drop_count = 0U;
+volatile uint32_t g_can_bus_off_count,g_can_command_drops;
+volatile uint8_t g_can_drop_addr,g_can_drop_cmd;
 volatile id5_tx_stats_t g_id5_tx, g_id6_tx;
 volatile uint32_t g_id5_service_tick;
 #ifndef READ_CAN_TX_STATUS
@@ -62,7 +64,6 @@ static bool chassis_can_add_tx_message_with_timeout(CAN_TxHeaderTypeDef *tx_head
 	{
 		if ((HAL_GetTick() - start_tick) >= timeout_ms)
 		{
-			g_chassis_can_tx_drop_count++;
 			return false;
 		}
 	}
@@ -140,6 +141,7 @@ void chassis_can_send_currents(int16_t current1, int16_t current2, int16_t curre
 
 	if (!chassis_can_add_tx_message_with_timeout(&tx_header, tx_data, &tx_mailbox, CHASSIS_CAN_TX_TIMEOUT_MS))
 	{
+		++g_chassis_can_tx_drop_count;
 		return;
 	}
 }//保留的标准帧电机发送函数，当前底盘电机使用扩展帧发送，回包也在扩展帧里解析。
@@ -184,6 +186,25 @@ static bool axis_send_frame(CAN_TxHeaderTypeDef *h, uint8_t data[8], uint32_t st
 }
 #endif
 
+/* Only read polls and the four-wheel velocity broadcast are renewable. */
+static bool cyclic_frame(const volatile uint8_t *cmd,uint8_t len) {
+    unsigned i;
+    if(len==3U && cmd[0]>=1U && cmd[0]<=6U && cmd[2]==0x6BU)
+        return cmd[1]==0x35U || cmd[1]==0x36U || cmd[1]==0x3AU;
+    if(len!=41U || cmd[0]!=0U || cmd[1]!=0xAAU || cmd[2] || cmd[3]!=len || cmd[40]!=0x6BU)
+        return false;
+    for(i=4U;i<40U;i+=9U)
+        if(!cmd[i] || cmd[i]>4U || cmd[i+1U]!=0xF6U || cmd[i+8U]!=0x6BU) return false;
+    return true;
+}
+static void record_drop(const volatile uint8_t *cmd,bool cyclic) {
+    uint32_t mask=__get_PRIMASK();
+    __disable_irq();
+    g_can_drop_addr=cmd[0];g_can_drop_cmd=cmd[1];
+    if(!cyclic) ++g_can_command_drops;
+    ++g_chassis_can_tx_drop_count;
+    __set_PRIMASK(mask);
+}
 void can_SendCmd(__IO uint8_t *cmd, uint8_t len)
 {
 	uint32_t tx_mailbox = 0;
@@ -196,6 +217,7 @@ void can_SendCmd(__IO uint8_t *cmd, uint8_t len)
 	uint8_t tx_data[8] = {0};
 
     if (!cmd || len<3U) return;
+    const bool cyclic=cyclic_frame(cmd,len);
 #if CPI_ID5_CHECKED_TX
     const bool checked=(cmd[0]==5U && (cmd[1]==0xF3U || cmd[1]==0xFDU || cmd[1]==0xFEU)) ||
                        (cmd[0]==6U && (cmd[1]==0xFDU || cmd[1]==0xC6U || cmd[1]==0xFEU));
@@ -237,7 +259,7 @@ void can_SendCmd(__IO uint8_t *cmd, uint8_t len)
             if (!axis_send_frame(&tx_header,tx_data,start,stats)) {
                 stats->last_failed_id=tx_header.ExtId;
                 stats->last_failed_cmd=cmd[1];
-                ++g_chassis_can_tx_drop_count;
+                record_drop(cmd,false);
                 return;
             }
             ++pack_num;
@@ -246,13 +268,18 @@ void can_SendCmd(__IO uint8_t *cmd, uint8_t len)
 #endif
 		if (!chassis_can_add_tx_message_with_timeout(&tx_header, tx_data, &tx_mailbox, CHASSIS_CAN_TX_TIMEOUT_MS))
 		{
-			g_chassis_can_tx_drop_count++;
-			return;
+            /* No mailbox accepted the fragment. One nonblocking retry, no
+             * second timeout and no replay of a previously queued fragment. */
+            if (!cyclic || !HAL_CAN_GetTxMailboxesFreeLevel(&hcan1) ||
+                !can1_try_send(&hcan1,&tx_header,tx_data,&tx_mailbox)) {
+                record_drop(cmd,cyclic);
+                return;
+            }
 		}
 
 		if (!chassis_can_wait_tx_mailbox(CHASSIS_CAN_TX_TIMEOUT_MS))
 		{
-			g_chassis_can_tx_drop_count++;
+            record_drop(cmd,cyclic);
 			return;
 		}
 

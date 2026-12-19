@@ -471,6 +471,10 @@ void pi_link_get_rx_info(pi_rx_info_t *info)
     taskEXIT_CRITICAL();
 }
 
+uint32_t pi_link_heartbeat_age_ms(void)
+{
+    return heartbeat_seen ? HAL_GetTick()-heartbeat_tick : UINT32_MAX;
+}
 uint8_t pi_link_heartbeat_online(void)
 {
     return heartbeat_seen && (uint32_t)(HAL_GetTick() - heartbeat_tick) < HEARTBEAT_TIMEOUT_MS;

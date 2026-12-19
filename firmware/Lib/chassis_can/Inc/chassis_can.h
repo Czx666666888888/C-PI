@@ -24,6 +24,8 @@ typedef struct
 
 extern chassis_motor_info_t g_chassis_motors[CHASSIS_CAN_MOTOR_NUM];
 extern uint32_t g_chassis_can_tx_drop_count;
+extern volatile uint32_t g_can_bus_off_count,g_can_command_drops;
+extern volatile uint8_t g_can_drop_addr,g_can_drop_cmd;
 /* Task06 owns the lift and rack. Counts are per CAN frame, not drive acknowledgements. */
 typedef struct {
     uint32_t ok, arbitration, error, unknown, timeout;

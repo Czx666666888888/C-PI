@@ -177,5 +177,6 @@ void pi_link_select_station(const pi_selection_t *selection,const pi_selection_t
 uint8_t pi_link_order_row(pi_ring_t row[3]);
 /* Zero-based physical slot, left to right. Empty bits are the action ledger. */
 void pi_link_select_ring(const pi_selection_t *selection,uint8_t slot,uint8_t empty_mask);
+uint32_t pi_link_heartbeat_age_ms(void);
 uint8_t pi_link_heartbeat_online(void);
 #endif
