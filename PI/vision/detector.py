@@ -14,6 +14,39 @@ DEFAULT_HSV = {
 }
 
 
+DEFAULT_BLACK_FILTER = {'min_dark_percent': 15, 'min_contrast': 50}
+
+
+def black_allowed(frame, center, box, limits, reports=None):
+    """Compare the fitted face with a local annulus on the unannotated frame."""
+    cx, cy = center
+    rx, ry = box[2] / 2, box[3] / 2
+    height, width = frame.shape[:2]
+    x0, x1 = max(0, int(cx-1.5*rx)), min(width, int(cx+1.5*rx)+1)
+    y0, y1 = max(0, int(cy-1.5*ry)), min(height, int(cy+1.5*ry)+1)
+    if rx <= 0 or ry <= 0 or x1 <= x0 or y1 <= y0:
+        return False
+    # HSV V equals the maximum BGR channel. Only process the candidate crop.
+    value = cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)[:, :, 2]
+    y, x = np.ogrid[y0:y1, x0:x1]
+    r2 = ((x-cx)/rx)**2 + ((y-cy)/ry)**2
+    inside = value[r2 < .85]
+    outside = value[(r2 > 1.4) & (r2 < 2.25)]
+    if not inside.size or not outside.size:
+        return False
+    dark = 100 * np.count_nonzero(inside < 75) / inside.size
+    contrast = float(np.median(outside)) - float(np.median(inside))
+    reasons = []
+    if dark < limits['min_dark_percent']:
+        reasons.append('dark')
+    if contrast < limits['min_contrast']:
+        reasons.append('contrast')
+    if reports is not None:
+        reports.append(dict(center=center, box=box, dark=round(dark, 2),
+                            contrast=contrast, reasons=reasons))
+    return not reasons
+
+
 def select_target(positions, requested=None):
     for name in ([requested] if requested else list(COLORS)):
         if name in positions:
@@ -41,8 +74,13 @@ def detect_rings(frame, settings, localization):
 
 
 def detect(frame, requested=None, settings=None, *, localization=None, scan_printed=True,
-           use_localized_blocks=False, previous_block=None, tracker=None):
+           use_localized_blocks=False, previous_block=None, tracker=None, black_reports=None):
     settings = settings or {}
+    limits = settings.get('black_filter', DEFAULT_BLACK_FILTER)
+
+    def accept_black(block):
+        return black_allowed(frame, block['center'], block['box'], limits, black_reports)
+
     if tracker is not None and tracker.anchor is not None:
         requested = tracker.anchor['color']
         settings = tracker.search(settings)
@@ -82,6 +120,9 @@ def detect(frame, requested=None, settings=None, *, localization=None, scan_prin
                 continue
             if cv2.countNonZero(mask[y:y+ch, x:x+cw]) / (cw * ch) < (.85 if name == 'Black' else settings.get('min_fill_ratio', .55)):
                 continue
+            if name == 'Black' and not black_allowed(
+                    frame, (x0+x+cw//2, y0+y+ch//2), (x0+x, y0+y, cw, ch), limits):
+                continue
             candidates.append((area, x, y, cw, ch))
         if candidates:
             _, x, y, cw, ch = max(candidates)
@@ -99,7 +140,7 @@ def detect(frame, requested=None, settings=None, *, localization=None, scan_prin
             neutral = cv2.morphologyEx(neutral, cv2.MORPH_OPEN, kernel)
             localization.update(neutral, 'White', (x0, y0), gray)
         localization.draw(annotated, select_primary=use_localized_blocks, previous=previous_block,
-                          requested=requested, tracker=tracker)
+                          requested=requested, tracker=tracker, accept_black=accept_black)
         if use_localized_blocks:
             target = localization.targets['block']
             if target is None or target['color'] not in COLORS or (requested and target['color'] != requested):

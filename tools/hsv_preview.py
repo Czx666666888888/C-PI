@@ -63,11 +63,20 @@ def validate(hsv):
                     raise ValueError
 
 
-def analyze(frame, hsv, color, point):
+def analyze(frame, hsv, color, point, black_filter=None):
     validate(hsv)
-    settings = dict(CONFIG, hsv={name: hsv[name] for name in CONFIG['hsv']})
+    if black_filter is None:
+        black_filter = CONFIG['black_filter']
+    limits = {'min_dark_percent': 100, 'min_contrast': 255}
+    if not isinstance(black_filter, dict) or black_filter.keys() != limits.keys():
+        raise ValueError
+    if any(type(v) is not int or not 0 <= v <= limits[k] for k, v in black_filter.items()):
+        raise ValueError
+    reports = []
+    settings = dict(CONFIG, black_filter=black_filter, hsv={name: hsv[name] for name in CONFIG['hsv']})
     loc = Localization(frame.shape, printed_only=True)
-    detect(frame, None, settings, localization=loc, scan_printed=False, use_localized_blocks=True)
+    detect(frame, None, settings, localization=loc, scan_printed=False, use_localized_blocks=True,
+           black_reports=reports)
     blocks = block_candidates(loc.result()['blocks'], frame.shape)
     x, y, w, h = detection_roi(frame, settings)
     pixels = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
@@ -79,7 +88,7 @@ def analyze(frame, hsv, color, point):
     px, py = point
     if not (0 <= px < 640 and 0 <= py < 480):
         raise ValueError
-    return dict(blocks=[{k: b[k] for k in ('center', 'box', 'color')} for b in blocks],
+    return dict(black_reports=reports, blocks=[{k: b[k] for k in ('center', 'box', 'color')} for b in blocks],
                 pixel=pixels[py, px].tolist(), point=point, coverage=round(np.count_nonzero(mask)*100/(w*h), 2),
                 mask=base64.b64encode(cv2.imencode('.png', mask)[1]).decode())
 
@@ -118,7 +127,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/':
             self.reply(PAGE.read_bytes(), 'text/html; charset=utf-8')
         elif path == '/config':
-            self.reply(dict(hsv=CONFIG['hsv'], reference=CONFIG['reference'], colors=COLORS))
+            self.reply(dict(hsv=CONFIG['hsv'], reference=CONFIG['reference'], colors=COLORS,
+                            black_filter=CONFIG['black_filter']))
         else:
             self.send_error(404)
 
@@ -134,7 +144,7 @@ class Handler(BaseHTTPRequestHandler):
             if pair is None:
                 return self.reply(dict(error='expired' if req.get('freeze') else 'offline'), status=503)
             stamp, data, frame = pair
-            result = analyze(frame, req['hsv'], req['color'], req['point'])
+            result = analyze(frame, req['hsv'], req['color'], req['point'], req.get('black_filter'))
             self.reply(dict(result, id=str(stamp), image=base64.b64encode(data).decode()))
         except (KeyError, TypeError, ValueError, IndexError):
             self.send_error(400)

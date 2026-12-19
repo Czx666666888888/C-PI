@@ -29,6 +29,24 @@ class PreviewTests(unittest.TestCase):
                 self.assertCountEqual([b['color'] for b in result['blocks']],
                                       [c for c in list(COLORS) + ['Red'] if c != name])
 
+    def test_black_filter_reasons_and_thresholds(self):
+        frame = np.full((480, 640, 3), 128, np.uint8)
+        # Grey disk, dark disk with a dim surround, and a valid dark disk.
+        cv2.circle(frame, (120, 210), 30, (95,)*3, -1)
+        cv2.rectangle(frame, (240, 130), (400, 290), (118,)*3, -1)
+        cv2.circle(frame, (320, 210), 30, (70,)*3, -1)
+        cv2.circle(frame, (520, 210), 30, (70,)*3, -1)
+        result = analyze(frame, CONFIG['hsv'], 'Black', [120, 210])
+        self.assertEqual(len(result['blocks']), 1)
+        checks = {round(r['center'][0]): r for r in result['black_reports']}
+        self.assertEqual(checks[120]['reasons'], ['dark', 'contrast'])
+        self.assertEqual(checks[320]['reasons'], ['contrast'])
+        self.assertEqual(checks[520]['reasons'], [])
+        tuned = dict(min_dark_percent=100, min_contrast=48)
+        self.assertEqual(len(analyze(frame, CONFIG['hsv'], 'Black', [0, 0], tuned)['blocks']), 2)
+        with self.assertRaises(ValueError):
+            analyze(frame, CONFIG['hsv'], 'Black', [0, 0], dict(tuned, min_dark_percent=101))
+
     def test_invalid_ranges(self):
         for low, high in [(0, 180), (120, 110), (-1, 45)]:
             settings = copy.deepcopy(CONFIG['hsv'])

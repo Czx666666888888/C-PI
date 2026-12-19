@@ -230,7 +230,8 @@ class Localization:
                 primary = min(same, key=lambda b: hypot(b['center'][0]-px, b['center'][1]-py))
         self.blocks = [primary] + [block for block in self.blocks if block is not primary]
 
-    def draw(self, image, *, select_primary=False, previous=None, requested=None, tracker=None):
+    def draw(self, image, *, select_primary=False, previous=None, requested=None, tracker=None,
+             accept_black=None):
         rings = self.candidates['ring']
         blocks = ((area, block) for area, block in self.candidates['block']
                   if not any(self.fills_hole(block, ring) for _, ring in rings)
@@ -239,6 +240,9 @@ class Localization:
         ranked = sorted(blocks, key=lambda found: (found[1]['color'] != 'White', found[0]), reverse=True)
         distinct = []
         for area, block in ranked:
+            # Both serial and parallel contour fitting finish before this point.
+            if block['color'] == 'Black' and accept_black is not None and not accept_black(block):
+                continue
             if not any(self.same_block(block, existing) for _, existing in distinct):
                 distinct.append((area, block))
         self.blocks = [block for _, block in sorted(distinct, key=lambda found: -found[0])]
