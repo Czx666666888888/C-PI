@@ -11,7 +11,7 @@ gcc = shutil.which('gcc')
 assert gcc, 'Host gcc required for software-only checks'
 port = (root/'firmware/Core/Src/competition_port.c').read_text(encoding='utf-8')
 # Exercise the production frame conversion and body bounds using synthetic OPS poses.
-geo = port[port.index('/* C placement: search'):port.index('static volatile mission_request_t arm_box')]
+geo = port[port.index('/* Station alignment: search'):port.index('static volatile mission_request_t arm_box')]
 geo += port[port.index('/* Captured once at the boundary'):port.index('volatile uint32_t g_competition_stop')]
 geo += port[port.index('static float start_x,'):port.index('static uint8_t nav_done(')]
 geo += port[port.index('static void field_pose('):port.index('void competition_init(')]
@@ -71,7 +71,7 @@ subprocess.run([str(arm_exe)], check=True)
 # Use the same row geometry and observation checks as the firmware.
 link = (root/'firmware/Core/Src/pi_link.c').read_text(encoding='utf-8')
 check = link[link.index('uint8_t pi_link_order_row'):link.index('/* The Pi orders observations')]
-qr = port[port.index('static uint32_t qr_stop;'):port.index('static uint8_t ring_action')]
+qr = port[port.index('static uint32_t qr_stop;'):port.index('static void reset_selector')]
 # The two slow legs belong to QR search and recentering. Route dispatch,
 # including R and RLINE in both batches, uses the normal OPS controller.
 dispatch = port[port.index('void competition_poll('):port.index('uint8_t competition_drive_permitted(')]
@@ -80,7 +80,6 @@ assert 'nav_id=move_field(q.x,q.y,q.yaw_deg)' in dispatch
 assert dispatch.index('q.phase==P_SCAN && q.slot==CP_E2 && !qr_prewarm(now)') < dispatch.index('nav_id=move_field(q.x,q.y,q.yaw_deg)')
 (out/'scan_actual.inc').write_text(qr, encoding='utf-8')
 check += port[port.index('static float field_heading('):port.index('static void competition_field_to_ops(')]
-check += port[port.index('static uint8_t ring_action'):port.index('static void reset_selector')]
 check += port[port.index('/* Raw OLED snapshot'):port.index('static volatile mission_request_t arm_box')]
 check += port[port.index('static uint8_t peer_late('):port.index('/* Only cyclic traffic')]
 check += port[port.index('uint8_t competition_drive_permitted('):port.index('/* Arm action child FSM')]

@@ -116,7 +116,6 @@ static void build_batches(mission_t *m) {
         nav(m,b,0,P_T_PLACE,CP_WN,1);
         turn_at(m,b,P_T_PLACE,CP_WN,g_competition_config.t_yaw_deg);
         nav(m,b,0,P_T_PLACE,CP_N,1);
-        observe(m,b,0,P_T_PLACE,OBS_ROW,1,0);
         for(i=3U;i>0U;) {
             --i;
             c=m->colors[b][i];s=m->cslots[0][i];

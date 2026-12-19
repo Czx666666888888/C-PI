@@ -30,7 +30,7 @@ static void reset_selector(const mission_request_t *q) {
 }
 uint32_t ops_nav_hold_at(float x,float y,float yaw) {
     assert(x==g_ops_pose.x_m && y==g_ops_pose.y_m);
-    assert(yaw==(g_mission.request.phase==P_C_PLACE?start_yaw+g_mission.request.yaw_deg:g_ops_pose.yaw_deg));
+    assert(yaw==(g_mission.request.action==PICK_RAW?g_ops_pose.yaw_deg:start_yaw+g_mission.request.yaw_deg));
     submissions++;return ++g_ops_goal.request_id;
 }
 uint32_t ops_nav_stop(void) {return ++g_ops_goal.request_id;}
@@ -56,11 +56,13 @@ static void fault(mission_error_t e,uint32_t raw,uint32_t now) {mission_fail(&g_
 uint8_t pi_link_c_ring_locked(void) {return target.valid;}
 static pi_c_ring_debug_t diagnostic;
 uint8_t pi_link_c_ring_paused(void) {return diagnostic.empty;}
-static float search_y;
+static float search_x,search_y;
 void pi_link_get_c_ring_debug(pi_c_ring_debug_t *v) {*v=diagnostic;}
 static void competition_field_to_ops(float x,float y,float *ox,float *oy) {*ox=x;*oy=y;}
 uint32_t ops_nav_move_to_limited(float x,float y,float yaw,float speed,uint32_t timeout) {
-    assert(x==g_mission.request.x && yaw==start_yaw+g_mission.request.yaw_deg);
+    assert((g_mission.request.phase==P_T_PLACE?y==g_mission.request.y:x==g_mission.request.x) &&
+           yaw==start_yaw+g_mission.request.yaw_deg);
+    search_x=x;
     assert(speed==.10f && timeout==4000U);
     search_y=y;g_ops_nav.state=OPS_NAV_RUNNING;
     return g_ops_nav.ack_id=++g_ops_goal.request_id;
@@ -349,6 +351,20 @@ int main(void) {
     assert(dispatched && !survey.mask);poll(450);
     assert(!dispatched && survey.mask==7 && survey.point[0].dx==100 && survey.point[2].dx==-100);
     survey.mask=0; /* no W reference */
+    begin(OBS_SLOT,P_T_PLACE,0,2,500);
+    target=(pi_target_t){.task=PI_TASK_RING,.task_generation=4};
+    diagnostic.single_id=1;diagnostic.tick=550;poll(550);poll(800);
+    assert(c_search.id && fabsf(search_x-(settings.points[CP_T3].x-.10f))<.0001f);
+    target.valid=1;poll(815);assert(c_search.stopping);
+    g_ops_nav.ack_id=g_ops_goal.request_id;g_ops_nav.state=OPS_NAV_STOPPED;
+    poll(830);assert(!dispatched && !c_search.id);
+    begin(OBS_SLOT,P_T_PLACE,0,0,850);
+    diagnostic.single_id=3;diagnostic.tick=900;target.valid=0;poll(900);poll(1100);
+    assert(c_search.id && fabsf(search_x-(settings.points[CP_T1].x+.10f))<.0001f);
+    target.valid=1;poll(1110);assert(c_search.stopping);
+    g_ops_nav.ack_id=g_ops_goal.request_id;g_ops_nav.state=OPS_NAV_STOPPED;
+    poll(1120);assert(!dispatched && !c_search.id);
+    puts("PASS T1 -X, T3 +X, stop before XY without N survey");
     begin(OBS_SLOT,P_C_PLACE,0,2,500);
     target=(pi_target_t){.task=PI_TASK_RING,.valid=0,.task_generation=4,.dx=-185};
     diagnostic.single_id=3;diagnostic.tick=550;poll(550);poll(800);

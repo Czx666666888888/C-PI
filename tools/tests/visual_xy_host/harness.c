@@ -344,8 +344,17 @@ int main(int argc,char **argv) {
   pi_link_select_ring(&s,0,7);ring_frames(-30,80,-140,3,80);
   pi_link_select_ring(&s,2,7);ring_frames(-30,80,-140,3,-140);
   pi_link_select_ring(&s,0,3);ring_frames(-30,80,0,2,999);
-  pi_link_select_ring(&s,0,3);ring_frames(-140,-30,0,2,-30);
+  pi_link_select_ring(&s,0,3);ring_frames(-140,-30,0,2,999);
   assert(!pi_link_c_ring_locked());
+  {
+   pi_target_t t;
+   uint8_t pair[]={0,0,0,130,146,255,238,255,247,254,235,255,9};
+   tick+=60;hb();send_frame(7,pair,sizeof(pair),0);pi_link_get_control_target(&t);
+   assert(t.valid && t.dx==-110 && pi_link_c_ring_locked());
+   uint8_t one[]={0,0,0,129,146,255,238,255,3};
+   pi_link_select_ring(&s,2,4);
+   tick+=60;hb();send_frame(7,one,sizeof(one),0);assert(pi_link_c_ring_locked());
+  }
   puts("automatic full/partial rings, T at 0 degrees and C map first frame PASS");return 0;
  }
  if(!strcmp(mode,"ring_order")) {

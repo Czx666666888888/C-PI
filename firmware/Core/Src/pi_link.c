@@ -687,6 +687,7 @@ uint8_t pi_link_rearm_empty_raw(const pi_target_t *sample) {
 }
 static int16_t competition_dx, competition_dy;
 static uint8_t ring_slot,ring_empty;
+static uint8_t reverse_ring_order;
 static uint16_t ring_radius;
 static uint8_t within_ring_lock(const pi_ring_t *r) {
     int32_t dx=r->dx-competition_dx,dy=r->dy-competition_dy;
@@ -708,15 +709,13 @@ void pi_link_select_ring(const pi_selection_t *selection,uint8_t slot,uint8_t em
     competition_selection=*selection;
     competition_selection.color=0;
     competition_hand.enabled=competition_locked=competition_lost=0;
-    /* Image order at C is 1,2,3. Only T still sees 3,2,1. */
-    if(selection->enabled==PI_SELECT_C_RING) {
+    /* Share the numbered-ring tracker. Keep IDs and inventory in map order. */
+    reverse_ring_order=selection->enabled==PI_SELECT_T_RING;
+    if(reverse_ring_order) competition_selection.enabled=PI_SELECT_C_RING;
+    if(competition_selection.enabled==PI_SELECT_C_RING) {
         const char *last=c_view.slot==slot?c_view.last_loss:NULL;
         memset(&c_view,0,sizeof(c_view));c_view.last_loss=last;
         c_view.slot=slot;c_view.reason="WAIT FRAME";
-    }
-    if(selection->enabled==PI_SELECT_T_RING && slot<3U) {
-        slot=(uint8_t)(2U-slot);
-        empty_mask=(uint8_t)(((empty_mask&1U)<<2)|(empty_mask&2U)|((empty_mask&4U)>>2));
     }
     ring_slot=slot;ring_empty=empty_mask;ring_radius=selection->continuity_px;
     reset_filter();
@@ -797,6 +796,9 @@ static uint8_t station_ring(pi_target_t *t) {
     }
     if(s->enabled==PI_SELECT_C_RING) {
         uint8_t wanted=ring_slot+1U;
+        if(reverse_ring_order && n>1U) {
+            pi_ring_t swap=row[0];row[0]=row[n-1U];row[n-1U]=swap;
+        }
         c_view.reason="SLOT ORDER";
         if(n==3U) candidate=ring_slot; /* sorted physical order overrides distance */
         else if(n==2U) {
@@ -815,7 +817,7 @@ static uint8_t station_ring(pi_target_t *t) {
             }
             candidate=0U;
         }
-    } else if((s->enabled==PI_SELECT_AUTO || s->enabled==PI_SELECT_T_RING) && n<3U && !competition_locked) {
+    } else if(s->enabled==PI_SELECT_AUTO && n<3U && !competition_locked) {
         candidate=pi_link_partial_ring(row,n);
         if(candidate>=n) return 0;
     }
