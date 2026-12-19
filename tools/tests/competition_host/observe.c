@@ -209,11 +209,12 @@ static void raw_tests(void) {
     publish_raw_view(&g_mission.request);
     assert(raw_view.seen==1 && !raw_view.match_ok);
     frame.block_count=2;frame.blocks[1]=frame.blocks[0];
-    alignment_poll(535);assert(!raw_aim.valid);
+    alignment_poll(535);assert(!raw_aim.valid && !raw_aim.empty);
     frame.blocks[1].dx+=25;alignment_poll(540);assert(raw_aim.valid && !raw_aim.dx);
-    frame.block_count=0;alignment_poll(555);assert(!raw_aim.valid);
+    frame.block_count=0;alignment_poll(555);assert(!raw_aim.valid && raw_aim.empty);
+    frame.valid=0;alignment_poll(565);assert(!raw_aim.valid && !raw_aim.empty);
     raw_frame(600,0,2,4,5);assert(raw_aim.valid && raw_aim.dy==4);
-    alignment_poll(951);assert(!raw_aim.valid);
+    alignment_poll(951);assert(!raw_aim.valid && !raw_aim.empty);
     assert(submissions==1);
     frame=(pi_localization_t){0};
     assert(!g_visual_xy.runtime_request && !cancels);

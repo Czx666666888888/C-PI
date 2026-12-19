@@ -40,7 +40,7 @@ static volatile uint16_t rack_fd_reply; /* bit8 seen, bit9 rejected, low byte dr
 static volatile uint8_t rack_fd_wait;
 /* Raw OLED snapshot: Task04 publishes, display task only reads. */
 /* The nearest unambiguous cap, regardless of colour, while OPS holds R. */
-typedef struct { uint32_t request,capture; int16_t dx,dy; uint8_t valid,color;uint16_t seq; } raw_aim_t;
+typedef struct { uint32_t request,capture; int16_t dx,dy; uint8_t valid,color;uint16_t seq; uint8_t empty; } raw_aim_t;
 static volatile raw_aim_t raw_aim;
 static const char * volatile raw_stage;
 static volatile int raw_reach10;
@@ -1039,7 +1039,7 @@ static uint32_t raw_session_id;
 static uint8_t raw_block_session(const mission_request_t *q,uint32_t now) {
     if(!need_align || align_finished || raw_session_id==q->id) return 1;
     if(expected_pi_task!=PI_TASK_BLOCK && !request_pi(PI_TASK_BLOCK)) return 0;
-    raw_aim.valid=0;raw_session_id=q->id;xy_wait_at=now;
+    raw_aim.valid=raw_aim.empty=0;raw_session_id=q->id;xy_wait_at=now;
     return 1;
 }
 static void raw_observe(const mission_request_t *q,uint32_t now) {
@@ -1067,6 +1067,7 @@ static void raw_observe(const mission_request_t *q,uint32_t now) {
             best=d;tie=0;v.color=b->color;
             v.dx=b->dx-PI_GRIP_DX;v.dy=b->dy-PI_GRIP_DY;
         }
+        v.empty=(uint8_t)(loc.block_count==0U);
         v.valid=(uint8_t)(v.color && !tie);
     }
     taskENTER_CRITICAL();raw_aim=v;taskEXIT_CRITICAL();
@@ -1166,7 +1167,8 @@ static void publish_raw_view(const mission_request_t *q) {
     if(a.request==q->id && a.valid) {
         v.seen=a.color;v.match_ok=(a.color==q->color);v.dx=a.dx;v.dy=a.dy;
     }
-    v.stage=!pi_bound?"WAIT PI":!v.seen?"WAIT FRAME":raw_stage?raw_stage:"WAIT ARM";
+    v.stage=!pi_bound?"WAIT PI":(!v.seen && !(a.request==q->id && a.empty))?
+            "WAIT FRAME":raw_stage?raw_stage:"WAIT ARM";
     taskENTER_CRITICAL();raw_view=v;taskEXIT_CRITICAL();
 }
 static uint8_t raw_entry(const mission_request_t *q) {
@@ -1225,7 +1227,7 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
         dispatched=1;nav_id=0;xy_started=0;
         waiting_for_raw=0;request_watch_at=now;
         if(q.kind==MC_ARM && q.action==PICK_RAW) {
-            raw_session_id=0;raw_aim.valid=0;
+            raw_session_id=0;raw_aim.valid=raw_aim.empty=0;
         }
         if(!recall_stop(&q)) {fault(ME_INVENTORY,0x74010,now);return;}
         g_mission.request.x=q.x;g_mission.request.y=q.y;

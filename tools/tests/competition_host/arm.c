@@ -137,7 +137,7 @@ static void step(void) {
 }
 static void see(unsigned color,int dx,int dy,unsigned count) {
     for(unsigned i=0;i<count;i++) {
-        raw_aim=(raw_aim_t){aq.id,test_clock+1,dx,dy,1,color,(uint16_t)(test_clock+1)};
+        raw_aim=(raw_aim_t){aq.id,test_clock+1,dx,dy,1,color,(uint16_t)(test_clock+1),0};
         step();
     }
 }
@@ -278,6 +278,47 @@ static void fd_tests(void) {
     memset((void *)feedback,0,sizeof(feedback));
     puts("PASS ID6 partial TX, absent/rejected ACK, no start, stalled travel, same goal, OLED");
 }
+/* Sample the real rack FSM using camera timestamps, including a delayed
+ * publication and repeated Task06 polls of one empty packet. */
+static int sample_stop(uint32_t t,unsigned color,int dx) {
+    moto_info_t gm={0};
+    test_clock=t+180;
+    feedback[1]=(axis_feedback_t){.pos_seen=1,.vel_seen=1,.pos_tick=test_clock,.vel_tick=test_clock};
+    raw_aim=(raw_aim_t){.request=aq.id,.capture=t,.seq=(uint16_t)t,.color=color,
+                        .valid=color!=0,.empty=!color,.dx=dx,.dy=9};
+    return rack_step(test_clock,&gm);
+}
+static void start_stop_test(void) {
+    rack.calibrated=1;rack.locked=0;aq.color=1;reached=1;
+    rack_watch(800);
+    assert(!sample_stop(900,2,21) && !dwell.armed);
+    assert(!sample_stop(1032,2,21) && dwell.armed);
+    assert(!sample_stop(1164,1,25));
+}
+static void gap_tests(void) {
+    start_stop_test();assert(sample_stop(1296,1,25)==1);
+    start_stop_test();assert(!sample_stop(1263,1,25));assert(sample_stop(1264,1,25)==1);
+    start_stop_test();assert(sample_stop(1464,1,35)==1);
+    start_stop_test();assert(!sample_stop(1465,1,25) && dwell.first==1465);
+    start_stop_test();
+    assert(!sample_stop(1296,0,0) && !sample_stop(1396,0,0));
+    assert(sample_stop(1446,1,25)==1);
+    start_stop_test();
+    assert(!sample_stop(1296,0,0) && !sample_stop(1396,0,0));
+    assert(!sample_stop(1447,1,25) && dwell.first==1447);
+    start_stop_test();assert(!sample_stop(1296,0,0));
+    assert(!sample_stop(1428,1,36) && dwell.first==1428);
+    start_stop_test();assert(!sample_stop(1296,0,0));
+    assert(!sample_stop(1447,0,0) && !dwell.color && !dwell.in_gap);
+    start_stop_test();assert(!sample_stop(1296,0,0));
+    assert(!sample_stop(1428,2,25) && dwell.color==2 && dwell.first==1428);
+    rack_watch(800);assert(!sample_stop(900,1,25));
+    assert(!sample_stop(1032,0,0) && !sample_stop(1164,1,25) && !dwell.armed);
+    assert(!sample_stop(1296,1,25) && !dwell.armed);
+    raw_aim=(raw_aim_t){0};memset(&dwell,0,sizeof(dwell));
+    memset((void *)feedback,0,sizeof(feedback));
+    puts("PASS 132 ms capture, 100 ms stability, 150/151 ms empty grace, 300/301 ms spacing, drift and rearm");
+}
 static void rack_fault_tests(void) {
     moto_info_t gm={0};
     unsigned before=rack_stops;
@@ -331,7 +372,7 @@ static void rack_fault_tests(void) {
     test_clock=4000;
     rack.running=0;rack_watch(3990);rack.zero=0;rack.yaw=210;
     feedback[1]=(axis_feedback_t){.pos_seen=1,.vel_seen=1,.vel_tick=4000,.pos_tick=4000,.pos=-12,.rpm=24};
-    raw_aim=(raw_aim_t){aq.id,3999,30,-8,1,1,1};
+    raw_aim=(raw_aim_t){aq.id,3999,30,-8,1,1,1,0};
     gm.rotor_angle=4778;
     assert(rack_step(4000,&gm)==-0x81039 && !rack_speed);
     raw_aim.valid=0;rack.running=1;
@@ -341,6 +382,7 @@ static void rack_fault_tests(void) {
     puts("PASS ID6 home timeout, home failure, stale speed and abort");
 }
 int main(void) {
+    gap_tests();
     fd_tests();
     rack_fault_tests();
     startup_oled_test();
@@ -503,9 +545,10 @@ int main(void) {
                 see(2,0,0,1);see(1,0,0,7);assert(ast==A_ALIGN);
                 see(2,0,0,6);assert(dwell.armed);
                 see(1,25,9,1);for(int k=0;k<6;k++) step();assert(ast==A_ALIGN);
-                see(1,25,9,1);assert(ast==A_ALIGN); /* gap exceeds 100 ms */
-                see(1,25,9,3);raw_aim.valid=0;step();
-                see(1,25,9,5);assert(ast==A_ALIGN);
+                raw_aim=(raw_aim_t){.request=aq.id,.capture=test_clock+1,.empty=1,.seq=88};
+                step();assert(ast==A_ALIGN && dwell.in_gap && !strcmp(raw_stage,"EMPTY HOLD"));
+                for(int k=0;k<5;k++) step();
+                assert(ast==A_ALIGN && dwell.in_gap && dwell.armed);
                 see(1,25,9,1);assert(ast==A_LOWER);
                 assert(rack_moves==1 && !need_align);
                 puts("PASS calibration resumes, skips first target, rejects gaps, flicker and duplicate frames");

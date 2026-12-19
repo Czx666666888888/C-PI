@@ -187,15 +187,18 @@ static void rack_stop_track(uint32_t now,const moto_info_t *gm) {
     rack.running=0;
 }
 /* Task06 consumes capture times, never the count of scheduler polls.
- * Empty/ambiguous frames interrupt stability and cannot prove a new dwell. */
+ * Only a fresh, unambiguous block can confirm a new dwell. */
 #define RAW_STABLE_MS 100U
 #define RAW_DRIFT_PX 10
 #define RAW_FRAME_GAP_MS 300U
+#define RAW_EMPTY_MS 150U
 #define RAW_CHANGE_MS 1500U
 static struct {
     uint8_t color,following,armed,have_frame;
     uint16_t seq;
     uint32_t first,last,other;
+    uint32_t empty_at,empty_capture;
+    uint8_t in_gap;
     int16_t min_x,max_x,min_y,max_y;
 } dwell;
 
@@ -209,9 +212,8 @@ static void rack_watch(uint32_t now) {
     raw_stage=rack.calibrated?"WAIT CHANGE":"WAIT BLOCK";
 }
 static uint8_t stable_cap(const raw_aim_t *v) {
-    /* Bound each axis over the whole stop, not just adjacent frames.
-     * Two observations separated by more than the window cannot prove it. */
-    if(!dwell.color || dwell.color!=v->color || v->capture-dwell.last>RAW_STABLE_MS ||
+    /* The stability duration and maximum spacing of valid samples are independent. */
+    if(!dwell.color || dwell.color!=v->color || v->capture-dwell.last>RAW_FRAME_GAP_MS ||
        v->dx-dwell.min_x>RAW_DRIFT_PX || dwell.max_x-v->dx>RAW_DRIFT_PX ||
        v->dy-dwell.min_y>RAW_DRIFT_PX || dwell.max_y-v->dy>RAW_DRIFT_PX) {
         dwell.color=v->color;dwell.first=v->capture;
@@ -329,8 +331,27 @@ static int rack_step(uint32_t now,const moto_info_t *gm) {
     taskENTER_CRITICAL();v=raw_aim;taskEXIT_CRITICAL();
     dt=fminf(.04f,(now-rack.last)*.001f);rack.last=now;
     if(dwell.armed && now-dwell.other>RAW_CHANGE_MS) dwell.armed=0;
-    if(!v.valid || v.request!=aq.id || now-v.capture>350U ||
-       (dwell.have_frame && (int32_t)(v.capture-dwell.last)<0)) {
+    /* A zero-count localization from the active task is distinct from a
+     * stale link, a tie or a lost OPS hold. Never drive or pick on a gap. */
+    uint8_t current=(v.request==aq.id && now-v.capture<=350U &&
+                     (!dwell.have_frame || (int32_t)(v.capture-dwell.last)>=0));
+    if(rack.calibrated && current && v.empty && dwell.color &&
+       (int32_t)(v.capture-dwell.last)>0 && !dwell.in_gap) {
+        dwell.in_gap=1;dwell.empty_at=now;dwell.empty_capture=v.capture;
+    }
+    if(dwell.in_gap) {
+        if(!current || now-dwell.empty_at>RAW_EMPTY_MS ||
+           v.capture-dwell.empty_capture>RAW_EMPTY_MS ||
+           v.capture-dwell.last>RAW_FRAME_GAP_MS) {
+            dwell.color=0;
+        } else if(v.empty) {
+            raw_stage="EMPTY HOLD";return 0;
+        } else if(v.valid && (int32_t)(v.capture-dwell.empty_capture)<=0) {
+            return 0;
+        }
+        dwell.in_gap=0;
+    }
+    if(!current || !v.valid || v.empty) {
         rack_stop_track(now,gm);
         dwell.color=dwell.following=0;rack.started=0;raw_stage="WAIT BLOCK";return 0;
     }
