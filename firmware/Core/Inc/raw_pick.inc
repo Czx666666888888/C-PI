@@ -21,7 +21,7 @@ static struct {
 
 enum {
     R_REPLY=0x81040, R_POS_LOST, R_VEL_LOST, R_GAP, R_STALL, R_DISABLED,
-    R_PARK_DRIFT, R_LOCK_DRIFT, R_STATUS_LOST, R_UNSTABLE,
+    R_LOCK_DRIFT=0x81047, R_STATUS_LOST, R_UNSTABLE,
     R_TX_FAIL=0x81050, R_NO_ACK, R_REJECTED, R_NO_START, R_NOT_REACHED
 };
 #define R_TX_GAP_MS 10U
@@ -71,7 +71,7 @@ static void rack_display(char rows[8][22],const rack_diag_t *v) {
     static const char *const stages[]={"--","MODE","CURRENT","CONFIG","START","HOME",
         "CHECK","ZERO","MOVE","TRACK","LOCK","PARK"};
     static const char *const causes[]={"CAN REPLY","POS TIMEOUT","VEL TIMEOUT","CAN GAP",
-        "STALL","DISABLED","PARK DRIFT","LOCK DRIFT","NO STATUS","UNSTABLE"};
+        "STALL","DISABLED","RESERVED","LOCK DRIFT","NO STATUS","UNSTABLE"};
     if(v->state==R_MOVE) {
         static const char *const errors[]={"TX FAILED","NO ACK","FD REJECT","NO START","NOT AT GOAL"};
         const char *why=v->code>=R_TX_FAIL && v->code<=R_NOT_REACHED?errors[v->code-R_TX_FAIL]:
@@ -146,7 +146,6 @@ static int rack_bad(uint32_t now) {
     if(!rack_flags || (int32_t)(now-rack_status_at)>=(int32_t)R_STATUS_MS) return R_STATUS_LOST;
     raw_reach10=(int)roundf((rack.zero-a.pos)*10.f);
     if(rack.state==R_LOCK && fabsf(a.pos-rack.locked)>3.f) return R_LOCK_DRIFT;
-    if(rack.state==R_PARK && fabsf(a.pos-rack.goal)>3.f) return R_PARK_DRIFT;
     return 0;
 }
 /* Every FD position command has two CAN fragments. Do not replay a

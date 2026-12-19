@@ -306,7 +306,14 @@ static void rack_fault_tests(void) {
     rack_flags=0x101;rack.state=R_PARK;rack.goal=4;
     rack_status_at=900;assert(rack_bad(1200)==R_STATUS_LOST);
     rack_status_at=1200;
-    assert(rack_bad(1200)==R_PARK_DRIFT);
+    assert(!rack_bad(1200)); /* No parked-position trip after homing. */
+    rack.goal=rack.zero-RACK_OBSERVE_DEG;
+    feedback[1].pos=rack.goal+20.f;
+    assert(!rack_bad(1200) && rack.goal==rack.zero-RACK_OBSERVE_DEG);
+    feedback[1].pos=rack.goal-20.f;
+    assert(!rack_bad(1200) && R_LOCK_DRIFT==0x81047);
+    rack_flags=0x109;assert(rack_bad(1200)==R_STALL);
+    rack_flags=0x101;feedback[1].pos=0;
     rack.state=R_LOCK;rack.locked=4;
     assert(rack_bad(1200)==R_LOCK_DRIFT);
     clears=reenables=0;
