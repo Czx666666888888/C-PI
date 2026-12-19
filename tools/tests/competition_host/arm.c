@@ -502,8 +502,11 @@ int main(void) {
                 raw_aim.valid=0;step();see(1,0,0,7);assert(ast==A_ALIGN);
                 see(2,0,0,1);see(1,0,0,7);assert(ast==A_ALIGN);
                 see(2,0,0,6);assert(dwell.armed);
-                see(1,0,0,1);for(int k=0;k<6;k++) step();assert(ast==A_ALIGN);
-                see(1,0,0,1);assert(ast==A_LOWER);
+                see(1,25,9,1);for(int k=0;k<6;k++) step();assert(ast==A_ALIGN);
+                see(1,25,9,1);assert(ast==A_ALIGN); /* gap exceeds 100 ms */
+                see(1,25,9,3);raw_aim.valid=0;step();
+                see(1,25,9,5);assert(ast==A_ALIGN);
+                see(1,25,9,1);assert(ast==A_LOWER);
                 assert(rack_moves==1 && !need_align);
                 puts("PASS calibration resumes, skips first target, rejects gaps, flicker and duplicate frames");
             } else {
@@ -546,12 +549,21 @@ int main(void) {
             arm_box.id++;arm_box.action=PICK_RAW;arm_box.item=1;arm_box.color=2;
             need_align=align_finished=align_released=0;step();
             unsigned speeds=rack_speed;
-            see(2,0,0,10);assert(!dwell.armed && ast==A_ALIGN);
-            see(4,0,0,6);assert(dwell.armed);
-            see(2,40,30,80);assert(!dwell.armed && angle==yaw && rack_speed==speeds);
-            see(2,0,0,7);assert(ast==A_ALIGN);
-            see(5,0,0,6);see(2,0,0,5);assert(ast==A_ALIGN);
-            see(2,0,0,1);assert(ast==A_LOWER && rack_speed==speeds);
+            unsigned positions=rack_moves;
+            see(2,25,9,10);assert(!dwell.armed && ast==A_ALIGN);
+            see(4,35,-20,6);assert(dwell.armed);
+            for(int k=0;k<80;k++) see(2,40+(k%8)*3,30,1);
+            assert(!dwell.armed && ast==A_ALIGN && angle==yaw && rack_speed==speeds);
+            see(2,25,9,7);assert(ast==A_ALIGN);
+            see(5,25,9,6);assert(dwell.armed);
+            /* Both extremes are near the first frame, but span 11 pixels. */
+            see(2,25,9,1);see(2,20,9,4);see(2,31,9,1);assert(ast==A_ALIGN);
+            see(2,31,4,4);see(2,31,15,1);assert(ast==A_ALIGN);
+            reached=0;see(2,25,9,6);assert(ast==A_ALIGN);
+            reached=1;see(2,25,9,1);see(2,30,4,4);assert(ast==A_ALIGN);
+            see(2,20,14,1);
+            assert(ast==A_LOWER && rack_speed==speeds && rack_moves==positions && angle==yaw);
+            puts("PASS fixed pickup: off-centre witness and target, per-axis 10 px span, no XY commands");
             for(int k=0;k<260 && arm_result.id!=arm_box.id;k++) step();
             assert(arm_result.id==arm_box.id && rack.state==R_PARK);
             n=0;arm_box.id++;arm_box.action=STOW;arm_box.slot=0;arm_box.item=2;

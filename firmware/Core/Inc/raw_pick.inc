@@ -189,14 +189,14 @@ static void rack_stop_track(uint32_t now,const moto_info_t *gm) {
 /* Task06 consumes capture times, never the count of scheduler polls.
  * Empty/ambiguous frames interrupt stability and cannot prove a new dwell. */
 #define RAW_STABLE_MS 100U
-#define RAW_DRIFT_PX 5
+#define RAW_DRIFT_PX 10
 #define RAW_FRAME_GAP_MS 300U
 #define RAW_CHANGE_MS 1500U
 static struct {
     uint8_t color,following,armed,have_frame;
     uint16_t seq;
     uint32_t first,last,other;
-    int16_t dx,dy;
+    int16_t min_x,max_x,min_y,max_y;
 } dwell;
 
 static uint8_t restore_raw(void) {
@@ -209,10 +209,19 @@ static void rack_watch(uint32_t now) {
     raw_stage=rack.calibrated?"WAIT CHANGE":"WAIT BLOCK";
 }
 static uint8_t stable_cap(const raw_aim_t *v) {
-    if(!dwell.color || dwell.color!=v->color || v->capture-dwell.last>RAW_FRAME_GAP_MS ||
-       abs(v->dx-dwell.dx)>RAW_DRIFT_PX || abs(v->dy-dwell.dy)>RAW_DRIFT_PX) {
+    /* Bound each axis over the whole stop, not just adjacent frames.
+     * Two observations separated by more than the window cannot prove it. */
+    if(!dwell.color || dwell.color!=v->color || v->capture-dwell.last>RAW_STABLE_MS ||
+       v->dx-dwell.min_x>RAW_DRIFT_PX || dwell.max_x-v->dx>RAW_DRIFT_PX ||
+       v->dy-dwell.min_y>RAW_DRIFT_PX || dwell.max_y-v->dy>RAW_DRIFT_PX) {
         dwell.color=v->color;dwell.first=v->capture;
-        dwell.dx=v->dx;dwell.dy=v->dy;
+        dwell.min_x=dwell.max_x=v->dx;
+        dwell.min_y=dwell.max_y=v->dy;
+    } else {
+        if(v->dx<dwell.min_x) dwell.min_x=v->dx;
+        if(v->dx>dwell.max_x) dwell.max_x=v->dx;
+        if(v->dy<dwell.min_y) dwell.min_y=v->dy;
+        if(v->dy>dwell.max_y) dwell.max_y=v->dy;
     }
     dwell.seq=v->seq;dwell.last=v->capture;dwell.have_frame=1;
     return v->capture-dwell.first>=RAW_STABLE_MS;
@@ -330,13 +339,12 @@ static int rack_step(uint32_t now,const moto_info_t *gm) {
      * for the first image after BOTH axes have stopped. */
     if((int32_t)(v.capture-rack.after)<=0) return 0;
     uint8_t fresh=!dwell.have_frame || (v.seq!=dwell.seq && (int32_t)(v.capture-dwell.last)>0);
-    uint8_t centered=abs(v.dx)<=4 && abs(v.dy)<=6;
     if(rack.calibrated) {
         /* No more image-driven motor commands until the next batch. */
         if(!fresh) return 0;
-        if(!centered || !gimbal_is_target_reached(gm->rotor_angle,gm->rotor_speed) ||
+        if(!gimbal_is_target_reached(gm->rotor_angle,gm->rotor_speed) ||
            fabsf(a.pos-rack.locked)>1.f || fabsf(a.rpm)>2.f) {
-            dwell.color=0;raw_stage="WAIT CENTER";return 0;
+            dwell.color=0;raw_stage="WAIT POSE";return 0;
         }
         if(!stable_cap(&v)) {raw_stage="STABLE 100";return 0;}
         if(v.color!=aq.color) {
@@ -357,7 +365,8 @@ static int rack_step(uint32_t now,const moto_info_t *gm) {
     if(fresh) {
         dwell.last=v.capture;dwell.seq=v.seq;dwell.have_frame=1;
     }
-    if(!centered) {
+    /* Pixel centring is only for the initial calibration of this batch. */
+    if(abs(v.dx)>4 || abs(v.dy)>6) {
         /* One sample drives both axes. Hold each independently inside its
          * deadband. The 10 ms control loop can reuse a still-current frame. */
         if(abs(v.dx)>4) {
