@@ -3,6 +3,7 @@
 import argparse
 import json
 import logging
+import os
 import signal
 import struct
 import subprocess
@@ -151,6 +152,8 @@ def block_candidates(blocks, shape):
 
 def camera_worker(config, observation, stop, preview=False, qr_observation=None,
                   position_observation=None, tasks=None, *, block_debug=False):
+    # V4L2 otherwise blocks a task switch for ten seconds on a stalled USB stream.
+    os.environ.setdefault('OPENCV_VIDEOIO_V4L_SELECT_TIMEOUT', '2')
     import cv2
     from vision.capture import LatestCapture
     from vision.detector import COLORS, detect, detect_rings
@@ -168,6 +171,8 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
     primary_camera = config['camera']
     qr_camera = config.get('qr_camera') or primary_camera
     switch_camera = tasks is not None and qr_camera != primary_camera
+    qr_rates = (30, 25, 15)
+    qr_rate_index = 0
     active_camera = None
     camera_frame = 0
     dropped_frames = 0
@@ -210,6 +215,9 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
         while not stop.is_set():
             task = tasks.snapshot()[0] if tasks is not None else standalone_task
             device = camera_for(task)
+            dedicated_qr = switch_camera and task == TaskCode.QR
+            if not dedicated_qr:
+                qr_rate_index = 0
             try:
                 if worker_count and workers is None and tasks is not None:
                     from vision.block_workers import BlockWorkers
@@ -222,7 +230,7 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
                     if result_path:
                         result_path.unlink(missing_ok=True)
                 if cap is None:
-                    if config.get('lock_video_fps', False):
+                    if not dedicated_qr and config.get('lock_video_fps', False):
                         try:
                             subprocess.run(['v4l2-ctl', '-d', device, '-c',
                                             'exposure_dynamic_framerate=0'],
@@ -232,18 +240,21 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
                     cap = cv2.VideoCapture(device, cv2.CAP_V4L2)
                     if not cap.isOpened():
                         raise RuntimeError('open failed')
-                    mjpg = cv2.VideoWriter_fourcc(*'MJPG')
-                    cap.set(cv2.CAP_PROP_FOURCC, mjpg)
+                    # The dedicated 058f:5608 only advertises uncompressed YUYV.
+                    fmt = 'YUYV' if dedicated_qr else 'MJPG'
+                    fps = qr_rates[qr_rate_index] if dedicated_qr else 30
+                    fourcc = cv2.VideoWriter_fourcc(*fmt)
+                    cap.set(cv2.CAP_PROP_FOURCC, fourcc)
                     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
                     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-                    cap.set(cv2.CAP_PROP_FPS, 30)
-                    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-                    if video_path and int(cap.get(cv2.CAP_PROP_FOURCC)) == mjpg:
+                    cap.set(cv2.CAP_PROP_FPS, fps)
+                    cap.set(cv2.CAP_PROP_BUFFERSIZE, 3 if dedicated_qr else 1)
+                    if video_path and not dedicated_qr and int(cap.get(cv2.CAP_PROP_FOURCC)) == fourcc:
                         cap.set(cv2.CAP_PROP_CONVERT_RGB, 0)
                     capture = LatestCapture(cap, video_path)
                     active_camera = device
                     camera_frame = 0
-                    LOG.info('camera opened %s (task %s)', device, task)
+                    LOG.info('camera opened %s (task %s), requested %s %d fps', device, task, fmt, fps)
                 if switch_camera:
                     sample = capture.next(camera_frame, stop,
                                           interrupt=lambda: camera_for(tasks.snapshot()[0]) != device)
@@ -265,6 +276,8 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
                         raise RuntimeError('invalid camera JPEG')
                 if frame.shape[:2] != (480, 640):
                     raise RuntimeError('camera must deliver 640x480 for existing reference')
+                if dedicated_qr and camera_frame == 1:
+                    LOG.info('QR camera first frame received at requested %d fps', fps)
                 if revision != last_revision:
                     stable_qr.reset()
                     last_qr = None
@@ -381,7 +394,14 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
                     qr_observation.set(None, time.monotonic())
                 LOG.warning('camera unavailable %s: %s; retrying', device, exc)
                 release_camera()
-                stop.wait(config['retry_seconds'])
+                if dedicated_qr:
+                    qr_rate_index = (qr_rate_index + 1) % len(qr_rates)
+                    if destination:
+                        try:
+                            destination.unlink(missing_ok=True)
+                        except OSError as error:
+                            LOG.warning('could not clear stale QR preview: %s', error)
+                stop.wait(min(.2, config['retry_seconds']) if dedicated_qr else config['retry_seconds'])
     finally:
         if workers is not None:
             workers.close()

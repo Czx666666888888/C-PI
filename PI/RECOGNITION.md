@@ -86,7 +86,8 @@ UTF-8 文本上限 240 字节，超长结果不发布。识别丢失时清除结
 - color_detection.roi：[x,y,width,height]，默认整个 640×480 画面。
 - color_detection.reference：[x,y]，默认 [290,260]。
 - stable_frames、stable_tolerance_px 为兼容旧配置保留，不再用于圆环上报。
-- qr_every_frames、qr_stable_frames：二维码检测间隔和确认次数。
+- 二维码默认每个处理帧检测一次，连续两次相同即确认并立即发送，之后每 200 ms 刷新。断流清空确认记录。
+- 独立扫码相机 058f:5608 使用 640×480 YUYV，失败时释放后依次尝试 30、25、15 fps，间隔最多 200 ms。OpenCV 的 V4L2 等待超时默认设为 2 秒，对该进程内两台相机生效，可通过 OPENCV_VIDEOIO_V4L_SELECT_TIMEOUT 覆盖。
 
 修改配置后重启服务生效。相机固定为 640×480 MJPG，避免参考点与分辨率不匹配。
 HSV 是初始阈值，不能将合成色块测试当作比赛材料准确率验收。

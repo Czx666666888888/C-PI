@@ -17,6 +17,33 @@ from vision.stability import PositionAverager, StableValue
 from communication.protocol import Parser, TaskCode, Type, encode, crc16
 
 class RecognitionTests(unittest.TestCase):
+    def test_dedicated_qr_reopens_yuyv_and_requires_fresh_confirmation(self):
+        stop, tasks, qr = threading.Event(), SerialTasks(), QRObservation()
+        tasks.command(TaskCode.QR, {TaskCode.QR}, lambda: None)
+        image = np.zeros((480, 640, 3), np.uint8)
+        def sample():
+            for attempt in range(3):
+                yield 1, image, time.monotonic(), time.time()
+                self.assertIsNone(qr.text)
+                if attempt < 2:
+                    yield RuntimeError('read failed')
+            yield 2, image, time.monotonic(), time.time()
+            stop.set()
+            yield None
+        config = dict(camera='primary', qr_camera='qr', target_color=None, log_seconds=5,
+                      retry_seconds=.001, lock_video_fps=True, qr_stable_frames=2)
+        with (patch('cv2.VideoCapture') as video, patch('vision.capture.LatestCapture') as capture,
+              patch('vision.qr.QRDetector') as detector, patch('main.subprocess.run') as controls):
+            detector.return_value.detect.return_value = ('156+123', None)
+            capture.return_value.next.side_effect = sample()
+            camera_worker(config, Observation(), stop, qr_observation=qr, tasks=tasks)
+            controls.assert_not_called()
+            settings = [call.args for call in video.return_value.set.call_args_list]
+            self.assertEqual([v for k, v in settings if k == cv2.CAP_PROP_FPS], [30, 25, 15])
+            self.assertEqual([v for k, v in settings if k == cv2.CAP_PROP_FOURCC],
+                             [cv2.VideoWriter_fourcc(*'YUYV')] * 3)
+            self.assertEqual(qr.text, '156+123')
+
     def test_departure_qr_then_stop_restores_primary_camera(self):
         tasks, stop = SerialTasks(), threading.Event()
         allowed = {TaskCode.STOP, TaskCode.QR}
