@@ -22,11 +22,12 @@ enum { CAN1=1, CAN_ID_EXT=4, CAN_RTR_DATA=0 };
 #define vTaskSuspendAll()
 #define xTaskResumeAll() 0
 static unsigned stops,closes,opens,enables,rack_stops,rack_moves,rack_speed;
+static unsigned clears,reenables;
 static float rack_pos=12.0f;
 #define X_V2_Modify_Ctrl_Mode(addr,save,mode) assert((addr)==6 && !(save) && (mode))
 #define X_V2_Modify_FOC_mA(addr,save,ma) assert((addr)==6 && !(save) && (ma)==6000)
 #define X_V2_Origin_Interrupt(addr) ((void)0)
-#define X_V2_Reset_Clog_Pro(addr) ((void)0)
+#define X_V2_Reset_Clog_Pro(addr) do {assert((addr)==6);clears++;} while(0)
 #define X_V2_Origin_Modify_Params(addr,sv,mode,dir,rpm,ms,sl,ma,t,pot) assert((addr)==6 && (mode)==2 && !(dir) && (ma)==800)
 #define X_V2_Origin_Trigger_Return(addr,mode,sync) assert((addr)==6 && (mode)==2)
 #define X_V2_Vel_LC_Control(addr,dir,acc,rpm,sync,ma) do {assert((addr)==6 && (rpm)<=24 && (ma)==6000);rack_speed++;} while(0)
@@ -34,7 +35,7 @@ static float rack_pos=12.0f;
 
 static int pwm_ok=1;
 #define X_V2_Stop_Now(addr,...) do {if((addr)==6U) rack_stops++;else stops++;} while(0)
-#define X_V2_En_Control(addr,...) do {if((addr)==5U) enables++;} while(0)
+#define X_V2_En_Control(addr,...) do {if((addr)==5U) enables++;else reenables++;} while(0)
 enum { S_FLAG=0x3a, S_OFLAG=0x3b, S_CPOS=0x36, S_VEL=0x35 };
 static unsigned reads;
 static void X_V2_Read_Sys_Params(unsigned addr,unsigned query) {
@@ -109,6 +110,12 @@ static void step(void) {
         a.pos=raw_lift;
         feedback[0]=a;
         a.pos=rack_pos;feedback[1]=a;
+        if(rack.state>=R_MOVE && test_clock-rack_status_at>=80U) {
+            CAN_HandleTypeDef bus={CAN1};
+            CAN_RxHeaderTypeDef h={CAN_ID_EXT,CAN_RTR_DATA,0x600U,3};
+            uint8_t d[8]={0x3a,1,0x6b};
+            competition_can_feedback(&bus,&h,d);
+        }
     }
     arm_state_t previous=ast;
     int v=competition_arm_poll(task04_tick);
@@ -235,7 +242,38 @@ static void rack_fault_tests(void) {
     assert(rack_step(1701,&gm)==-0x81032);
     rack.state=R_TRACK;rack.running=1;
     feedback[1]=(axis_feedback_t){.pos_seen=1,.vel_seen=1,.vel_tick=1100,.pos_tick=1200};
-    assert(rack_bad(1200));
+    assert(rack_bad(1200)==R_VEL_LOST);
+    rack_snapshot(R_VEL_LOST);
+    char rows[8][22];
+    g_mission.state=M_FAILED;g_mission.raw_error=R_VEL_LOST;
+    assert(competition_format_oled(rows));
+    g_mission.state=M_RUNNING;g_mission.raw_error=0;
+    assert(strstr(rows[1],"00081042") && strstr(rows[2],"VEL TIMEOUT"));
+    feedback[1].vel_tick=1200;feedback[1].pos_tick=1100;
+    assert(rack_bad(1200)==R_POS_LOST);
+    feedback[1].pos_tick=1200;feedback[1].epoch++;
+    assert(rack_bad(1200)==R_GAP);
+    feedback[1].epoch=0;feedback[1].errors++;
+    assert(rack_bad(1200)==R_REPLY);
+    feedback[1].errors=0;rack_flags=0x109;
+    assert(rack_bad(1200)==R_STALL);
+    rack_flags=0x100;assert(rack_bad(1200)==R_DISABLED);
+    rack_flags=0x101;rack.state=R_PARK;rack.goal=4;
+    rack_status_at=900;assert(rack_bad(1200)==R_STATUS_LOST);
+    rack_status_at=1200;
+    assert(rack_bad(1200)==R_PARK_DRIFT);
+    rack.state=R_LOCK;rack.locked=4;
+    assert(rack_bad(1200)==R_LOCK_DRIFT);
+    clears=reenables=0;
+    rack.state=R_CHECK;rack.since=1200;rack_flags=0;
+    assert(rack_step(1700,&gm)==-R_STATUS_LOST);
+    rack_flags=0x10d;assert(!rack_step(1710,&gm));
+    rack_flags=0x10d;assert(rack_step(2210,&gm)==-R_STALL && clears==1);
+    rack_flags=0x100;assert(!rack_step(2220,&gm));
+    rack_flags=0x100;assert(rack_step(2720,&gm)==-R_DISABLED && reenables==1);
+    rack_flags=0x101;assert(!rack_step(2730,&gm));
+    assert(rack_step(3730,&gm)==-R_UNSTABLE);
+    rack.state=R_TRACK;
     rack_abort();assert(rack_stops==before+1 && !rack.active);
     rack_stops=0;
     memset((void *)feedback,0,sizeof(feedback));
@@ -288,7 +326,20 @@ int main(void) {
         assert(!rack_moves && rack.state==R_HOME);
         d[1]=7;competition_can_feedback(&bus,&h,d);
         d[1]=3;competition_can_feedback(&bus,&h,d);step();
-        d[0]=0x3a;d[1]=1;competition_can_feedback(&bus,&h,d);step();
+        clears=reenables=0;d[0]=0x3a;
+        if(j) {
+            d[1]=j==1?4:8;competition_can_feedback(&bus,&h,d);step();
+            assert(clears==1 && !arm_result.done && rack.state==R_CHECK);
+            d[1]=0;competition_can_feedback(&bus,&h,d);step();
+            assert(reenables==1 && !arm_result.done);
+        }
+        d[1]=1;competition_can_feedback(&bus,&h,d);step();
+        assert(rack.state==R_ZERO && !arm_result.done);
+        rack_pos=16.f;step();rack_pos=12.f;step();
+        assert(rack.samples==1 && !arm_result.done);
+        competition_can_feedback(&bus,&h,d);
+        for(int k=0;k<4;k++) {step();assert(!arm_result.done && !rack_moves);}
+        assert(clears==(j!=0) && reenables==(j!=0));
         step();assert(arm_result.done && rack.state==R_PARK && !rack_moves);
         assert(rack.zero==12.f && rack_pos==12.f);
         assert(ast==A_IDLE);
@@ -459,6 +510,7 @@ int main(void) {
         competition_can_feedback(&bus,&h,reply);
         for(int i=0;i<600 && ast==A_CLEAR;i++) {
             task04_tick+=20;test_clock=task04_tick;
+            rack_status_at=test_clock; /* Keep ID6 healthy in the isolated ID5 stall test. */
             feedback[1].pos_tick=feedback[1].vel_tick=test_clock;
             feedback[0].frames++;feedback[0].pos=mark;
             feedback[0].pos_tick=feedback[0].vel_tick=test_clock;

@@ -34,7 +34,8 @@ static volatile axis_feedback_t feedback[2]; /* motor5 lift, motor6 reach */
 #define ID5_NO_REPLY 0x100U
 static volatile uint16_t enable_reply,move_reply;
 static volatile uint16_t id5_rejected;
-static volatile uint16_t rack_cfg,rack_ack,rack_home,rack_flags;
+static volatile uint16_t rack_cfg,rack_ack,rack_home,rack_flags,rack_last_flags;
+static volatile uint32_t rack_status_at;
 /* Raw OLED snapshot: Task04 publishes, display task only reads. */
 /* The nearest unambiguous cap, regardless of colour, while OPS holds R. */
 typedef struct { uint32_t request,capture; int16_t dx,dy; uint8_t valid,color;uint16_t seq; } raw_aim_t;
@@ -203,7 +204,10 @@ void competition_can_feedback(CAN_HandleTypeDef *can,const CAN_RxHeaderTypeDef *
         case 0x9A: rack_ack=v;return;
         case 0x3B: /* Retain busy and failure even across two ISR arrivals. */
             rack_home=v|(rack_home&0x208U)|((v&4U)?0x200U:0U);return;
-        case 0x3A: rack_flags=v|(rack_flags&12U);return;
+        case 0x3A:
+            rack_last_flags=v;rack_status_at=now;
+            rack_flags=v|(rack_flags&12U);return;
+        case 0x0E:
         case 0x45: case 0x46: case 0xC6: if(d[1]!=2U) feedback[1].errors++;return;
         default:break;
         }
@@ -1417,6 +1421,7 @@ static void arm_finish(uint32_t error,uint8_t raised) {
         idle_lift=raised?ap->carry_lift_deg:ap->contact_lift_deg;
         idle_angle=(aq.action==PICK_RAW || ast==A_RESTORE_RAW)?rack.yaw:COMP_WORK_DEG;
     }
+    if(error && rack.active && error>=0x81030U && error<=R_UNSTABLE) rack_snapshot(error);
     if(error) arm_stop();
     taskENTER_CRITICAL();arm_result=r;taskEXIT_CRITICAL();ast=A_IDLE;
 }
@@ -1469,6 +1474,7 @@ void competition_arm_init(void) {
     lift_ref.valid=0U;
     poll_rpm=id5_written=0;last_poll=HAL_GetTick()-10U;
     ast=A_IDLE;aq.id=0;task06_tick=HAL_GetTick();arm_ready=0;initialized=idle_pose=0;arm_fault=0;
+    memset((void *)&rack_diag,0,sizeof(rack_diag));
     memset(&rack,0,sizeof(rack));raw_stage=NULL;raw_reach10=0;
     visual_y_align_init();
 }
@@ -1512,8 +1518,12 @@ int16_t competition_arm_poll(uint32_t now) {
         arm_fault=0x81011;arm_stop();initialized=0;return 0;
     }
     if(arm_fault) return 0;
-    if(rack.active && rack_bad(now)) {
-        arm_fault=0x81036U;arm_stop();ast=A_IDLE;return 0;
+    if(rack.active) {
+        int code=rack_bad(now);
+        if(code) {
+            rack_snapshot((uint32_t)code);
+            arm_fault=(uint32_t)code;arm_stop();ast=A_IDLE;return 0;
+        }
     }
     taskENTER_CRITICAL();box=arm_box;taskEXIT_CRITICAL();
     if(ast==A_IDLE && box.id && box.id!=aq.id) {
@@ -1629,6 +1639,7 @@ int16_t competition_arm_poll(uint32_t now) {
         result=rack.state==R_PARK?1:rack_step(now,&gm);
         (void)xTaskResumeAll();
         if(drops!=g_chassis_can_tx_drop_count) result=-0x81035;
+        if(ast==A_HOME_RACK && !result) rack_snapshot(0);
         if(result<0) {arm_finish((uint32_t)-result,0);return 0;}
         if(result>0) {
             if(ast==A_HOME_RACK) {home_view.stage=0;arm_finish(0,0);}
@@ -1752,6 +1763,12 @@ int16_t competition_arm_poll(uint32_t now) {
     return voltage;
 }
 uint8_t competition_format_oled(char rows[8][22]) {
+    rack_diag_t diag;
+    taskENTER_CRITICAL();diag=rack_diag;taskEXIT_CRITICAL();
+    if((diag.code && g_mission.state==M_FAILED && g_mission.raw_error==diag.code) ||
+       (diag.state && !diag.code && ast==A_HOME_RACK && g_mission.state==M_RUNNING)) {
+        rack_display(rows,&diag);return 1;
+    }
     uint8_t failed_ring=(uint8_t)(g_mission.state==M_FAILED && numbered_ring(&g_mission.request) &&
         ((g_mission.raw_error>=0x75003U && g_mission.raw_error<=0x75008U) ||
          g_mission.raw_error==0x81023U || g_mission.raw_error==0x81025U));
