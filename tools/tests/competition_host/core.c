@@ -75,8 +75,10 @@ static void field_test(void) {
         move_field(-.12f,1.15f,270);
         assert(!action_window(&q) && !strcmp(window_fault.reason,"HOLD DRIFT"));
         work_hold=0;
-        q.kind=MC_NAV;q.slot=CP_W;
+        q.kind=MC_NAV;q.slot=CP_C2;
+        c_guard.phase=P_C_PLACE;c_guard.item=1;
         assert(route_axis(&q,-.12f,1.12f) && !route_axis(&q,-.12f,1.15f));
+        c_guard.item=0;assert(!route_axis(&q,-.12f,1.12f));
         q.action=ALIGN_SLOT;c_guard.tracking=1;
         move_field(-.20f,1.00f,270); /* returning still counts as travel */
         assert(!action_window(&q) && !strcmp(window_fault.reason,"XY TRAVEL"));
@@ -88,9 +90,8 @@ static void field_test(void) {
         g_mission.cslots[0][0]=0;
         c_guard.hold_x=-.12f;c_guard.hold_y=.96f;
         remember_stop(&q);
-        q.kind=MC_NAV;q.phase=P_C_PICK;q.slot=CP_C1;
+        q.kind=MC_ARM;q.phase=P_C_PICK;q.action=PICK_C;
         assert(recall_stop(&q) && q.x==-.12f && q.y==.96f);
-        assert(route_axis(&q,cfg()->points[CP_W].x,cfg()->points[CP_W].y));
         q.batch=1;g_mission.colors[1][0]=1;assert(!recall_stop(&q));
         q.batch=0;q.kind=MC_ARM;q.action=PICK_C;q.slot=0;q.yaw_deg=270;
         memset(&c_guard,0,sizeof(c_guard));
@@ -141,8 +142,13 @@ static void whole(const char *code) {
         g_mission=m;
         mission_request_t resolved=q;
         assert(recall_stop(&resolved));
-        if(q.kind==MC_NAV && q.phase==P_C_PICK && q.slot!=CP_W) {
+        if(q.phase==P_C_PICK && (q.kind==MC_NAV || q.action==PICK_C)) {
             assert(resolved.x==-.25f-.01f*q.batch && resolved.y==.90f+.13f*q.item);
+            if(q.kind==MC_NAV) assert(q.item && q.slot!=CP_W);
+            if(q.action==PICK_C && !q.item) {
+                mission_request_t last=m.program[m.pc-1];
+                assert(last.action==PLACE_C && last.slot==q.slot && last.color==q.color);
+            }
         } else if(q.phase==P_T_PLACE && q.batch && !q.cross_zone &&
                   ((q.kind==MC_NAV && q.slot!=CP_N) || q.action==ARM_VIEW || q.action==OBS_SLOT)) {
             assert(resolved.x==-.87f-.14f*(m.store_slot_by_color[m.colors[1][q.item]]-1));
@@ -163,11 +169,24 @@ static void whole(const char *code) {
         }
         if(q.phase==P_T_PLACE && q.cross_zone) assert(q.slot!=CP_J);
         if(q.kind==MC_NAV) {
+            if((!q.cross_zone && (q.phase==P_C_PLACE || q.phase==P_C_PICK || q.phase==P_T_PLACE)) ||
+               (q.phase==P_T_PLACE && q.slot==CP_WN)) {
+                if(!q.cross_zone && q.item==2 && q.phase!=P_C_PICK)
+                    assert(route_axis(&resolved,x,y));
+                else {
+                    assert(m.program[m.pc-1].action==ARM_STOW);
+                    assert(route_axis(&resolved,c_guard.hold_x,c_guard.hold_y));
+                    assert(!route_axis(&resolved,c_guard.hold_x+.03f,c_guard.hold_y));
+                }
+                if(q.phase==P_C_PLACE) assert(q.slot!=CP_W);
+                if(q.slot==CP_N) assert(m.program[m.pc+1].slot==CP_J);
+            }
             if(q.phase==P_T_PLACE && q.slot==CP_WN) {
                 unsigned next=m.pc+1U;
-                assert(x==cfg()->points[CP_W].x && y==cfg()->points[CP_W].y);
+                competition_point_t last=cfg()->points[CP_C1+m.cslots[q.batch][2]];
+                assert(x==last.x && y==last.y);
                 assert(m.picks==6U+6U*q.batch && q.cross_zone);
-                assert(m.program[m.pc-1].kind==MC_NAV && m.program[m.pc-1].slot==CP_W);
+                assert(m.program[m.pc-1].phase==P_C_PICK && m.program[m.pc-2].action==STOW);
                 if(cfg()->c_yaw_deg!=cfg()->t_yaw_deg) {
                     assert(q.yaw_deg==270 && m.program[next].kind==MC_TURN);
                     assert(m.program[next].slot==CP_WN);
@@ -281,6 +300,10 @@ static void whole(const char *code) {
         mission_result_t wrong={0};wrong.id=q.id+1;wrong.received=wrong.done=wrong.mechanical=wrong.material=1;
         unsigned pc=m.pc;mission_accept(&m,&wrong,tick);assert(m.pc==pc && m.awaiting);
         complete(q,code);assert(m.state==M_RUNNING && m.pc==pc+1);
+        if(q.action==PLACE_C || q.action==PLACE_T || q.action==STACK_T || q.action==PICK_C) {
+            c_guard.phase=q.phase;c_guard.batch=q.batch;c_guard.item=q.item;c_guard.hold_id=q.id;
+            c_guard.hold_x=x+.035f;c_guard.hold_y=y-.042f;
+        }
         if(q.action==PLACE_C || q.action==PLACE_T || q.action==STACK_T) {
             c_guard.hold_x=q.action==PLACE_C?-.25f-.01f*q.batch:-.87f-.14f*q.slot;
             c_guard.hold_y=q.action==PLACE_C?.90f+.13f*q.item:1.86f;
@@ -291,7 +314,7 @@ static void whole(const char *code) {
     }
     fclose(f);
     assert(whole_vehicle_home() && g_ops_pose.x_m==1.25f && g_ops_pose.y_m==-.75f && g_ops_pose.yaw_deg==137);
-    assert(returns==2 && first_approach==2 && !surveys && checks==12);
+    assert(returns==2 && first_approach==2 && !surveys && checks==12 && navs==37);
     assert(m.state==M_COMPLETE && qr==1 && raw==6 && flat==3 && stack==3 && cp[0]==3 && cp[1]==3 && ck[0]==3 && ck[1]==3);
     assert(m.picks==12 && m.places==12 && x==0 && y==0 && m.arm_stowed);
     for(unsigned i=0;i<3;i++) assert(m.bottom[i].known && m.top[i].known && m.bottom[i].color==m.top[i].color && !m.car[i].color && !m.c[i].color);

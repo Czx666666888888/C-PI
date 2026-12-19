@@ -103,16 +103,18 @@ static void build_batches(mission_t *m) {
             nav(m,b,i,P_C_PLACE,(uint8_t)(CP_C1+s),0);
             observe(m,b,i,P_C_PLACE,OBS_SLOT,s,c);
             arm(m,b,i,P_C_PLACE,TAKE,car_slot(i),c);arm(m,b,i,P_C_PLACE,PLACE_C,s,c);
-            arm(m,b,i,P_C_PLACE,ARM_STOW,0,0);nav(m,b,i,P_C_PLACE,CP_W,0);
+            /* PLACE_C already raises to carry height. The last ring is
+             * picked in place, with a fresh block observation. */
+            if(i) arm(m,b,i,P_C_PLACE,ARM_STOW,0,0);
         }
         /* This loop only starts after all THREE PLACE_C motions. */
         for(i=0;i<3U;i++) {
             c=m->colors[b][i];s=m->cslots[b][i];
-            nav(m,b,i,P_C_PICK,(uint8_t)(CP_C1+s),0);
+            if(i) nav(m,b,i,P_C_PICK,(uint8_t)(CP_C1+s),0);
             arm(m,b,i,P_C_PICK,PICK_C,s,c);arm(m,b,i,P_C_PICK,STOW,car_slot(i),c);
-            arm(m,b,i,P_C_PICK,ARM_STOW,0,0);nav(m,b,i,P_C_PICK,CP_W,0);
+            arm(m,b,i,P_C_PICK,ARM_STOW,0,0);
         }
-        /* Last recovery already returned the stowed arm to W. */
+        /* Leave the last pickup directly for the turn at WN. */
         nav(m,b,0,P_T_PLACE,CP_WN,1);
         turn_at(m,b,P_T_PLACE,CP_WN,g_competition_config.t_yaw_deg);
         nav(m,b,0,P_T_PLACE,CP_N,1);
@@ -125,8 +127,10 @@ static void build_batches(mission_t *m) {
             nav(m,b,i,P_T_PLACE,(uint8_t)(CP_T1+s),0);
             observe(m,b,i,P_T_PLACE,OBS_SLOT,s,c);
             arm(m,b,i,P_T_PLACE,TAKE,car_slot(i),c);arm(m,b,i,P_T_PLACE,b?STACK_T:PLACE_T,s,c);
-            arm(m,b,i,P_T_PLACE,ARM_STOW,0,0);nav(m,b,i,P_T_PLACE,CP_N,0);
+            arm(m,b,i,P_T_PLACE,ARM_STOW,0,0);
         }
+        /* N is the exit onto the J lane, never an inter-slot waypoint. */
+        nav(m,b,0,P_T_PLACE,CP_N,0);
         nav(m,b,0,b?P_HOME:P_RAW,CP_J,1); /* N -> J */
         turn_at(m,b,b?P_HOME:P_RAW,CP_J,b?g_competition_config.chassis_yaw_deg:g_competition_config.raw_yaw_deg);
         if(!b) { nav(m,1,0,P_RAW,CP_RLINE,1);nav(m,1,0,P_RAW,CP_R,0); } /* J -> R; no refill fiction */

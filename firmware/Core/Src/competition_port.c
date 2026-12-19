@@ -61,7 +61,7 @@ static c_search_t c_search;
 typedef struct {
     uint32_t hold_id;
     float start_x,start_y,last_x,last_y,travel,hold_x,hold_y;
-    uint8_t batch,item,tracking;
+    uint8_t phase,batch,item,tracking;
 } c_guard_t;
 static c_guard_t c_guard;
 /* Field-frame OPS stop, committed only on mechanical placement success.
@@ -96,7 +96,8 @@ static inline uint8_t recall_stop(mission_request_t *q) {
     if(q->kind==MC_NAV) {
         if(q->cross_zone || q->slot==(t?CP_N:CP_W)) return 1;
         slot=(uint8_t)(q->slot-(t?CP_T1:CP_C1));
-    } else if(t && (q->action==ARM_VIEW || q->action==OBS_SLOT)) slot=q->slot;
+    } else if((t && (q->action==ARM_VIEW || q->action==OBS_SLOT)) ||
+              (!t && q->action==PICK_C)) slot=q->slot;
     else return 1;
     if(slot>=3U || q->batch>=2U || q->item>=3U) return 0;
     p=t?&placed_t[0][slot]:&placed_c[q->batch][slot];
@@ -591,6 +592,10 @@ static uint8_t turn_window(const mission_request_t *q,uint8_t picks,float x,floa
     return q->slot==pivot && fabsf(x-cfg()->points[pivot].x)<=.01f &&
            fabsf(y-cfg()->points[pivot].y)<=.01f;
 }
+static uint8_t leaving_stop(uint8_t phase,uint8_t batch,uint8_t item,float x,float y) {
+    return c_guard.hold_id && c_guard.phase==phase && c_guard.batch==batch &&
+           c_guard.item==item && hypotf(x-c_guard.hold_x,y-c_guard.hold_y)<=C_HOLD_DRIFT_M;
+}
 static uint8_t route_axis(const mission_request_t *q,float x,float y) {
     if(q->phase==P_C_PLACE && q->cross_zone) {
         /* The third raw alignment can leave both axes offset from R. */
@@ -599,18 +604,24 @@ static uint8_t route_axis(const mission_request_t *q,float x,float y) {
                    q->yaw_deg==cfg()->raw_yaw_deg;
         if(q->kind==MC_NAV && q->slot==CP_W) return x<q->x && fabsf(y-q->y)<=.02f;
     }
-    /* Verified local routes may include both axes after visual correction. */
-    if(q->kind==MC_NAV && !q->cross_zone &&
-       ((q->phase==P_C_PICK && q->slot!=CP_W) ||
-        (q->phase==P_T_PLACE && q->batch && q->slot!=CP_N))) {
-        competition_point_t hub=cfg()->points[q->phase==P_C_PICK?CP_W:CP_N];
-        return hypotf(x-hub.x,y-hub.y)<=C_HOLD_DRIFT_M;
+    /* Both axes can change after XY. Check the preceding stop, not the
+     * destination item, before leaving a station with the arm stowed. */
+    if(q->kind==MC_NAV && q->phase==P_T_PLACE && q->cross_zone && q->slot==CP_WN)
+        return leaving_stop(P_C_PICK,q->batch,2U,x,y);
+    if(q->kind==MC_NAV && !q->cross_zone) {
+        if(q->phase==P_C_PICK)
+            return q->item>0U && q->item<3U && q->slot>=CP_C1 && q->slot<=CP_C3 &&
+                   leaving_stop(P_C_PICK,q->batch,q->item-1U,x,y);
+        if(q->phase==P_T_PLACE && q->slot==CP_N)
+            return leaving_stop(P_T_PLACE,q->batch,0U,x,y);
+        if(q->phase==P_C_PLACE || q->phase==P_T_PLACE) {
+            uint8_t first=q->phase==P_C_PLACE?CP_C1:CP_T1;
+            competition_point_t hub=cfg()->points[q->phase==P_C_PLACE?CP_W:CP_N];
+            if(q->slot<first || q->slot>first+2U || q->item>=3U) return 0;
+            if(q->item==2U) return hypotf(x-hub.x,y-hub.y)<=C_HOLD_DRIFT_M;
+            return leaving_stop(q->phase,q->batch,q->item+1U,x,y);
+        }
     }
-    if(!q->cross_zone && q->kind==MC_NAV &&
-       (((q->phase==P_C_PLACE || q->phase==P_C_PICK) && q->slot==CP_W) ||
-        (q->phase==P_T_PLACE && q->slot==CP_N)))
-        return (uint8_t)(c_guard.hold_id && c_guard.batch==q->batch && c_guard.item==q->item &&
-            hypotf(x-c_guard.hold_x,y-c_guard.hold_y)<=C_HOLD_DRIFT_M);
     return (uint8_t)(fabsf(x-q->x)<=.02f || fabsf(y-q->y)<=.02f);
 }
 static uint8_t action_window(const mission_request_t *q) {
@@ -1373,7 +1384,7 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
         if(q.kind==MC_ARM && station_xy(&q)) {
             source_stable=0;
             memset(&c_guard,0,sizeof(c_guard));
-            c_guard.batch=q.batch;c_guard.item=q.item;
+            c_guard.phase=q.phase;c_guard.batch=q.batch;c_guard.item=q.item;
             field_pose(&c_guard.start_x,&c_guard.start_y);
         }
         if(q.kind==MC_NAV || q.kind==MC_TURN) {
