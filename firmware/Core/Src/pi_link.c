@@ -640,6 +640,22 @@ uint8_t pi_link_raw_lock_lost(void) {
     taskEXIT_CRITICAL();
     return lost;
 }
+uint8_t pi_link_rearm_empty_raw(const pi_target_t *sample) {
+    uint8_t ok;
+    if(!pi_link_heartbeat_online()) return 0;
+    taskENTER_CRITICAL();
+    /* Do not clear a newer lock, a colour mismatch or an ambiguous selection. */
+    ok=(uint8_t)(!rx_fault && task_mailbox==0xFFU && competition_selection.enabled==PI_SELECT_RAW &&
+        g_pi_task_info.state==PI_TASK_ACTIVE && g_pi_task_info.active_task==PI_TASK_BLOCK &&
+        sample->task_generation==g_pi_task_info.generation && !raw_latest.valid &&
+        sample->seq==raw_latest.seq && sample->last_rx_tick==raw_latest.last_rx_tick &&
+        localization.valid && !localization.block_count && !localization.ring_count &&
+        localization.seq==sample->seq && localization.last_rx_tick==sample->last_rx_tick &&
+        HAL_GetTick()-sample->last_rx_tick+sample->age_ms<=CPI_PI_LOC_CONTROL_TIMEOUT_MS);
+    if(ok) competition_locked=competition_lost=0U;
+    taskEXIT_CRITICAL();
+    return ok;
+}
 static int16_t competition_dx, competition_dy;
 static uint8_t ring_slot,ring_empty;
 static uint16_t ring_radius;

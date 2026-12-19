@@ -41,6 +41,10 @@ static uint32_t xy_wait_at,expected_generation=4;
 static uint8_t pi_bound=1,selector_set,dispatched,active;
 static pi_localization_t frame;
 static pi_target_t target;
+uint8_t pi_link_rearm_empty_raw(const pi_target_t *t) {
+    if(!frame.valid || frame.block_count || t->valid) return 0;
+    lost=0;return 1;
+}
 static int task_fault(void) {return 0;}
 static int task_active(int t) {return active==t;}
 static void fault(mission_error_t e,uint32_t raw,uint32_t now) {mission_fail(&g_mission,e,raw,now);}
@@ -275,13 +279,37 @@ static void raw_tests(void) {
     raw_frame(3230,0,0,0,5);raw_frame(3529,0,0,0,5);
     assert(work_hold && source_stable && !align_finished && raw_watch.last-source_stable_at==299);
     frame=(pi_localization_t){.received=1,.valid=1};target.valid=0;lost=1;
-    alignment_poll(3530);
-    assert(!work_hold && !source_stable && align_finished==2);
-    publish_raw_view(&g_mission.request);assert(!strcmp(raw_view.stage,"RETRY"));
-    xy_started=align_finished=lost=0;
-    publish_raw_view(&g_mission.request);assert(!strcmp(raw_view.stage,"EMPTY FRAME"));
-    raw_frame(3600,0,0,0,5);assert(xy_started && !align_finished);
-    puts("PASS empty frame after 299 ms at zero error resets hold and retries XY");
+    target.last_rx_tick=3530;alignment_poll(3530);
+    assert(work_hold && source_stable && !align_finished && raw_watch.empty);
+    publish_raw_view(&g_mission.request);
+    assert(!strcmp(raw_view.stage,"EMPTY PAUSE") && raw_view.stable_ms==299);
+    target.last_rx_tick=3620;alignment_poll(3620);assert(!align_finished);
+    raw_frame(3680,0,5,-5,5);
+    assert(work_hold && !align_finished && !raw_watch.empty && raw_watch.last-source_stable_at==299);
+    raw_frame(3681,0,5,-5,5);assert(align_finished==1);
+    align_finished=source_stable=0;
+    raw_frame(3700,0,0,0,5);raw_frame(3950,0,6,0,5);
+    assert(source_stable_at==3950 && !align_finished);
+    target.valid=0;target.last_rx_tick=3960;alignment_poll(3960);
+    target.last_rx_tick=4100;alignment_poll(4100);
+    alignment_poll(4110);assert(work_hold && !align_finished);
+    alignment_poll(4111);assert(!work_hold && !source_stable && align_finished==2);
+    align_finished=0;work_hold=g_ops_nav.ack_id=g_ops_goal.request_id;
+    raw_frame(4200,0,0,0,5);target.valid=0;target.last_rx_tick=4210;alignment_poll(4210);
+    raw_frame(4250,0,10,0,5);assert(!work_hold && align_finished==2);
+    align_finished=0;work_hold=g_ops_nav.ack_id=g_ops_goal.request_id;
+    raw_frame(4300,0,0,0,5);raw_frame(4310,0,0,0,1);assert(!work_hold && align_finished==2);
+    align_finished=0;work_hold=g_ops_nav.ack_id=g_ops_goal.request_id;
+    raw_frame(4400,0,0,0,5);target.valid=0;target.last_rx_tick=4410;alignment_poll(4410);
+    raw_frame(4561,0,0,0,5);assert(!work_hold && align_finished==2);
+    align_finished=0;xy_stop=g_ops_nav.ack_id=g_ops_goal.request_id;
+    g_ops_nav.state=OPS_NAV_STOPPED;target.valid=0;target.last_rx_tick=4600;
+    alignment_poll(4600);assert(work_hold && !xy_stop && raw_watch.empty);
+    raw_frame(4660,0,0,0,5);assert(!raw_watch.empty && !source_stable);
+    g_ops_nav.ack_id=work_hold;g_ops_nav.state=OPS_NAV_HOLDING;
+    raw_frame(4850,0,0,0,5);assert(source_stable && source_stable_at==4850);
+    frame.valid=0;target.valid=0;alignment_poll(4860);assert(!work_hold && align_finished==2);
+    puts("PASS empty pause at 299ms, 150/151ms, 5/6px, departure, stale and wrong colour");
     submissions=0;g_visual_xy.state=VISUAL_XY_OFF;
     xy_started=need_align=align_finished=source_stable=0;xy_wait_at=0;
     memset(&target,0,sizeof(target));memset(&g_mission,0,sizeof(g_mission));

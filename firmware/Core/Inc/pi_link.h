@@ -126,6 +126,8 @@ void pi_link_get_control_target(pi_target_t *target);
 /* Newest RAW measurement for tracking and identity checks. Drive via control target only. */
 void pi_link_get_raw_target(pi_target_t *target);
 uint8_t pi_link_raw_lock_lost(void);
+/* Stationary raw pickup only. Never publishes a target or reuses old coordinates. */
+uint8_t pi_link_rearm_empty_raw(const pi_target_t *sample);
 uint8_t pi_link_c_ring_locked(void);
 /* Gripper in raw LOCALIZATION coordinates. */
 #define PI_GRIP_DX (290 - 320)

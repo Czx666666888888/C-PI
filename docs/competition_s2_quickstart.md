@@ -57,14 +57,15 @@ ID5 初始化完成后保持软件零位。出库、扫码搜索、回 Q、前�
 | WAIT PI | 等待本轮 BLOCK 任务确认 |
 | NO LOC | 任务已确认，尚未收到可接收的 LOCALIZATION 包 |
 | STALE LOC | 定位结果已过期或失效，检查相机出帧和传输延迟 |
-| EMPTY FRAME | 收到有效定位包，色块数为零。若在原料抓取稳定确认期间出现，会中断计时并重新对齐 |
+| EMPTY FRAME | 收到有效定位包，色块数为零。移动中丢失目标仍停车 |
+| EMPTY PAUSE | 原料对齐停车后收到空帧，保持位置并暂停稳定计时。首个空帧后最多等 150 ms，恢复时须有新的同色有效坐标，超时重新对齐 |
 | NO VALID COLOR | 包内有色块，但颜色均不在 1 到 6 范围内 |
 | WAIT COLOR / EQUAL DIST | 未上报指定颜色，或指定颜色有多件并列最近 |
 | WAIT FRAME / WAIT POSE | 等首个有效控制坐标，或等本轮新目标与 OPS 位姿匹配 |
 | ARMING XY / WAIT GM HOLD | 等待 XY 启动条件，或等待 GM6020 到位并保持 |
 | ALIGN XY | 底盘连续微调，检测到异常位移时停车重试 |
 | STOP XY / OPS HOLD | 等待视觉停车确认及定位锁定 |
-| STABILITY | 停车并确认 OPS 保持后，以新视觉帧的采集时间累计 300 ms。任一轴相对计时起点漂移超过 3 像素就重新计时，任一轴误差达到 10 像素则重新对齐 |
+| STABILITY | 停车并确认 OPS 保持后，以新视觉帧的采集时间累计 300 ms。任一轴相对计时起点漂移超过 5 像素就重新计时，任一轴误差达到 10 像素则重新对齐 |
 | RETRY / READY | 重新获取同色目标，或已满足下降条件 |
 
 每件原料到达观察高度后才启动本轮 BLOCK。底盘未开始微调时，如果持续 1.5 秒收到有效定位包但没有指定颜色，C 板重新请求 BLOCK，LAST 显示 RESCAN。树莓派比赛配置使用 `xy_block_tracking=false` 和 `target_color=null`，每帧搜索六色，LOCALIZATION 最多上报 8 件。无定位包、结果失效、微调中或开始抓取后均不做此重试。实机 UNVERIFIED。
