@@ -516,6 +516,10 @@ static uint8_t turn_window(const mission_request_t *q,uint8_t picks,float x,floa
         if(picks!=3U+6U*q->batch || delta<=0.0f || delta>=180.0f) return 0;
         if(q->slot==CP_R) return fabsf(x-q->x)<=.01f && fabsf(y-q->y)<=.01f;
         pivot=CP_W;
+    } else if(q->phase==P_T_PLACE) {
+        float delta=remainderf(q->yaw_deg-field_heading(),360.0f);
+        if(picks!=6U+6U*q->batch || delta<=0.0f || delta>=180.0f) return 0;
+        pivot=CP_WN;
     }
     return q->slot==pivot && fabsf(x-cfg()->points[pivot].x)<=.01f &&
            fabsf(y-cfg()->points[pivot].y)<=.01f;
@@ -635,7 +639,7 @@ static void reset_selector(const mission_request_t *q) {
         const mission_stock_t *row=q->phase==P_C_PLACE?g_mission.c:g_mission.bottom;
         uint8_t i,empty_mask=0;
         for(i=0;i<3;i++) if(row[i].known && !row[i].color) empty_mask|=(uint8_t)(1U<<i);
-        if(q->phase==P_C_PLACE) s.enabled=PI_SELECT_C_RING;
+        s.enabled=q->phase==P_C_PLACE?PI_SELECT_C_RING:PI_SELECT_T_RING;
         pi_link_select_ring(&s,q->slot,empty_mask);
     } else {
         s.color=q->color;
@@ -659,7 +663,9 @@ static uint8_t base_view(const mission_request_t *q) {
 static uint8_t collect_row(const mission_request_t *q,const pi_localization_t *l,row_view_t *v) {
     uint8_t i,j;
     if(base_view(q)) {
-        /* The second N visit has occupied bases, possibly no visible ink. */
+        /* At heading 0 the bottom row appears T3, T2, T1. Keep the
+         * stored slot order intact when checking the camera geometry. */
+        pi_ring_t row[3];
         for(i=0;i<l->block_count;i++) {
             const pi_block_t *b=&l->blocks[i];
             uint8_t s;
@@ -671,16 +677,18 @@ static uint8_t collect_row(const mission_request_t *q,const pi_localization_t *l
             v->point[s].dx=b->dx;v->point[s].dy=b->dy;v->mask|=(uint8_t)(1U<<s);
         }
         for(i=0;i<3;i++) for(j=0;j<i;j++)
-            if((v->mask&(1U<<i)) && (v->mask&(1U<<j)) && v->point[i].dx<=v->point[j].dx) return 0;
-        if(v->mask==7 && !pi_link_order_row(v->point)) return 0;
+            if((v->mask&(1U<<i)) && (v->mask&(1U<<j)) && v->point[i].dx>=v->point[j].dx) return 0;
+        if(v->mask==7) {
+            memcpy(row,v->point,sizeof(row));
+            if(!pi_link_order_row(row)) return 0;
+        }
         return v->mask!=0;
     }
     if(l->ring_count==3) {
-        memcpy(v->point,l->rings,sizeof(v->point));
-        if(!pi_link_order_row(v->point)) return 0;
-        if(q->phase==P_C_PLACE) {
-            pi_ring_t tmp=v->point[0];v->point[0]=v->point[2];v->point[2]=tmp;
-        }
+        pi_ring_t row[3];
+        memcpy(row,l->rings,sizeof(row));
+        if(!pi_link_order_row(row)) return 0;
+        for(i=0;i<3;i++) v->point[i]=row[2U-i];
         v->mask=7;return 1;
     }
     /* Only a uniquely centred observation at W/N can anchor slot 2. */
@@ -690,8 +698,7 @@ static uint8_t collect_row(const mission_request_t *q,const pi_localization_t *l
     if(l->ring_count==2) {
         i=1U-i;
         if(l->rings[i].dx==v->point[1].dx) return 0;
-        j=l->rings[i].dx<v->point[1].dx?0U:2U;
-        if(q->phase==P_C_PLACE) j=2U-j;
+        j=l->rings[i].dx<v->point[1].dx?2U:0U;
         v->point[j]=l->rings[i];v->mask|=(uint8_t)(1U<<j);
     }
     return 1;

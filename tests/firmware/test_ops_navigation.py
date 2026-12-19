@@ -439,6 +439,38 @@ void test_emit(int32_t x,int32_t y,float yaw,uint8_t out[14]){
             self.assertLess(math.hypot(x-target[0], y-target[1]), .0051)
             self.assertLess(abs(yaw-math.radians(target[2])), math.radians(2.1))
 
+    def test_processing_to_storage_via_wn(self):
+        rotate = self.c.ops_nav_rotate_in_place
+        rotate.argtypes = [C.c_float]
+        rotate.restype = C.c_uint32
+        x, y, yaw, tick = -.20, 1.05, -math.pi/2, 10
+        self.prime(x, y, yaw)
+        for phase in ('WN', 'turn', 'N'):
+            tx, ty = (-1.05 if phase == 'N' else -.20), 1.90
+            heading = -90 if phase == 'WN' else 0
+            req = (rotate(-math.degrees(yaw)) if phase == 'turn'
+                   else self.c.ops_nav_move_to(tx, ty, 270 if phase == 'WN' else 0))
+            self.assertTrue(req)
+            for i in range(2000):
+                tick += 10
+                self.feed(packet(x, y, yaw), tick)
+                vx, vy, wz = self.step(tick)
+                if i == 0:
+                    if phase == 'turn':
+                        self.assertGreater(wz, 0)
+                    else:
+                        self.assertGreater(vx if phase == 'WN' else -vx, 0)
+                x += (math.cos(yaw)*vx-math.sin(yaw)*vy)*.01
+                y += (-math.sin(yaw)*vx-math.cos(yaw)*vy)*.01
+                yaw += wz*.01
+                if phase == 'turn':
+                    self.assertLessEqual(math.hypot(x-tx, y-ty), .0051)
+                if self.debug.state == 3:
+                    break
+            self.assertEqual((self.debug.ack, self.debug.state), (req, 3))
+            self.assertLessEqual(math.hypot(x-tx, y-ty), .0051)
+            self.assertLessEqual(abs(math.degrees(yaw)-heading), 2.01)
+
     def test_raw_to_processing_two_ccw_turns(self):
         rotate = self.c.ops_nav_rotate_in_place
         rotate.argtypes = [C.c_float]

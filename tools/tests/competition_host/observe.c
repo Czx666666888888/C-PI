@@ -308,10 +308,10 @@ int main(void) {
     begin(OBS_ROW,P_T_PLACE,1,1,3000);
     frame.ring_count=0;frame.block_count=3;
     g_mission.store_slot_by_color[1]=1;g_mission.store_slot_by_color[5]=2;g_mission.store_slot_by_color[6]=3;
-    frame.blocks[0]=(pi_block_t){5,0,0};frame.blocks[1]=(pi_block_t){1,100,0};
-    frame.blocks[2]=(pi_block_t){6,-100,0};poll(3100);poll(3350);assert(dispatched);
-    frame.blocks[1].dx=-100;frame.blocks[2].dx=100;poll(3400);poll(3650);
-    assert(!dispatched && survey.mask==7);
+    frame.blocks[0]=(pi_block_t){5,0,0};frame.blocks[1]=(pi_block_t){1,-100,0};
+    frame.blocks[2]=(pi_block_t){6,100,0};poll(3100);poll(3350);assert(dispatched);
+    frame.blocks[1].dx=100;frame.blocks[2].dx=-100;poll(3400);poll(3650);
+    assert(!dispatched && survey.mask==7 && survey.point[0].dx==100 && survey.point[2].dx==-100);
     begin(OBS_SLOT,P_T_PLACE,1,0,3700);g_mission.request.color=1;
     target.task=PI_TASK_BLOCK;target.color=5;poll(3800);poll(4050);assert(dispatched);
     target.color=1;poll(4100);poll(4350);assert(!dispatched);

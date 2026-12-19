@@ -659,8 +659,8 @@ void pi_link_select_ring(const pi_selection_t *selection,uint8_t slot,uint8_t em
     competition_selection=*selection;
     competition_selection.color=0;
     competition_hand.enabled=competition_locked=competition_lost=0;
-    /* C map left is +Y, opposite the established camera order. */
-    if(selection->enabled==PI_SELECT_C_RING && slot<3U) {
+    /* At C (270 deg) and T (0 deg) the camera sees slots 3, 2, 1. */
+    if((selection->enabled==PI_SELECT_C_RING || selection->enabled==PI_SELECT_T_RING) && slot<3U) {
         slot=(uint8_t)(2U-slot);
         empty_mask=(uint8_t)(((empty_mask&1U)<<2)|(empty_mask&2U)|((empty_mask&4U)>>2));
     }
@@ -728,7 +728,7 @@ static uint8_t station_ring(pi_target_t *t) {
         if(row[0].dx==row[1].dx) return 0;
         if(row[0].dx>row[1].dx) {pi_ring_t p=row[0];row[0]=row[1];row[1]=p;}
     }
-    if((s->enabled==PI_SELECT_AUTO || s->enabled==PI_SELECT_C_RING) && n<3U && !competition_locked) {
+    if((s->enabled==PI_SELECT_AUTO || s->enabled==PI_SELECT_C_RING || s->enabled==PI_SELECT_T_RING) && n<3U && !competition_locked) {
         candidate=pi_link_partial_ring(row,n);
         if(candidate>=n) return 0;
     }

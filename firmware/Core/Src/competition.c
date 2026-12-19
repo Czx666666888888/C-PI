@@ -108,10 +108,10 @@ static void build_batches(mission_t *m) {
             arm(m,b,i,P_C_PICK,PICK_C,s,c);arm(m,b,i,P_C_PICK,STOW,i,c);
             arm(m,b,i,P_C_PICK,ARM_STOW,0,0);nav(m,b,i,P_C_PICK,CP_W,0);
         }
-        if(different_yaw(m->build_yaw,g_competition_config.t_yaw_deg)) {
-            nav(m,b,0,P_T_PLACE,CP_J,1);turn_at(m,b,P_T_PLACE,CP_J,g_competition_config.t_yaw_deg);nav(m,b,0,P_T_PLACE,CP_W,1);
-        }
-        nav(m,b,0,P_T_PLACE,CP_WN,1);nav(m,b,0,P_T_PLACE,CP_N,1);
+        /* Last recovery already returned the stowed arm to W. */
+        nav(m,b,0,P_T_PLACE,CP_WN,1);
+        turn_at(m,b,P_T_PLACE,CP_WN,g_competition_config.t_yaw_deg);
+        nav(m,b,0,P_T_PLACE,CP_N,1);
         observe(m,b,0,P_T_PLACE,OBS_ROW,1,0);
         for(i=0;i<3U;i++) {
             c=m->colors[b][i];s=m->cslots[0][i];

@@ -148,7 +148,7 @@ static inline void pi_link_get_alignment_target(pi_target_t *target, uint8_t gri
 }
 /* enabled=1 preserves the legacy rectangle selector. Match modes do
  * not use min/max coordinates. A lost lock requires explicit re-selection. */
-enum { PI_SELECT_RECT=1, PI_SELECT_AUTO, PI_SELECT_RAW, PI_SELECT_C_RING };
+enum { PI_SELECT_RECT=1, PI_SELECT_AUTO, PI_SELECT_RAW, PI_SELECT_C_RING, PI_SELECT_T_RING };
 /* Resolve a partial row at the current OPS station. Returns n if ambiguous. */
 uint8_t pi_link_partial_ring(const pi_ring_t *row,uint8_t n);
 typedef struct {

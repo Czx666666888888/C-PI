@@ -52,7 +52,7 @@ const competition_config_t g_competition_config={
     .chassis_yaw_deg=0,      /* 起始、扫码、回库 */
     .raw_yaw_deg=90,         /* 原料区 */
     .c_yaw_deg=270,          /* 粗加工区，等价于 -90° */
-    .t_yaw_deg=180,          /* 暂存区 */
+    .t_yaw_deg=0,            /* WN 逆时针转至 0°，暂存区保持 */
     .start_yaw_tolerance_deg=2.0f, /* 工位观察航向允许偏差 */
     .body_front_m=.140f,.body_back_m=.140f, /* OPS 居中，车长 28 cm */
     .body_left_m=.125f,.body_right_m=.125f, /* 车宽 25 cm */

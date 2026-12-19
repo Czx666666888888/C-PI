@@ -246,7 +246,13 @@ int main(int argc,char **argv) {
   pi_link_select_ring(&s,0,3);ring_frames(-30,80,0,2,999);
   pi_link_select_ring(&s,0,3);ring_frames(-140,-30,0,2,-30);
   ring_frames(-140,0,0,1,999);assert(!pi_link_c_ring_locked());
-  puts("automatic full/partial ring selection + C map first frame PASS");return 0;
+  s.enabled=PI_SELECT_T_RING;
+  pi_link_select_ring(&s,0,7);ring_frames(-30,80,-140,3,80);
+  pi_link_select_ring(&s,2,7);ring_frames(-30,80,-140,3,-140);
+  pi_link_select_ring(&s,0,3);ring_frames(-30,80,0,2,999);
+  pi_link_select_ring(&s,0,3);ring_frames(-140,-30,0,2,-30);
+  assert(!pi_link_c_ring_locked());
+  puts("automatic full/partial rings, T at 0 degrees and C map first frame PASS");return 0;
  }
  if(!strcmp(mode,"ring_order")) {
   pi_filter_config_t filter={320,240,12};pi_link_configure_filter(&filter);hb();
