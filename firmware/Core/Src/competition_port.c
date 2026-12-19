@@ -36,6 +36,7 @@ static volatile uint16_t enable_reply,move_reply;
 static volatile uint16_t id5_rejected;
 static volatile uint16_t rack_cfg,rack_ack,rack_home,rack_flags,rack_last_flags;
 static volatile uint32_t rack_status_at;
+static void rack_status_rx(uint16_t v,uint32_t now);
 static volatile uint16_t rack_fd_reply; /* bit8 seen, bit9 rejected, low byte driver status */
 static volatile uint8_t rack_fd_wait;
 /* Raw OLED snapshot: Task04 publishes, display task only reads. */
@@ -220,9 +221,7 @@ void competition_can_feedback(CAN_HandleTypeDef *can,const CAN_RxHeaderTypeDef *
         case 0x9A: rack_ack=v;return;
         case 0x3B: /* Retain busy and failure even across two ISR arrivals. */
             rack_home=v|(rack_home&0x208U)|((v&4U)?0x200U:0U);return;
-        case 0x3A:
-            rack_last_flags=v;rack_status_at=now;
-            rack_flags=v|(rack_flags&12U);return;
+        case 0x3A: rack_status_rx(v,now);return;
         case 0x0E:
         case 0x45: case 0x46: case 0xC6: if(d[1]!=2U) feedback[1].errors++;return;
         default:break;
@@ -1879,6 +1878,22 @@ uint8_t competition_format_oled(char rows[8][22]) {
        (diag.state && !diag.code && g_mission.state==M_RUNNING &&
         (ast==A_HOME_RACK || (diag.state==R_MOVE && rack.state==R_MOVE)))) {
         rack_display(rows,&diag);return 1;
+    }
+    /* Keep existing ring/XY pages, except while a stall warning is live. */
+    if(g_mission.state==M_RUNNING && rack_station_park() && rack.active &&
+       (rack_stall.pending || (g_mission.request.kind==MC_ARM &&
+        (g_mission.request.action==TAKE || g_mission.request.action==STOW ||
+         g_mission.request.action==PLACE_C || g_mission.request.action==PLACE_T ||
+         g_mission.request.action==STACK_T)))) {
+        axis_feedback_t a;
+        taskENTER_CRITICAL();
+        a=feedback[1];diag.flags=rack_last_flags;diag.stall_ms=rack_stall.span;
+        diag.status_age=HAL_GetTick()-rack_status_at;
+        taskEXIT_CRITICAL();
+        diag.code=0;diag.filtered=1;
+        diag.pos10=(int)roundf(a.pos*10.f);diag.rpm10=(int)roundf(a.rpm*10.f);
+        diag.err10=(int)roundf((a.pos-rack.goal)*10.f);
+        rack_park_display(rows,&diag);return 1;
     }
     uint8_t failed_view=(g_mission.state==M_FAILED && g_mission.raw_error>=VIEW_X &&
                          g_mission.raw_error<=VIEW_ARM);

@@ -8,7 +8,9 @@ enum { R_MODE=1,R_CURRENT,R_CONFIG,R_START,R_HOME,R_CHECK,R_ZERO,R_MOVE,R_TRACK,
 #define RACK_MAX_RPM 24.f
 #define RACK_TIMEOUT 8000U
 static struct {
-    uint8_t active,state,busy,cleared,enabled,running,turning,query;
+    uint8_t active;
+    volatile uint8_t state; /* Sampled by the ID6 status ISR. */
+    uint8_t busy,cleared,enabled,running,turning,query;
     float zero,goal,yaw,locked;
     uint32_t since,rx,after,last,errors,epoch,started,write_at,last_query;
     uint32_t drive_since;
@@ -36,16 +38,53 @@ static int rack_loss(const axis_feedback_t *a,uint32_t now) {
     if(!a->pos_seen || now-a->pos_tick>=100U) return R_POS_LOST;
     return R_VEL_LOST;
 }
+/* X V2 0x3A: bit 2 indicates stall, bit 3 is driver protection. */
+#define R_STALL_BIT 0x04U
+#define R_PROTECT_BIT 0x08U
+#define R_PARK_STALL_MS 100U
+static volatile struct {
+    uint32_t since,span;
+    uint8_t pending;
+} rack_stall;
+static uint8_t rack_station_park(void) {
+    uint8_t phase=g_mission.phase;
+    return rack.state==R_PARK && (phase==P_C_PLACE || phase==P_C_PICK || phase==P_T_PLACE);
+}
 static int rack_drive(uint16_t flags) {
-    if(flags&12U) return R_STALL;
+    if(flags&(R_STALL_BIT|R_PROTECT_BIT)) return R_STALL;
     return flags && !(flags&1U)?R_DISABLED:0;
 }
+/* Called once per validated CAN status, never from the control polling loop.
+ * Preserve the first confirmed fault even if a normal frame follows before Task06. */
+static void rack_status_rx(uint16_t v,uint32_t now) {
+    uint16_t effective=v;
+    uint8_t parked=rack_station_park();
+    if(rack.state<R_MOVE) {
+        /* Homing owns the original one-shot clear and enable handshake. */
+        rack_last_flags=v;rack_status_at=now;
+        rack_flags=v|(rack_flags&(R_STALL_BIT|R_PROTECT_BIT));
+        return;
+    }
+    if(rack_drive(rack_flags)) return;
+    if(parked && (v&(1U|R_STALL_BIT|R_PROTECT_BIT))==(1U|R_STALL_BIT)) {
+        if(!rack_stall.pending || now-rack_status_at>=R_STATUS_MS) rack_stall.since=now;
+        rack_stall.pending=1;
+        rack_stall.span=now-rack_stall.since;
+        if(rack_stall.span<R_PARK_STALL_MS) effective&=~R_STALL_BIT;
+        else rack_stall.pending=0;
+    } else {
+        rack_stall.pending=0;rack_stall.span=0;
+        /* A disabled drive is a fault even with a simultaneous stall warning. */
+        if(parked && !(v&1U) && !(v&R_PROTECT_BIT)) effective&=~R_STALL_BIT;
+    }
+    rack_last_flags=v;rack_status_at=now;rack_flags=effective;
+}
 typedef struct {
-    uint32_t code,pos_age,vel_age,ms;
+    uint32_t code,pos_age,vel_age,ms,stall_ms,status_age;
     int pos10,rpm10,err10;
     uint16_t flags,reply;
     int goal10;
-    uint8_t state,samples,clear,en,tx,moved;
+    uint8_t state,samples,clear,en,tx,moved,filtered;
 } rack_diag_t;
 static volatile rack_diag_t rack_diag;
 static void rack_snapshot(uint32_t code) {
@@ -54,7 +93,9 @@ static void rack_snapshot(uint32_t code) {
     uint32_t now;
     taskENTER_CRITICAL();
     v.reply=rack_fd_reply;
-    a=feedback[1];v.flags=rack_flags?rack_flags:rack_last_flags;
+    a=feedback[1];v.flags=rack.state>=R_MOVE?rack_last_flags:(rack_flags?rack_flags:rack_last_flags);
+    v.stall_ms=rack_stall.span;v.filtered=rack_station_park();
+    v.status_age=HAL_GetTick()-rack_status_at;
     now=HAL_GetTick();
     taskEXIT_CRITICAL();
     v.code=code;v.state=rack.state;v.samples=rack.samples;
@@ -69,11 +110,28 @@ static void rack_snapshot(uint32_t code) {
                          rack.state>=R_MOVE?rack.goal:rack.anchor))*10.f);
     taskENTER_CRITICAL();rack_diag=v;taskEXIT_CRITICAL();
 }
+static void rack_park_display(char rows[8][22],const rack_diag_t *v) {
+    unsigned f=v->flags&255U;
+    const char *why=(f&R_PROTECT_BIT)?"PROTECT":v->code==R_DISABLED?"DISABLED":
+        v->code==R_STALL?"STALL":(f&R_STALL_BIT)?"ST PENDING":"OK";
+    snprintf(rows[0],22,"ID6 PARK %s",v->code?"FAULT":"MON");
+    if(v->code) snprintf(rows[1],22,"ERR:8 RAW:%08lX",(unsigned long)v->code);
+    else snprintf(rows[1],22,"B:%u ITEM:%u ARM:%u",g_mission.batch+1U,g_mission.item+1U,(unsigned)ast);
+    snprintf(rows[2],22,"WHY:%s",why);
+    snprintf(rows[3],22,"3A:%02X EN:%u ST:%u P:%u",f,f&1U,(f>>2)&1U,(f>>3)&1U);
+    snprintf(rows[4],22,"ST:%lums LIM:%u",(unsigned long)v->stall_ms,v->filtered?R_PARK_STALL_MS:0U);
+    snprintf(rows[5],22,"3A AGE:%lums",(unsigned long)v->status_age);
+    snprintf(rows[6],22,"POSx10:%d",v->pos10);
+    snprintf(rows[7],22,"RPMx10:%d D:%d",v->rpm10,v->err10);
+}
 static void rack_display(char rows[8][22],const rack_diag_t *v) {
     static const char *const stages[]={"--","MODE","CURRENT","CONFIG","START","HOME",
         "CHECK","ZERO","MOVE","TRACK","LOCK","PARK"};
     static const char *const causes[]={"CAN REPLY","POS TIMEOUT","VEL TIMEOUT","CAN GAP",
         "STALL","DISABLED","RESERVED","RESERVED","NO STATUS","UNSTABLE"};
+    if(v->state==R_PARK && (v->code==R_STALL || v->code==R_DISABLED)) {
+        rack_park_display(rows,v);return;
+    }
     if(v->state==R_MOVE) {
         static const char *const errors[]={"TX FAILED","NO ACK","FD REJECT","NO START","NOT AT GOAL"};
         const char *why=v->code>=R_TX_FAIL && v->code<=R_NOT_REACHED?errors[v->code-R_TX_FAIL]:
@@ -83,7 +141,9 @@ static void rack_display(char rows[8][22],const rack_diag_t *v) {
         if(v->code) snprintf(rows[1],22,"ERR:8 RAW:%08lX",(unsigned long)v->code);
         else snprintf(rows[1],22,"ABS ANGLE x0.1 DEG");
         snprintf(rows[2],22,"WHY:%s",why);
-        if(v->reply) snprintf(rows[3],22,"TX:%u/2 ACK:%02X",(unsigned)v->tx,(unsigned)(v->reply&255U));
+        if(v->code==R_STALL || v->code==R_DISABLED)
+            snprintf(rows[3],22,"3A:%02X EN:%u ST:%u P:%u",v->flags&255U,v->flags&1U,(v->flags>>2)&1U,(v->flags>>3)&1U);
+        else if(v->reply) snprintf(rows[3],22,"TX:%u/2 ACK:%02X",(unsigned)v->tx,(unsigned)(v->reply&255U));
         else snprintf(rows[3],22,"TX:%u/2 ACK:--",(unsigned)v->tx);
         snprintf(rows[4],22,"GOALx10:%d",v->goal10);
         snprintf(rows[5],22,"POSx10:%d",v->pos10);
@@ -122,7 +182,10 @@ static void rack_begin(uint32_t now) {
     rack.cleared=rack.enabled=rack.busy=rack.running=rack.turning=0;
     rack.errors=feedback[1].errors;
     rack.samples=0;rack.anchor=0;
+    taskENTER_CRITICAL();
+    rack_stall.pending=0;rack_stall.span=0;
     rack_cfg=rack_home=rack_flags=rack_last_flags=rack_ack=0;
+    taskEXIT_CRITICAL();
     raw_stage="ID6 HOME";
     X_V2_En_Control(6U,true,false);
 }
@@ -133,7 +196,8 @@ static void rack_query(uint32_t now) {
     else if(rack.state==R_CHECK) X_V2_Read_Sys_Params(6U,S_FLAG);
     else if(rack.state>=R_ZERO) {
         /* Read both motion channels within 30 ms; supervise protection too. */
-        rack.query=(rack.query+1U)%7U;
+        /* At stations request 3A every fifth slot (~50 ms), with no extra CAN writes. */
+        rack.query=(rack.query+1U)%(rack_station_park()?5U:7U);
         X_V2_Read_Sys_Params(6U,!rack.query?S_FLAG:(rack.query&1U)?S_CPOS:S_VEL);
     }
 }

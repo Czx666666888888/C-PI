@@ -41,9 +41,9 @@ static int pwm_ok=1;
 #define X_V2_Stop_Now(addr,...) do {if((addr)==6U) rack_stops++;else stops++;} while(0)
 #define X_V2_En_Control(addr,...) do {if((addr)==5U) enables++;else reenables++;} while(0)
 enum { S_FLAG=0x3a, S_OFLAG=0x3b, S_CPOS=0x36, S_VEL=0x35 };
-static unsigned reads;
+static unsigned reads,status_reads;
 static void X_V2_Read_Sys_Params(unsigned addr,unsigned query) {
-    if(addr==6U) return;
+    if(addr==6U) {if(query==S_FLAG) status_reads++;return;}
     assert(addr==5U && query==(reads%2?S_VEL:S_CPOS));
     reads++;
 }
@@ -416,7 +416,67 @@ static void rack_fault_tests(void) {
     memset((void *)feedback,0,sizeof(feedback));
     puts("PASS ID6 home timeout, home failure, stale speed and abort");
 }
+static void id6_status(uint32_t now,uint8_t flags) {
+    CAN_HandleTypeDef bus={CAN1};
+    CAN_RxHeaderTypeDef h={CAN_ID_EXT,CAN_RTR_DATA,0x600U,3};
+    uint8_t d[8]={0x3a,flags,0x6b};
+    test_clock=now;
+    feedback[1]=(axis_feedback_t){.pos_seen=1,.vel_seen=1,.pos_tick=now,.vel_tick=now};
+    competition_can_feedback(&bus,&h,d);
+}
+static void station_stall_tests(void) {
+    char rows[8][22];
+    const uint8_t phases[]={P_C_PLACE,P_C_PICK,P_T_PLACE};
+    g_mission.state=M_RUNNING;
+    g_mission.request.kind=MC_ARM;g_mission.request.action=PLACE_C;
+    rack.active=1;rack.state=R_PARK;
+    for(unsigned i=0;i<3;i++) {
+        g_mission.phase=phases[i];rack_flags=0;
+        id6_status(100,5);assert(!rack_bad(100) && rack_stall.pending);
+        id6_status(199,5);assert(!rack_bad(199) && rack_stall.span==99);
+        assert(competition_format_oled(rows) && strstr(rows[3],"3A:05 EN:1 ST:1 P:0") && strstr(rows[4],"99ms"));
+        id6_status(200,1);assert(!rack_bad(200) && !rack_stall.pending && !rack_stall.span);
+        id6_status(210,5);id6_status(250,1);id6_status(270,5);
+        assert(!rack_bad(270) && !rack_stall.span);
+        id6_status(320,5);assert(!rack_bad(320));
+        id6_status(370,5);id6_status(371,1);
+        assert(rack_bad(371)==R_STALL && rack_stall.span==100);
+        rack_snapshot(R_STALL);g_mission.state=M_FAILED;g_mission.raw_error=R_STALL;
+        assert(competition_format_oled(rows));g_mission.state=M_RUNNING;g_mission.raw_error=0;
+        assert(strstr(rows[1],"00081044") && strstr(rows[2],"STALL") && strstr(rows[4],"100ms"));
+        rack_flags=0;id6_status(400,5);id6_status(405,13);id6_status(410,1);
+        assert(rack_bad(410)==R_STALL && !rack_stall.pending);
+        rack_snapshot(R_STALL);g_mission.state=M_FAILED;g_mission.raw_error=R_STALL;
+        assert(competition_format_oled(rows));g_mission.state=M_RUNNING;g_mission.raw_error=0;
+        assert(strstr(rows[2],"PROTECT") && strstr(rows[3],"P:1"));
+        rack_flags=0;id6_status(450,5);id6_status(451,4);id6_status(452,1);
+        assert(rack_bad(452)==R_DISABLED);
+        rack_flags=0;id6_status(500,5);
+        test_clock=650;feedback[1].pos_tick=feedback[1].vel_tick=test_clock;
+        assert(!rack_bad(test_clock) && !rack_stall.span); /* no repeated poll counts */
+        test_clock=800;feedback[1].pos_tick=feedback[1].vel_tick=test_clock;
+        assert(rack_bad(test_clock)==R_STATUS_LOST);
+    }
+    rack_flags=0;id6_status(900,1);status_reads=0;
+    for(unsigned t=910;t<=1010;t+=10) rack_query(t);
+    assert(status_reads==2);
+    rack_flags=0;id6_status(UINT32_MAX-49U,5);id6_status(50,5);
+    assert(rack_bad(50)==R_STALL && rack_stall.span==100);
+    for(unsigned s=R_MOVE;s<=R_PARK;s++) {
+        rack_flags=0;rack.state=s;g_mission.phase=P_RAW;
+        id6_status(1000,5);id6_status(1001,1);assert(rack_bad(1001)==R_STALL);
+        if(s!=R_PARK) {
+            rack_flags=0;g_mission.phase=P_T_PLACE;
+            id6_status(1100,5);assert(rack_bad(1100)==R_STALL);
+        }
+    }
+    memset(&g_mission,0,sizeof(g_mission));memset(&rack,0,sizeof(rack));
+    memset((void *)&rack_diag,0,sizeof(rack_diag));memset((void *)feedback,0,sizeof(feedback));
+    rack_flags=rack_last_flags=0;test_clock=rack_status_at=0;
+    puts("PASS ID6 station PARK: fresh 99/100 ms, recovery, protection, disabled, stale, wrap and strict motion");
+}
 int main(void) {
+    station_stall_tests();
     gap_tests();
     fd_tests();
     rack_fault_tests();
