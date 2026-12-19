@@ -24,6 +24,7 @@ class TaskCode(IntEnum):
 
 LENGTHS = {1: 4, 2: 8, 3: 3, 4: 5, 5: 1, 8: 5}
 SUPPORTED_TYPES = frozenset(Type)
+RING_IDS_FLAG = 0x80
 MAX_LOCALIZATION_TARGETS = 8  # Per kind (round blocks and rings).
 LOCALIZATION_AGE = struct.Struct('<H')
 LOCALIZATION_BLOCK = struct.Struct('<Bhh')
@@ -58,6 +59,11 @@ def valid_payload(kind, payload):
         if len(payload) < 4:
             return False
         blocks, rings = payload[2:4]
+        if rings & RING_IDS_FLAG:
+            rings &= ~RING_IDS_FLAG
+            if blocks or rings not in (1, 2) or not 0 < payload[-1] < (1 << (2*rings)):
+                return False
+            payload = payload[:-1]
         end = 4 + blocks * LOCALIZATION_BLOCK.size
         return (max(blocks, rings) <= MAX_LOCALIZATION_TARGETS
                 and len(payload) == end + rings * LOCALIZATION_RING.size

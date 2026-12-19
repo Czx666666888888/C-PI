@@ -58,6 +58,7 @@ typedef struct {
     uint16_t age_ms, seq;
     uint32_t last_rx_tick;
     pi_block_t blocks[PI_OBJECT_MAX];
+    uint8_t ring_ids; /* optional two bits per ring, in wire order */
     pi_ring_t rings[PI_OBJECT_MAX]; /* sorted by image-centre distance, NOT target IDs */
 } pi_localization_t;
 extern volatile pi_task_info_t g_pi_task_info;
@@ -132,8 +133,8 @@ uint8_t pi_link_c_ring_locked(void);
 typedef struct {
     const char *reason;
     uint32_t tick;
-    int16_t dx,dy; /* nearest or tracked centre relative to gripper */
-    uint8_t slot,count,has_point,locked;
+    int16_t dx,dy; /* selected centre relative to gripper */
+    uint8_t slot,count,has_point,locked,single_id,lost,valid;
 } pi_c_ring_debug_t;
 void pi_link_get_c_ring_debug(pi_c_ring_debug_t *out);
 /* Gripper in raw LOCALIZATION coordinates. */

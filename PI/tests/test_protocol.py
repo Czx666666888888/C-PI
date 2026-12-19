@@ -8,6 +8,20 @@ from main import LocalizationObservation, Observation, SerialTasks
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_numbered_rings(self):
+        pos = LocalizationObservation()
+        pos.set([], [(-110, -18), (-265, -21)], 1., [3, 2])
+        data = pos.payload(1., 400)
+        self.assertEqual(data, struct.pack('<HBBhhhhB', 0, 0, 130, -110, -18, -265, -21, 11))
+        frame = encode(Type.LOCALIZATION, 123, data)
+        self.assertEqual(len(list(Parser().feed(frame))), 1)
+        for invalid in (data[:-1], data[:-1]+bytes([16]), data[:-1]+bytes([0])):
+            with self.assertRaises(ValueError):
+                encode(Type.LOCALIZATION, 123, invalid)
+        self.assertEqual(pos.payload(2., 400)[2:], bytes(2))
+        pos.set([], [(0, 0)], 1., [0])
+        self.assertEqual(pos.payload(1., 400)[3], 1)
+
     def test_known_crc(self):
         self.assertEqual(crc16(b'123456789'), 0x29B1)
 

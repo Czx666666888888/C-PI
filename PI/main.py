@@ -12,7 +12,7 @@ from pathlib import Path
 from contextlib import nullcontext
 
 from communication.protocol import (LOCALIZATION_AGE, LOCALIZATION_BLOCK, LOCALIZATION_RING,
-                                    MAX_LOCALIZATION_TARGETS, Parser, TaskCode, Type, encode)
+                                    MAX_LOCALIZATION_TARGETS, RING_IDS_FLAG, Parser, TaskCode, Type, encode)
 
 LOG = logging.getLogger('cpi')
 
@@ -61,12 +61,17 @@ class LocalizationObservation:
         self.stamp = None
         self.targets = b'\0\0'
 
-    def set(self, blocks, rings, stamp):
+    def set(self, blocks, rings, stamp, digits=()):
         blocks = blocks[:MAX_LOCALIZATION_TARGETS]
         rings = rings[:MAX_LOCALIZATION_TARGETS]
-        data = bytes((len(blocks), len(rings)))
+        labels = 0
+        if not blocks and 0 < len(rings) <= 2 and len(digits) == len(rings):
+            labels = sum(d << (2*i) for i, d in enumerate(digits))
+        data = bytes((len(blocks), len(rings) | (RING_IDS_FLAG if labels else 0)))
         data += b''.join(LOCALIZATION_BLOCK.pack(*block) for block in blocks)
         data += b''.join(LOCALIZATION_RING.pack(*ring) for ring in rings)
+        if labels:
+            data += bytes((labels,))
         with self.lock:
             self.targets, self.stamp = data, stamp
 
@@ -152,6 +157,7 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
     from vision.localization import BlockTracker, Localization
     from vision.stability import PositionAverager, StableValue
     from vision.qr import QRDetector
+    from vision.ring_digits import ring_digit
     frames = config.get('stable_frames', 3)
     tolerance = config.get('stable_tolerance_px', 35)
     stable_rings = PositionAverager(frames, tolerance)
@@ -314,10 +320,16 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
                             blocks = block_candidates(blocks, frame.shape)
                         rings = (stable_rings.update([(None, r['dx'], r['dy']) for r in result['rings']])
                                  if task != TaskCode.BLOCK else [])
+                        digits = []
+                        if task == TaskCode.RING and 0 < len(rings) <= 2:
+                            for _, x, y in rings:
+                                matches = [r for r in result['rings']
+                                           if max(abs(x-r['dx']), abs(y-r['dy'])) <= tolerance]
+                                digits.append(ring_digit(frame, matches[0]) if len(matches) == 1 else 0)
                         position_observation.set(
                             [(COLORS.get(b['color'], 7 if b['color'] == 'White' else 0),
                               round(b['dx']), round(b['dy'])) for b in blocks],
-                            [(round(x), round(y)) for _, x, y in rings], stamp)
+                            [(round(x), round(y)) for _, x, y in rings], stamp, digits)
                     if scan_qr:
                         qr_observation.set(confirmed, stamp)
                         if confirmed and confirmed != last_qr:

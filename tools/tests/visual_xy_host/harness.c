@@ -256,21 +256,23 @@ int main(int argc,char **argv) {
    assert(t.valid && t.dx==-30 && g_pi_filter_info.support==1 && pi_link_c_ring_locked());
   }
   pi_c_ring_debug_t view;
-  pi_link_select_ring(&s,0,3);ring_frames(-30,80,0,2,-30);
-  pi_link_select_ring(&s,0,7);ring_frames(-140,-30,80,3,999);
-  pi_link_select_ring(&s,1,7);ring_frames(-60,0,110,3,999);
-  pi_link_select_ring(&s,0,3);ring_frames(-140,-30,0,2,999);
-  pi_link_select_ring(&s,2,7);ring_frames(-185,0,0,1,999);
-  pi_link_get_c_ring_debug(&view);assert(!strcmp(view.reason,"NEIGHBOR"));
-  pi_link_select_ring(&s,2,7);ring_frames(-100,0,0,1,-100);
-  pi_link_select_ring(&s,0,7);ring_frames(-265,-110,0,2,999);
-  pi_link_get_c_ring_debug(&view);assert(!strcmp(view.reason,"SLOT ORDER"));
+  pi_link_select_ring(&s,0,7);ring_frames(5,-156,175,3,-156);
+  pi_link_select_ring(&s,2,7);ring_frames(5,-156,175,3,175);
+  pi_link_select_ring(&s,0,3);ring_frames(-30,80,0,2,999);
+  pi_link_get_c_ring_debug(&view);assert(!strcmp(view.reason,"PAIR UNKNOWN"));
+  pi_link_select_ring(&s,2,7);ring_frames(-100,0,0,1,999);
   {
-   /* Field capture: image (210,258), (55,261), in wire coordinates. */
-   uint8_t p[]={0,0,0,2,146,255,238,255,247,254,235,255};
    pi_target_t t;
+   uint8_t one[]={0,0,0,129,146,255,238,255,3};
+   uint8_t pair[]={0,0,0,130,146,255,238,255,247,254,235,255,11};
+   tick+=60;hb();send_frame(7,one,sizeof(one),0);pi_link_get_c_ring_debug(&view);
+   assert(view.single_id==3 && !view.locked);
+   uint32_t errors=g_pi_frame_errors;
+   one[8]=4;send_frame(7,one,sizeof(one),0);assert(g_pi_frame_errors==errors+1);
+   pi_link_select_ring(&s,0,7);
+   tick+=60;hb();send_frame(7,pair,sizeof(pair),0);assert(!pi_link_c_ring_locked());
    pi_link_select_ring(&s,2,7);
-   tick+=60;hb();send_frame(7,p,sizeof(p),0);pi_link_get_control_target(&t);
+   tick+=60;hb();send_frame(7,pair,sizeof(pair),0);pi_link_get_control_target(&t);
    pi_link_get_c_ring_debug(&view);
    assert(t.valid && t.dx==-110 && t.dy==-18 && view.locked && view.count==2);
    assert(view.dx==-80 && view.dy==2 && !strcmp(view.reason,"OK"));

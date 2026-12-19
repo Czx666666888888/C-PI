@@ -112,6 +112,13 @@ static void startup_oled_test(void) {
     g_mission.state=M_FAILED;g_mission.error=ME_TARGET;g_mission.raw_error=0x75003U;
     assert(competition_format_oled(rows) && strstr(rows[3],"SLOT ORDER"));
     assert(strstr(rows[7],"ERR:9 RAW:00075003"));
+    g_mission.error=ME_ARM;g_mission.raw_error=0x81023;
+    assert(competition_format_oled(rows) && strstr(rows[3],"GM HOLD TIMEOUT"));
+    g_mission.raw_error=0x81025;
+    assert(competition_format_oled(rows) && strstr(rows[3],"ALIGN TIMEOUT"));
+    g_mission.state=M_RUNNING;c_search.direction=-1;c_search.leg=5;c_search.offset_mm=-72;
+    assert(competition_format_oled(rows) && strstr(rows[4],"SEARCH:-Y R:2/2") && strstr(rows[5],"-72mm"));
+    memset(&c_search,0,sizeof(c_search));
     memset(&g_mission,0,sizeof(g_mission));
     g_mission.state=M_WAIT_READY;
     test_clock=100;startup_sample(100,1,1,1,0,0,0,0);

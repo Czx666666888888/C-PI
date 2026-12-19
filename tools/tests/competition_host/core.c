@@ -14,6 +14,7 @@ static uint32_t ops_nav_move_to_limited(float x,float y,float yaw,float speed,ui
     assert(speed==cfg()->work_speed_mps && timeout==30000);
     return ops_nav_move_to(x,y,yaw);
 }
+static uint32_t work_hold;
 #include "field_actual.inc"
 static void field_test(void) {
     float x,y;
@@ -57,6 +58,15 @@ static void field_test(void) {
         q.x=cfg()->points[CP_W].x;q.y=cfg()->points[CP_W].y;
         assert(!route_axis(&q,x,.95f));
         assert(route_axis(&q,x,y) && q.x==-.20f && q.y==1.05f);
+    }
+    {
+        mission_request_t q={.phase=P_C_PLACE,.action=ALIGN_SLOT,.yaw_deg=270};
+        g_mission.cslots[0][0]=0;
+        move_field(-.18f,1.00f,270);
+        assert(action_window(&q));
+        q.action=TAKE;assert(!action_window(&q));work_hold=1;
+        assert(action_window(&q));q.action=PLACE_C;assert(action_window(&q));
+        move_field(-.20f,1.12f,270);assert(!action_window(&q));work_hold=0;
     }
     printf("PASS relative OPS, transit limit %s, independent S2 parking check\n",cfg()->enforce_road?"ON":"OFF");
 }

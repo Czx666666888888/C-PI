@@ -49,6 +49,16 @@ static int task_fault(void) {return 0;}
 static int task_active(int t) {return active==t;}
 static void fault(mission_error_t e,uint32_t raw,uint32_t now) {mission_fail(&g_mission,e,raw,now);}
 uint8_t pi_link_c_ring_locked(void) {return target.valid;}
+static pi_c_ring_debug_t diagnostic;
+static float search_y;
+void pi_link_get_c_ring_debug(pi_c_ring_debug_t *v) {*v=diagnostic;}
+static void competition_field_to_ops(float x,float y,float *ox,float *oy) {*ox=x;*oy=y;}
+uint32_t ops_nav_move_to_limited(float x,float y,float yaw,float speed,uint32_t timeout) {
+    assert(x==g_mission.request.x && yaw==start_yaw+g_mission.request.yaw_deg);
+    assert(speed==.10f && timeout==4000U);
+    search_y=y;g_ops_nav.state=OPS_NAV_RUNNING;
+    return g_ops_nav.ack_id=++g_ops_goal.request_id;
+}
 void pi_link_get_localization(pi_localization_t *l) {*l=frame;}
 void pi_link_get_control_target(pi_target_t *t) {*t=target;if(filter_wait)t->valid=0;}
 void pi_link_get_raw_target(pi_target_t *t) {*t=target;}
@@ -148,6 +158,8 @@ static void begin(uint8_t action,uint8_t phase,uint8_t batch,uint8_t slot,uint32
     mission_request_t *q=&g_mission.request;
     g_mission.state=M_RUNNING;g_mission.at_view=g_mission.hand.known=g_mission.awaiting=1;
     g_mission.submitted=xy_wait_at=at;
+    memset(&c_search,0,sizeof(c_search));
+    diagnostic.valid=1;diagnostic.slot=slot;
     q->id++;q->kind=MC_OBSERVE;q->action=action;q->phase=phase;q->batch=batch;q->slot=slot;
     competition_point_t p=settings.points[(phase==P_T_PLACE?CP_T1:CP_C1)+slot];
     q->x=p.x;q->y=p.y;sample.mask=0;dispatched=1;
@@ -333,10 +345,32 @@ int main(void) {
     survey.mask=0; /* no W reference */
     begin(OBS_SLOT,P_C_PLACE,0,2,500);
     target=(pi_target_t){.task=PI_TASK_RING,.valid=0,.task_generation=4,.dx=-185};
-    poll(550);poll(800);assert(dispatched); /* neighbour instead of slot 3 */
-    poll(500+settings.action_timeout_ms);
+    diagnostic.single_id=3;diagnostic.tick=550;poll(550);poll(800);
+    assert(dispatched && c_search.id && fabsf(search_y-1.10f)<.0001f);
+    target.valid=1;poll(815);assert(dispatched && c_search.stopping);
+    g_ops_nav.ack_id=g_ops_goal.request_id;g_ops_nav.state=OPS_NAV_STOPPED;
+    poll(830);assert(!dispatched && !c_search.id);
+    begin(OBS_SLOT,P_C_PLACE,0,0,850);
+    diagnostic.single_id=1;diagnostic.tick=900;target.valid=0;poll(900);poll(1100);
+    assert(c_search.id && fabsf(search_y-1.00f)<.0001f);
+    poll(1350);assert(g_mission.state==M_FAILED && g_mission.raw_error==0x75008);
+    begin(OBS_SLOT,P_C_PLACE,0,1,1400);
+    diagnostic.single_id=0;diagnostic.tick=1420;poll(1420);poll(1630);
+    assert(c_search.id && c_search.direction>0);
+    diagnostic.single_id=3;diagnostic.tick=1650;poll(1650);
+    assert(c_search.stopping && !competition_drive_permitted(1650));
+    g_ops_nav.ack_id=g_ops_goal.request_id;g_ops_nav.state=OPS_NAV_STOPPED;
+    poll(1660);assert(!c_search.id);
+    begin(OBS_SLOT,P_C_PLACE,0,1,1500);
+    diagnostic.single_id=0;diagnostic.tick=1550;poll(1550);
+    for(unsigned i=0;i<8;i++) {
+        diagnostic.tick=1800+i*400;poll(diagnostic.tick);
+        assert(c_search.id && fabsf(search_y-(1.05f+(i%2?0:i%4?-.1f:.1f)))<.0001f);
+        g_ops_nav.state=OPS_NAV_REACHED;poll(diagnostic.tick+100);
+    }
+    diagnostic.tick=5000;poll(5000);
     assert(g_mission.state==M_FAILED && g_mission.error==ME_TARGET && g_mission.raw_error==0x75003);
-    puts("PASS wrong C ring rejected until ERR9 RAW 00075003");
+    puts("PASS C1 +Y, C3 -Y, STOP before XY, stale stop and two empty sweeps home");
     begin(OBS_SLOT,P_C_PLACE,0,2,800);
     target.valid=1;target.dx=-110;target.dy=-18;poll(850);assert(!dispatched);
     g_mission.request.action=ALIGN_SLOT;

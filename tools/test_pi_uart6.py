@@ -22,7 +22,7 @@ for case in ('protocol','timeout','rx_error','rx_rearm','rx_start','tx_copy','tx
  subprocess.run([str(exe),case],check=True)
 for uart in (0,1):
  exe=out/f'usb_route_{uart}.exe'
- subprocess.run(cmd+[f'-DCPI_PI_UART6_ENABLE={uart}',str(stub/'usb_route.c'),'-o',str(exe)],check=True)
+ subprocess.run(cmd+[f'-DCPI_COMPETITION_ENABLE={uart}',f'-DCPI_PI_UART6_ENABLE={uart}',str(stub/'usb_route.c'),'-o',str(exe)],check=True)
  subprocess.run([str(exe)],check=True)
 # Check all reset/suspend/disconnect IRQ notifications in the actual USB target.
 import re
@@ -30,7 +30,7 @@ usb_target=(root/'firmware/USB_DEVICE/Target/usbd_conf.c').read_text(encoding='u
 usb_target=re.sub(r'^\s*#include[^\n]*', '', usb_target, flags=re.MULTILINE)
 for uart in (0,1):
  result=subprocess.run([gcc,'-E','-P','-x','c','-I',str(root/'firmware/Core/Inc'),
-                        f'-DCPI_PI_UART6_ENABLE={uart}','-'],
+                        f'-DCPI_COMPETITION_ENABLE={uart}',f'-DCPI_PI_UART6_ENABLE={uart}','-'],
                        input='#include "robot_control_config.h"\n'+usb_target,
                        text=True,capture_output=True,check=True).stdout
  assert result.count('pi_link_disconnect_isr();')==(0 if uart else 3)
