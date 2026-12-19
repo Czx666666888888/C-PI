@@ -1,5 +1,6 @@
 """Drain the camera continuously and keep only the most recent frame."""
 import logging
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -7,6 +8,49 @@ from pathlib import Path
 import cv2
 
 LOG = logging.getLogger('cpi')
+
+
+class CameraReadError(RuntimeError):
+    """A failed camera read, distinct from a missed QR or processing error."""
+
+
+def reconnect_qr(device):
+    """Reauthorize only the dedicated 058f:5608, never its parent hub."""
+    if device != '/dev/v4l/by-id/usb-058f_USB_2.0_Camera-video-index0':
+        raise ValueError('unexpected QR camera path')
+    node = Path(device).resolve(strict=True)
+    if node.parent != Path('/dev') or not node.name.startswith('video'):
+        raise ValueError('unexpected video node')
+    interface = (Path('/sys/class/video4linux') / node.name / 'device').resolve(strict=True)
+    usb = interface.parent
+    if ((usb / 'idVendor').read_text().strip(), (usb / 'idProduct').read_text().strip()) != ('058f', '5608'):
+        raise ValueError('QR USB identity mismatch')
+    # Check for a replacement at the same port before each write.
+    generation = usb.stat().st_ino
+
+    def authorize(value):
+        if usb.stat().st_ino != generation:
+            raise OSError('USB device changed during QR reconnect')
+        subprocess.run(['sudo', '-n', '/usr/bin/tee', str(usb / 'authorized')],
+                       input=value, capture_output=True, check=True, timeout=1)
+
+    try:
+        authorize(b'0')
+        time.sleep(2)
+    finally:
+        for attempt in range(3):
+            try:
+                authorize(b'1')
+                break
+            except (OSError, subprocess.SubprocessError):
+                if attempt == 2:
+                    raise
+                time.sleep(.1)
+    deadline = time.monotonic() + 1
+    while not Path(device).exists() and time.monotonic() < deadline:
+        time.sleep(.05)
+    if not Path(device).exists():
+        raise OSError('QR camera did not reappear')
 
 
 class LatestCapture:
@@ -25,9 +69,12 @@ class LatestCapture:
         number = 0
         try:
             while not self.closed.is_set():
-                ok, frame = self.camera.read()
+                try:
+                    ok, frame = self.camera.read()
+                except cv2.error as error:
+                    raise CameraReadError('read failed') from error
                 if not ok:
-                    raise RuntimeError('read failed')
+                    raise CameraReadError('read failed')
                 stamp, captured_at = time.monotonic(), time.time()
                 number += 1
                 with self.changed:

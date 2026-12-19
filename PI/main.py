@@ -155,7 +155,7 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
     # V4L2 otherwise blocks a task switch for ten seconds on a stalled USB stream.
     os.environ.setdefault('OPENCV_VIDEOIO_V4L_SELECT_TIMEOUT', '2')
     import cv2
-    from vision.capture import LatestCapture
+    from vision.capture import CameraReadError, LatestCapture, reconnect_qr
     from vision.detector import COLORS, detect, detect_rings
     from vision.localization import BlockTracker, Localization
     from vision.stability import StableValue
@@ -173,6 +173,9 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
     switch_camera = tasks is not None and qr_camera != primary_camera
     qr_rates = (30, 25, 15)
     qr_rate_index = 0
+    qr_failures = qr_resets = 0
+    qr_revision = None
+    next_reset = 0.0
     active_camera = None
     camera_frame = 0
     dropped_frames = 0
@@ -213,11 +216,12 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
 
     try:
         while not stop.is_set():
-            task = tasks.snapshot()[0] if tasks is not None else standalone_task
+            task, revision, _ = tasks.snapshot() if tasks is not None else (standalone_task, 0, 0)
             device = camera_for(task)
             dedicated_qr = switch_camera and task == TaskCode.QR
-            if not dedicated_qr:
-                qr_rate_index = 0
+            if revision != qr_revision:
+                qr_revision = revision
+                qr_rate_index = qr_failures = qr_resets = 0
             try:
                 if worker_count and workers is None and tasks is not None:
                     from vision.block_workers import BlockWorkers
@@ -276,6 +280,7 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
                         raise RuntimeError('invalid camera JPEG')
                 if frame.shape[:2] != (480, 640):
                     raise RuntimeError('camera must deliver 640x480 for existing reference')
+                qr_failures = 0
                 if dedicated_qr and camera_frame == 1:
                     LOG.info('QR camera first frame received at requested %d fps', fps)
                 if revision != last_revision:
@@ -396,6 +401,19 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
                 release_camera()
                 if dedicated_qr:
                     qr_rate_index = (qr_rate_index + 1) % len(qr_rates)
+                    qr_failures = qr_failures + 1 if isinstance(exc, CameraReadError) else 0
+                    if (qr_failures >= len(qr_rates) and qr_resets < 2
+                            and time.monotonic() >= next_reset and not stop.is_set()
+                            and tasks.snapshot()[:2] == (TaskCode.QR, qr_revision)):
+                        qr_failures = qr_rate_index = 0
+                        qr_resets += 1
+                        next_reset = time.monotonic() + 30
+                        LOG.warning('QR read failures: USB reconnect attempt %d/2', qr_resets)
+                        try:
+                            reconnect_qr(device)
+                            LOG.info('QR USB reauthorized, waiting for fresh frames')
+                        except (OSError, ValueError, subprocess.SubprocessError) as error:
+                            LOG.error('QR USB reconnect failed: %s', error)
                     if destination:
                         try:
                             destination.unlink(missing_ok=True)

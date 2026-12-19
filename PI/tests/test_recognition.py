@@ -12,11 +12,37 @@ import cv2
 import numpy as np
 from main import QRObservation
 from vision.detector import detect, COLORS
+from vision.capture import CameraReadError
 from vision.qr import QRDetector
 from vision.stability import PositionAverager, StableValue
 from communication.protocol import Parser, TaskCode, Type, encode, crc16
 
 class RecognitionTests(unittest.TestCase):
+    def test_qr_usb_recovery_only_after_consecutive_failed_reads(self):
+        stop, tasks = threading.Event(), SerialTasks()
+        tasks.command(TaskCode.QR, {TaskCode.QR}, lambda: None)
+        device = '/dev/v4l/by-id/usb-058f_USB_2.0_Camera-video-index0'
+        config = dict(camera='primary', qr_camera=device, target_color=None, log_seconds=5,
+                      retry_seconds=.001)
+        def samples():
+            for _ in range(2):
+                yield CameraReadError('read failed')
+            yield 1, np.zeros((480, 640, 3), np.uint8), time.monotonic(), time.time()
+            for _ in range(2):
+                yield CameraReadError('read failed')
+            reconnect.assert_not_called()
+            yield CameraReadError('read failed')
+            reconnect.assert_called_once_with(device)
+            for _ in range(3):
+                yield CameraReadError('read failed')
+            stop.set()
+            yield None
+        with (patch('cv2.VideoCapture'), patch('vision.capture.LatestCapture') as capture,
+              patch('vision.capture.reconnect_qr', side_effect=PermissionError) as reconnect):
+            capture.return_value.next.side_effect = samples()
+            camera_worker(config, Observation(), stop, qr_observation=QRObservation(), tasks=tasks)
+            reconnect.assert_called_once_with(device)
+
     def test_dedicated_qr_reopens_yuyv_and_requires_fresh_confirmation(self):
         stop, tasks, qr = threading.Event(), SerialTasks(), QRObservation()
         tasks.command(TaskCode.QR, {TaskCode.QR}, lambda: None)
