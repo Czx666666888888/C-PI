@@ -186,7 +186,7 @@ static void whole(const char *code) {
                     unsigned slot=code[8*q.batch+4+q.item]-'1';
                     assert(q.slot==slot && q.color==code[8*q.batch+q.item]-'0');
                     assert(m.program[m.pc+2].slot==2U-q.item);
-                    assert(fabsf(q.y-(1.20f-.15f*slot))<.0001f);
+                    assert(fabsf(q.y-(.90f+.15f*slot))<.0001f);
                 }
                 assert(surveys==(unsigned)q.batch+(q.phase==P_T_PLACE));checks++;
             }

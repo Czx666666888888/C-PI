@@ -129,6 +129,13 @@ uint8_t pi_link_raw_lock_lost(void);
 /* Stationary raw pickup only. Never publishes a target or reuses old coordinates. */
 uint8_t pi_link_rearm_empty_raw(const pi_target_t *sample);
 uint8_t pi_link_c_ring_locked(void);
+typedef struct {
+    const char *reason;
+    uint32_t tick;
+    int16_t dx,dy; /* nearest or tracked centre relative to gripper */
+    uint8_t slot,count,has_point,locked;
+} pi_c_ring_debug_t;
+void pi_link_get_c_ring_debug(pi_c_ring_debug_t *out);
 /* Gripper in raw LOCALIZATION coordinates. */
 #define PI_GRIP_DX (290 - 320)
 #define PI_GRIP_DY (240 - 260)

@@ -48,6 +48,7 @@ uint8_t pi_link_rearm_empty_raw(const pi_target_t *t) {
 static int task_fault(void) {return 0;}
 static int task_active(int t) {return active==t;}
 static void fault(mission_error_t e,uint32_t raw,uint32_t now) {mission_fail(&g_mission,e,raw,now);}
+uint8_t pi_link_c_ring_locked(void) {return target.valid;}
 void pi_link_get_localization(pi_localization_t *l) {*l=frame;}
 void pi_link_get_control_target(pi_target_t *t) {*t=target;if(filter_wait)t->valid=0;}
 void pi_link_get_raw_target(pi_target_t *t) {*t=target;}
@@ -331,13 +332,13 @@ int main(void) {
     assert(!dispatched && survey.mask==7 && survey.point[0].dx==100 && survey.point[2].dx==-100);
     survey.mask=0; /* no W reference */
     begin(OBS_SLOT,P_C_PLACE,0,2,500);
-    target=(pi_target_t){.task=PI_TASK_RING,.valid=1,.task_generation=4,.dx=-100};
+    target=(pi_target_t){.task=PI_TASK_RING,.valid=0,.task_generation=4,.dx=-185};
     poll(550);poll(800);assert(dispatched); /* neighbour instead of slot 3 */
     poll(500+settings.action_timeout_ms);
     assert(g_mission.state==M_FAILED && g_mission.error==ME_TARGET && g_mission.raw_error==0x75003);
     puts("PASS wrong C ring rejected until ERR9 RAW 00075003");
     begin(OBS_SLOT,P_C_PLACE,0,2,800);
-    target.dx=0;poll(850);assert(!dispatched);
+    target.valid=1;target.dx=-110;target.dy=-18;poll(850);assert(!dispatched);
     g_mission.request.action=ALIGN_SLOT;
     selector_set=need_align=1;expected_pi_task=PI_TASK_RING;
     target.source_type=7;
@@ -356,7 +357,7 @@ int main(void) {
     frame.blocks[1].dx=100;frame.blocks[2].dx=-100;poll(3400);poll(3650);
     assert(!dispatched && survey.mask==7 && survey.point[0].dx==100 && survey.point[2].dx==-100);
     begin(OBS_SLOT,P_T_PLACE,1,0,3700);g_mission.request.color=1;
-    target.task=PI_TASK_BLOCK;target.color=5;poll(3800);poll(4050);assert(dispatched);
+    target.dx=target.dy=0;target.task=PI_TASK_BLOCK;target.color=5;poll(3800);poll(4050);assert(dispatched);
     target.color=1;poll(4100);poll(4350);assert(!dispatched);
     /* Use the same bottom lock while still empty. No arm handoff on STOP
      * or hold ACK alone, or on a frame captured before the hold. */

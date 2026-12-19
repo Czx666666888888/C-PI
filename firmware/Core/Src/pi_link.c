@@ -626,6 +626,13 @@ void pi_link_get_raw_target(pi_target_t *target) {
        !fresh(target,HAL_GetTick(),CPI_PI_LOC_CONTROL_TIMEOUT_MS)) target->valid=0;
 }
 static uint8_t competition_locked, competition_lost;
+/* Retain the last C observation across a mission stop for the fault page. */
+static pi_c_ring_debug_t c_view;
+void pi_link_get_c_ring_debug(pi_c_ring_debug_t *out) {
+    taskENTER_CRITICAL();
+    *out=c_view;
+    taskEXIT_CRITICAL();
+}
 uint8_t pi_link_c_ring_locked(void) {
     uint8_t locked;
     taskENTER_CRITICAL();
@@ -675,8 +682,12 @@ void pi_link_select_ring(const pi_selection_t *selection,uint8_t slot,uint8_t em
     competition_selection=*selection;
     competition_selection.color=0;
     competition_hand.enabled=competition_locked=competition_lost=0;
-    /* At C (270 deg) and T (0 deg) the camera sees slots 3, 2, 1. */
-    if((selection->enabled==PI_SELECT_C_RING || selection->enabled==PI_SELECT_T_RING) && slot<3U) {
+    /* Image order at C is 1,2,3. Only T still sees 3,2,1. */
+    if(selection->enabled==PI_SELECT_C_RING) {
+        memset(&c_view,0,sizeof(c_view));
+        c_view.slot=slot;c_view.reason="WAIT FRAME";
+    }
+    if(selection->enabled==PI_SELECT_T_RING && slot<3U) {
         slot=(uint8_t)(2U-slot);
         empty_mask=(uint8_t)(((empty_mask&1U)<<2)|(empty_mask&2U)|((empty_mask&4U)>>2));
     }
@@ -744,16 +755,27 @@ static uint8_t station_ring(pi_target_t *t) {
         if(row[0].dx==row[1].dx) return 0;
         if(row[0].dx>row[1].dx) {pi_ring_t p=row[0];row[0]=row[1];row[1]=p;}
     }
-    if(s->enabled==PI_SELECT_C_RING && !competition_locked && n==3U) {
-        /* The taught slot must be uniquely nearest to the gripper.
-         * Stay strictly inside half the horizontal pitch on both sides. */
-        uint32_t d=pi_grip_distance_sq(row[ring_slot].dx,row[ring_slot].dy);
-        if(!close_single(d)) return 0;
-        for(i=0;i<n;i++) if(i!=ring_slot) {
-            uint32_t pitch=distance(row[i].dx,row[ring_slot].dx);
-            if(d>=pi_grip_distance_sq(row[i].dx,row[i].dy) || 4U*d>=pitch*pitch) return 0;
+    if(s->enabled==PI_SELECT_C_RING && !competition_locked) {
+        enum { C_RING_PITCH_PX=155 }; /* measured at the C viewing pose */
+        uint32_t best=0xFFFFFFFFU;
+        uint8_t tie=0;
+        for(i=0;i<n;i++) {
+            uint32_t d=pi_grip_distance_sq(row[i].dx,row[i].dy);
+            if(d<best) {best=d;candidate=i;tie=0;}
+            else if(d==best) tie=1;
         }
-    } else if((s->enabled==PI_SELECT_AUTO || s->enabled==PI_SELECT_C_RING || s->enabled==PI_SELECT_T_RING) && n<3U && !competition_locked) {
+        c_view.has_point=1;
+        c_view.dx=row[candidate].dx-PI_GRIP_DX;
+        c_view.dy=row[candidate].dy-PI_GRIP_DY;
+        if(tie) {c_view.reason="TIE";return 0;}
+        /* A lone ring has no order evidence. Reject it if its X is closer
+         * to a possible adjacent slot (155 px pitch at the C viewing pose). */
+        if(n==1U && ((ring_slot>0U && 2*c_view.dx<=-C_RING_PITCH_PX) ||
+                     (ring_slot<2U && 2*c_view.dx>=C_RING_PITCH_PX))) {
+            c_view.reason="NEIGHBOR";return 0;
+        }
+        c_view.reason="SLOT ORDER";
+    } else if((s->enabled==PI_SELECT_AUTO || s->enabled==PI_SELECT_T_RING) && n<3U && !competition_locked) {
         candidate=pi_link_partial_ring(row,n);
         if(candidate>=n) return 0;
     }
@@ -808,7 +830,20 @@ static void select_station_target(pi_target_t *t) {
     const pi_selection_t *s=&competition_selection;
     uint8_t i,count=0,held=0,ring=(uint8_t)(t->task==PI_TASK_RING);
     if(competition_lost || ring!=(s->color==0U)) return;
-    if(ring) count=station_ring(t);
+    if(ring) {
+        if(s->enabled==PI_SELECT_C_RING) {
+            c_view.count=loc_scratch.ring_count;
+            c_view.tick=loc_scratch.last_rx_tick-loc_scratch.age_ms;
+            c_view.has_point=c_view.locked=0;
+            c_view.reason=!loc_scratch.valid || !c_view.count?"NO RING":
+                ring_slot>=3U || !(ring_empty&(1U<<ring_slot))?"NOT EMPTY":"GEOMETRY";
+        }
+        count=station_ring(t);
+        if(s->enabled==PI_SELECT_C_RING && count) {
+            c_view.reason="OK";c_view.locked=c_view.has_point=1;
+            c_view.dx=t->dx-PI_GRIP_DX;c_view.dy=t->dy-PI_GRIP_DY;
+        } else if(s->enabled==PI_SELECT_C_RING && competition_locked) c_view.reason="LOCK LOST";
+    }
     else if(s->enabled==PI_SELECT_AUTO || s->enabled==PI_SELECT_RAW) count=automatic_block(t,s);
     else for(i=0;loc_scratch.valid && i<loc_scratch.block_count;i++) {
         const pi_block_t *b=&loc_scratch.blocks[i];

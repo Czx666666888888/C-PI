@@ -72,7 +72,11 @@ static int SG90_StartAtAngle(int a) {
     assert(a==settings.grip_open_deg && !enables && !n);
     opens++;SG90_SetAngle(a);return pwm_ok;
 }
+static uint8_t xy_started;
 #include "arm_actual.inc"
+void pi_link_get_c_ring_debug(pi_c_ring_debug_t *v) {
+    *v=(pi_c_ring_debug_t){.reason="SLOT ORDER",.count=2,.has_point=1,.dx=-80,.dy=2};
+}
 static void poll_and_query(uint32_t now) {
     unsigned before=reads;
     competition_arm_poll(now);
@@ -101,6 +105,14 @@ static void step(void) {
 mission_t g_mission;
 static void startup_oled_test(void) {
     char rows[8][22];
+    g_mission.state=M_RUNNING;g_mission.awaiting=1;
+    g_mission.request.phase=P_C_PLACE;g_mission.request.action=OBS_SLOT;
+    assert(competition_format_oled(rows) && strstr(rows[0],"WANT:1"));
+    assert(strstr(rows[1],"SEEN:2") && strstr(rows[2],"DX:-80 DY:+2"));
+    g_mission.state=M_FAILED;g_mission.error=ME_TARGET;g_mission.raw_error=0x75003U;
+    assert(competition_format_oled(rows) && strstr(rows[3],"SLOT ORDER"));
+    assert(strstr(rows[7],"ERR:9 RAW:00075003"));
+    memset(&g_mission,0,sizeof(g_mission));
     g_mission.state=M_WAIT_READY;
     test_clock=100;startup_sample(100,1,1,1,0,0,0,0);
     assert(competition_format_oled(rows));

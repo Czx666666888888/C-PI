@@ -709,13 +709,8 @@ static uint8_t slot_consistent(const mission_request_t *q,const row_view_t *v) {
     uint8_t a=0,b=2;
     const competition_point_t *p=&cfg()->points[CP_T1];
     float span,pitch,dx,dy,k;
-    /* C has no W survey. The selector checks slot order and half-pitch.
-     * Bound the initial offset again before handing the same lock to XY. */
-    if(q->phase==P_C_PLACE) {
-        uint32_t limit=2U*CPI_PI_LOC_CLUSTER_RADIUS_PX;
-        return (uint8_t)(q->slot<3U && pi_grip_distance_sq(v->point[q->slot].dx,
-            v->point[q->slot].dy)<=limit*limit);
-    }
+    /* The live C lock already checks station order, inventory and continuity. */
+    if(q->phase==P_C_PLACE) return (uint8_t)(q->slot<3U && pi_link_c_ring_locked());
     if(q->phase!=P_T_PLACE || !survey.mask || survey.mask>7U || survey.batch!=q->batch || survey.phase!=q->phase ||
        fabsf(remainderf(v->yaw-survey.yaw,360.0f))>cfg()->start_yaw_tolerance_deg) return 0;
     while(!(survey.mask&(1U<<a))) ++a;
@@ -1627,6 +1622,27 @@ int16_t competition_arm_poll(uint32_t now) {
     return voltage;
 }
 uint8_t competition_format_oled(char rows[8][22]) {
+    uint8_t failed_ring=(uint8_t)(g_mission.state==M_FAILED && g_mission.raw_error==0x75003U &&
+        g_mission.request.phase==P_C_PLACE);
+    if(failed_ring || (g_mission.state==M_RUNNING && g_mission.awaiting &&
+       g_mission.request.phase==P_C_PLACE &&
+       (g_mission.request.action==OBS_SLOT || g_mission.request.action==ALIGN_SLOT))) {
+        pi_c_ring_debug_t v;
+        pi_link_get_c_ring_debug(&v);
+        if(v.slot!=g_mission.request.slot) memset(&v,0,sizeof(v));
+        snprintf(rows[0],22,"C RING  WANT:%u",g_mission.request.slot+1U);
+        snprintf(rows[1],22,"SEEN:%u LOCK:%s",v.count,v.locked?"YES":"NO");
+        if(v.has_point) snprintf(rows[2],22,"DX:%+d DY:%+d",v.dx,v.dy);
+        else snprintf(rows[2],22,"DX:-- DY:--");
+        snprintf(rows[3],22,"WHY:%s",v.reason?v.reason:"WAIT FRAME");
+        snprintf(rows[4],22,"XY:%s",failed_ring?"STOP":xy_started?"RUN":
+                 g_mission.request.action==OBS_SLOT?"OBSERVE":"READY");
+        if(v.tick) snprintf(rows[5],22,"AGE:%lums",(unsigned long)(HAL_GetTick()-v.tick));
+        else snprintf(rows[5],22,"AGE:--");
+        snprintf(rows[6],22,"B:%u ITEM:%u",g_mission.batch+1U,g_mission.item+1U);
+        snprintf(rows[7],22,"ERR:%u RAW:%08lX",(unsigned)g_mission.error,(unsigned long)g_mission.raw_error);
+        return 1;
+    }
     if(g_mission.state==M_RUNNING && ast==A_ALIGN && g_mission.request.action==PICK_RAW) {
         static const char *const colors[]={"--","RED","YELLOW","BLUE","GREEN","BLACK","LIGHT BLUE"};
         raw_view_t v;

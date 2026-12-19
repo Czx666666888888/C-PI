@@ -14,9 +14,9 @@
 #define PROCESS_Y    1.05f    /* 粗加工观察 W */
 #define PROCESS_X   (-0.20f)  /* 粗加工三环、W、去暂存的拐点 WN */
 #define STORE_Y      1.90f    /* 暂存三环、N、WN */
-#define C1_Y         1.20f    /* 粗加工 1 环 */
+#define C1_Y         0.90f    /* 粗加工 1 环 */
 #define C2_Y         1.05f    /* 粗加工 2 环，允许与观察点 W 分开调整 */
-#define C3_Y         0.90f    /* 粗加工 3 环 */
+#define C3_Y         1.20f    /* 粗加工 3 环 */
 #define T1_X        (-0.90f)  /* 暂存 1 环，两层共用 */
 #define T2_X        (-1.05f)  /* 暂存 2 环，允许与观察点 N 分开调整 */
 #define T3_X        (-1.20f)  /* 暂存 3 环，两层共用 */
