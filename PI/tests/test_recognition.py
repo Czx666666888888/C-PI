@@ -75,7 +75,7 @@ class RecognitionTests(unittest.TestCase):
         self.assertEqual(gate.update([]), [])
         self.assertEqual(gate.update([('Blue', -26, 15)]), [])
 
-    def test_ring_confirmation_requires_three_mutually_close_positions(self):
+    def test_position_averager_requires_three_mutually_close_positions(self):
         gate = PositionAverager(3, 10)
         for x in (0, 8, 16):
             self.assertEqual(gate.update([(None, x, -20)]), [])
@@ -122,6 +122,28 @@ class RecognitionTests(unittest.TestCase):
         detector.assert_called_once()
         qr_detector.assert_not_called()
         self.assertEqual(observation.value, (0, 0, 0, 0))
+
+    def test_ring_repaired_on_first_frame_then_immediately_empty(self):
+        positions, tasks = LocalizationObservation(), SerialTasks()
+        tasks.command(TaskCode.RING, {TaskCode.RING}, lambda: None)
+        empty = np.full((480, 640, 3), 210, np.uint8)
+        image = empty.copy()
+        for radius in (60, 51, 42, 33):
+            cv2.circle(image, (360, 220), radius, (20, 20, 20), 2)
+        image[220:222, 370:] = 210
+
+        def frames():
+            yield 1, image, time.monotonic(), time.time()
+            self.assertEqual(positions.targets, struct.pack('<BBhhB', 0, 0x81, 40, 20, 3))
+            yield 2, empty, time.monotonic(), time.time()
+            self.assertEqual(positions.targets, bytes(2))
+            yield None
+
+        with (patch('cv2.VideoCapture'), patch('vision.capture.LatestCapture') as capture,
+              patch('vision.ring_digits.ring_digit', return_value=3)):
+            capture.return_value.next.side_effect = frames()
+            config = dict(camera='fake', target_color=None, log_seconds=5, stable_frames=3)
+            camera_worker(config, Observation(), threading.Event(), position_observation=positions, tasks=tasks)
 
     def test_block_task_publishes_both_outputs_from_one_frame(self):
         observation, positions = Observation(), LocalizationObservation()

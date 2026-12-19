@@ -9,12 +9,9 @@ UNIT_X = np.cos(ANGLES)[:, None]
 UNIT_Y = np.sin(ANGLES)[:, None]
 
 
-def find_outlines(gray):
-    # A local threshold retains narrow ink strokes on unevenly lit paper.
-    ink = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
-                                cv2.THRESH_BINARY_INV, 35, 8)
+def find_outlines(ink):
     contours, _ = cv2.findContours(ink, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
-    h, w = gray.shape
+    h, w = ink.shape
     for contour in contours:
         if len(contour) < 12:
             continue
@@ -58,8 +55,20 @@ def has_printed_bands(gray, ellipse):
 
 
 def find_printed_rings(gray, origin, frame_center):
-    outlines = sorted(find_outlines(gray), key=lambda contour: -contour[0])
+    ink = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                                cv2.THRESH_BINARY_INV, 35, 8)
     found = []
+    collect_rings(ink, gray, origin, frame_center, found)
+    # Bridge small breaks in thin strokes. Never count an edge twice across
+    # masks or replace a valid original fit with a repaired one.
+    cross = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
+    repaired = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, cross)
+    collect_rings(repaired, gray, origin, frame_center, found)
+    return found
+
+
+def collect_rings(ink, gray, origin, frame_center, found):
+    outlines = sorted(find_outlines(ink), key=lambda contour: -contour[0])
     ox, oy = origin
     for index, (radius, outer, box) in enumerate(outlines):
         (x, y), (a, b), _ = outer
@@ -96,4 +105,3 @@ def find_printed_rings(gray, origin, frame_center):
                           inner_ellipse=((inner_x+ox, inner_y+oy), inner_axes, angle),
                           dx=round(center[0] - frame_center[0], 1),
                           dy=round(frame_center[1] - center[1], 1)))
-    return found

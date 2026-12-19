@@ -155,17 +155,10 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
     from vision.capture import LatestCapture
     from vision.detector import COLORS, detect, detect_rings
     from vision.localization import BlockTracker, Localization
-    from vision.stability import PositionAverager, StableValue
+    from vision.stability import StableValue
     from vision.qr import QRDetector
     from vision.ring_digits import ring_digit
-    frames = config.get('stable_frames', 3)
-    tolerance = config.get('stable_tolerance_px', 35)
-    stable_rings = PositionAverager(frames, tolerance)
     stable_qr = StableValue(config.get('qr_stable_frames', 2))
-
-    def reset_confirmation():
-        for filter_ in (stable_rings, stable_qr):
-            filter_.reset()
 
     qr_detector = QRDetector() if not block_debug and config.get('qr_enabled', True) else None
     standalone_task = TaskCode.BLOCK if block_debug else None
@@ -273,7 +266,7 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
                 if frame.shape[:2] != (480, 640):
                     raise RuntimeError('camera must deliver 640x480 for existing reference')
                 if revision != last_revision:
-                    reset_confirmation()
+                    stable_qr.reset()
                     last_qr = None
                     previous_block = None
                     scan_count = 0
@@ -318,18 +311,15 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
                         blocks = result['blocks'] if task != TaskCode.RING else []
                         if task == TaskCode.BLOCK and tracker is None:
                             blocks = block_candidates(blocks, frame.shape)
-                        rings = (stable_rings.update([(None, r['dx'], r['dy']) for r in result['rings']])
-                                 if task != TaskCode.BLOCK else [])
+                        # The controller owns lock continuity and the empty-frame timer.
+                        rings = result['rings'] if task != TaskCode.BLOCK else []
                         digits = []
                         if task == TaskCode.RING and 0 < len(rings) <= 2:
-                            for _, x, y in rings:
-                                matches = [r for r in result['rings']
-                                           if max(abs(x-r['dx']), abs(y-r['dy'])) <= tolerance]
-                                digits.append(ring_digit(frame, matches[0]) if len(matches) == 1 else 0)
+                            digits = [ring_digit(frame, r) for r in rings]
                         position_observation.set(
                             [(COLORS.get(b['color'], 7 if b['color'] == 'White' else 0),
                               round(b['dx']), round(b['dy'])) for b in blocks],
-                            [(round(x), round(y)) for _, x, y in rings], stamp, digits)
+                            [(round(r['dx']), round(r['dy'])) for r in rings], stamp, digits)
                     if scan_qr:
                         qr_observation.set(confirmed, stamp)
                         if confirmed and confirmed != last_qr:
@@ -379,7 +369,7 @@ def camera_worker(config, observation, stop, preview=False, qr_observation=None,
                         workers = None
                     worker_count = 0
                     LOG.warning('falling back to serial contour fitting')
-                reset_confirmation()
+                stable_qr.reset()
                 previous_block = None
                 last_qr = None
                 if result_path:
