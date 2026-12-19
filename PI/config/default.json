@@ -29,7 +29,7 @@
     "max_area_ratio": 0.6,
     "min_fill_ratio": 0.55,
     "black_filter": {
-      "min_dark_percent": 15,
+      "min_dark_percent": 25,
       "min_contrast": 50
     },
     "hsv": {
