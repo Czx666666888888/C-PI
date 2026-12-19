@@ -11,6 +11,24 @@ _MASKS = (
 _TEMPLATES = np.array([[list(line) for line in mask.split()] for mask in _MASKS]) == '#'
 
 
+def _scores(gray, height):
+    """Compare each digit's best orientation, keeping the original margin test."""
+    ry, rx = (n // 2 for n in gray.shape)
+    scores = np.zeros(len(_TEMPLATES))
+    for angle in range(-15, 16, 5):
+        patch = gray if not angle else cv2.warpAffine(
+            gray, cv2.getRotationMatrix2D((rx, ry), angle, 1.0), (2*rx, 2*ry),
+            borderMode=cv2.BORDER_REPLICATE)
+        _, ink = cv2.threshold(patch, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
+        left, top, w, h = cv2.boundingRect(ink)
+        if not (.38*height <= h <= .64*height and .2*h <= w <= .9*h):
+            continue
+        mask = cv2.resize(ink[top:top+h, left:left+w], (10, 15), interpolation=cv2.INTER_AREA) > 100
+        iou = (mask & _TEMPLATES).sum((1, 2)) / (mask | _TEMPLATES).sum((1, 2))
+        scores = np.maximum(scores, iou)
+    return scores
+
+
 def ring_digit(frame, ring):
     if not ring.get('inner_box'):
         return 0
@@ -22,12 +40,7 @@ def ring_digit(frame, ring):
     gray = cv2.cvtColor(frame[y-ry:y+ry, x-rx:x+rx], cv2.COLOR_BGR2GRAY)
     if np.ptp(gray) < 40:
         return 0
-    _, ink = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
-    left, top, w, h = cv2.boundingRect(ink)
-    if not (.38*height <= h <= .64*height and .2*h <= w <= .9*h):
-        return 0
-    mask = cv2.resize(ink[top:top+h, left:left+w], (10, 15), interpolation=cv2.INTER_AREA) > 100
-    scores = (mask & _TEMPLATES).sum((1, 2)) / (mask | _TEMPLATES).sum((1, 2))
+    scores = _scores(gray, height)
     second, best = scores.argsort()[-2:]
     if scores[best] < .64 or scores[best]-scores[second] < .14:
         return 0

@@ -833,12 +833,13 @@ static uint8_t c_search_ready(const mission_request_t *q,const pi_target_t *t,ui
         return 0;
     }
     pi_link_get_c_ring_debug(&v);
-    if(v.lost) {
+    if(v.lost || v.empty) {
         if(s->id) {
             s->id=ops_nav_stop();s->stopping=1;s->at=now;
             if(!s->id) {fault(ME_REQUEST,0x75006,now);return 0;}
         }
-        reset_selector(q);return 0;
+        if(v.lost) reset_selector(q);
+        return 0;
     }
     if(!v.valid || v.slot!=q->slot || (int32_t)(v.tick-xy_wait_at)<=0 ||
        (int32_t)(now-v.tick)>(int32_t)CPI_PI_LOC_CONTROL_TIMEOUT_MS) {
@@ -1135,6 +1136,7 @@ static void alignment_poll(uint32_t now) {
         if(q->phase==P_C_PLACE && q->action==ALIGN_SLOT &&
            fabsf(remainderf(field_heading()-q->yaw_deg,360.f))>cfg()->start_yaw_tolerance_deg) return;
         /* Last empty-hand check before the view can be occluded. */
+        if(q->phase==P_C_PLACE && q->action==ALIGN_SLOT && pi_link_c_ring_paused()) return;
         pi_link_get_alignment_target(&target,1U);
         if(target.valid && (int32_t)(target.last_rx_tick-target.age_ms-hold_at)<=0) return;
         if(!target.valid || target.task_generation!=expected_generation || target.task!=expected_pi_task ||
@@ -1190,7 +1192,9 @@ static void alignment_poll(uint32_t now) {
     if(g_visual_xy.state==VISUAL_XY_WAIT_LINK || (raw && g_visual_xy.state==VISUAL_XY_WAIT_HOLD)) {
         pi_link_get_control_target(&target);
         if(raw && !target.valid) {raw_last="FILTER";raw_interrupted(q,pi_link_raw_lock_lost());return;}
-        if(!target.valid) {visual_xy_runtime_cancel();align_finished=2;return;}
+        if(!target.valid && !(q->phase==P_C_PLACE && q->action==ALIGN_SLOT && pi_link_c_ring_paused())) {
+            visual_xy_runtime_cancel();align_finished=2;return;
+        }
     }
     visual_xy_test_poll(now,1);
     if(g_visual_xy.runtime_request!=xy_id) {fault(ME_REQUEST,0x73002,now);return;}
@@ -1411,6 +1415,8 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
 }
 uint8_t competition_drive_permitted(uint32_t now) {
     if(g_mission.state!=M_RUNNING || peer_late(now,task06_tick) || !pi_link_heartbeat_online()) return 0;
+    if(g_mission.request.phase==P_C_PLACE && g_mission.request.action==ALIGN_SLOT &&
+       pi_link_c_ring_paused()) return 0;
     if(work_hold) return (uint8_t)(g_ops_goal.request_id==work_hold && g_ops_nav.ack_id==work_hold &&
         (g_ops_nav.state==OPS_NAV_RUNNING || g_ops_nav.state==OPS_NAV_HOLDING));
     if(c_search.id && !c_search.stopping && g_ops_goal.request_id==c_search.id &&
@@ -1812,8 +1818,10 @@ uint8_t competition_format_oled(char rows[8][22]) {
                  failed_ring && g_mission.raw_error==0x81025U?"ALIGN TIMEOUT":v.reason?v.reason:"WAIT FRAME");
         snprintf(rows[4],22,"SEARCH:%s R:%u/2",s.stopping?"BRAKE":s.direction>0?"+Y":s.direction<0?"-Y":"IDLE",
                  s.leg>4U?2U:1U);
-        snprintf(rows[5],22,"Y:%+dmm XY:%s",s.offset_mm,failed_ring?"STOP":xy_started?"RUN":"WAIT");
-        if(v.tick) snprintf(rows[6],22,"AGE:%lums",(unsigned long)(HAL_GetTick()-v.tick));
+        snprintf(rows[5],22,"Y:%+dmm XY:%s",s.offset_mm,failed_ring?"STOP":v.empty?"PAUSE":xy_started?"RUN":"WAIT");
+        if(v.empty) snprintf(rows[6],22,"GAP:%lu/%ums",(unsigned long)(HAL_GetTick()-v.empty_at),PI_C_RING_EMPTY_MS);
+        else if(v.last_loss) snprintf(rows[6],22,"LAST:%s",v.last_loss);
+        else if(v.tick) snprintf(rows[6],22,"AGE:%lums",(unsigned long)(HAL_GetTick()-v.tick));
         else snprintf(rows[6],22,"AGE:--");
         snprintf(rows[7],22,"ERR:%u RAW:%08lX",(unsigned)g_mission.error,(unsigned long)g_mission.raw_error);
         return 1;

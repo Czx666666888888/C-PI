@@ -74,8 +74,9 @@ static int SG90_StartAtAngle(int a) {
 }
 static uint8_t xy_started;
 #include "arm_actual.inc"
+static pi_c_ring_debug_t ring_page={.reason="SLOT ORDER",.count=2,.has_point=1,.dx=-80,.dy=2};
 void pi_link_get_c_ring_debug(pi_c_ring_debug_t *v) {
-    *v=(pi_c_ring_debug_t){.reason="SLOT ORDER",.count=2,.has_point=1,.dx=-80,.dy=2};
+    *v=ring_page;
 }
 static void poll_and_query(uint32_t now) {
     unsigned before=reads;
@@ -119,6 +120,11 @@ static void startup_oled_test(void) {
     g_mission.state=M_RUNNING;c_search.direction=-1;c_search.leg=5;c_search.offset_mm=-72;
     assert(competition_format_oled(rows) && strstr(rows[4],"SEARCH:-Y R:2/2") && strstr(rows[5],"-72mm"));
     memset(&c_search,0,sizeof(c_search));
+    test_clock=120;ring_page=(pi_c_ring_debug_t){.empty=1,.empty_at=20,.locked=1,.reason="EMPTY FRAME"};
+    assert(competition_format_oled(rows) && strstr(rows[3],"EMPTY FRAME") && strstr(rows[5],"PAUSE"));
+    assert(strstr(rows[6],"100/150ms") && strstr(rows[2],"DX:--"));
+    ring_page=(pi_c_ring_debug_t){.reason="ID UNKNOWN",.last_loss="CENTER JUMP"};
+    assert(competition_format_oled(rows) && strstr(rows[3],"ID UNKNOWN") && strstr(rows[6],"CENTER JUMP"));
     g_mission.state=M_FAILED;g_mission.raw_error=0x74008U;
     window_fault.reason="XY TRAVEL";window_fault.travel=.253f;window_fault.heading_error=-3.2f;
     assert(competition_format_oled(rows) && strstr(rows[0],"XY TRAVEL"));

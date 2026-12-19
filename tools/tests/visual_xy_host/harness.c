@@ -239,9 +239,38 @@ int main(int argc,char **argv) {
    assert(pi_link_c_ring_locked() && t.valid && t.dx==-117 && t.dy==-45);
    assert(g_visual_xy.state==VISUAL_XY_RUNNING && vx<0);
   }
+  uint32_t request=g_visual_xy.x_request;
+  uint8_t empty[]={0,0,0,0},unknown[]={0,0,0,1,139,255,211,255};
+  pi_c_ring_debug_t v;
   one[8]=2;send_frame(7,one,sizeof(one),0);cycle(0,0,0);
-  assert(!pi_link_c_ring_locked() && !vx && !vy);
-  puts("C3 single-frame XY, 60 neighbour changes and wrong ID stop PASS");return 0;
+  send_frame(7,unknown,sizeof(unknown),0);cycle(0,0,0);
+  pi_link_get_c_ring_debug(&v);
+  assert(v.locked && !strcmp(v.reason,"CENTER ONLY") && vx<0);
+  uint8_t neighbour[]={0,0,0,129,242,254,194,255,2};
+  send_frame(7,neighbour,sizeof(neighbour),0);cycle(0,0,0);
+  pi_link_get_c_ring_debug(&v);
+  assert(pi_link_c_ring_paused() && !strcmp(v.reason,"NEIGHBOR ONLY") && !vx && !vy);
+  send_frame(7,unknown,sizeof(unknown),0);cycle(0,0,0);
+  assert(vx<0 && request==g_visual_xy.x_request);
+  for(unsigned gap=0;gap<2;gap++) {
+   uint32_t start=tick;
+   for(unsigned i=0;i<15;i++) {
+    hb();send_frame(7,empty,sizeof(empty),0);cycle(0,0,0);
+    assert(pi_link_c_ring_paused() && pi_link_c_ring_locked() && !vx && !vy && !wz);
+    assert(!visual_xy_test_drive_permitted(tick) && !terminal());
+   }
+   assert(tick-start==150);
+   if(!gap) {
+    send_frame(7,unknown,sizeof(unknown),0);cycle(0,0,0);
+    assert(!pi_link_c_ring_paused() && vx<0 && request==g_visual_xy.x_request);
+   } else {
+    ++tick;assert(!pi_link_c_ring_paused() && !pi_link_c_ring_locked());
+    one[8]=3;send_frame(7,one,sizeof(one),0);cycle(0,0,0);
+    assert(!vx && !vy && terminal());
+    pi_link_get_c_ring_debug(&v);assert(!strcmp(v.reason,"EMPTY TIMEOUT"));
+   }
+  }
+  puts("C3 single-frame XY, 60 neighbour changes, OCR flicker, 150/151 ms stop/resume PASS");return 0;
  }
  if(!strcmp(mode,"c_ring_first")) {
   pi_selection_t s={PI_SELECT_C_RING,0,0,0,0,0,CPI_PI_LOC_CLUSTER_RADIUS_PX};
@@ -310,7 +339,7 @@ int main(int argc,char **argv) {
    assert(view.dx==-80 && view.dy==2 && !strcmp(view.reason,"OK"));
   }
   ring_frames(-265,0,0,1,999);assert(!pi_link_c_ring_locked());
-  pi_link_get_c_ring_debug(&view);assert(!strcmp(view.reason,"LOCK LOST"));
+  pi_link_get_c_ring_debug(&view);assert(!strcmp(view.reason,"CENTER JUMP"));
   s.enabled=PI_SELECT_T_RING;
   pi_link_select_ring(&s,0,7);ring_frames(-30,80,-140,3,80);
   pi_link_select_ring(&s,2,7);ring_frames(-30,80,-140,3,-140);

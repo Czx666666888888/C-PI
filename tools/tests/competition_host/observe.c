@@ -55,6 +55,7 @@ static int task_active(int t) {return active==t;}
 static void fault(mission_error_t e,uint32_t raw,uint32_t now) {mission_fail(&g_mission,e,raw,now);}
 uint8_t pi_link_c_ring_locked(void) {return target.valid;}
 static pi_c_ring_debug_t diagnostic;
+uint8_t pi_link_c_ring_paused(void) {return diagnostic.empty;}
 static float search_y;
 void pi_link_get_c_ring_debug(pi_c_ring_debug_t *v) {*v=diagnostic;}
 static void competition_field_to_ops(float x,float y,float *ox,float *oy) {*ox=x;*oy=y;}
@@ -389,7 +390,11 @@ int main(void) {
     g_ops_nav.ack_id=work_hold;g_ops_nav.state=OPS_NAV_HOLDING;
     target.last_rx_tick=880;target.dx=PI_GRIP_DX;target.dy=PI_GRIP_DY;
     alignment_poll(880);assert(!align_finished);
-    g_ops_pose.yaw_deg=1.9f;alignment_poll(890);assert(align_finished==1);
+    g_ops_pose.yaw_deg=1.9f;
+    diagnostic.empty=1;target.valid=0;alignment_poll(885);
+    assert(!align_finished && work_hold && !competition_drive_permitted(885));
+    diagnostic.empty=0;target.valid=1;target.last_rx_tick=890;
+    alignment_poll(890);assert(align_finished==1);
     assert(submissions==1);submissions=0;
     g_ops_pose.yaw_deg=0;work_hold=xy_started=need_align=align_finished=0;
     puts("PASS same C ring frame starts XY, holds actual position and requires final yaw");

@@ -130,9 +130,12 @@ uint8_t pi_link_raw_lock_lost(void);
 /* Stationary raw pickup only. Never publishes a target or reuses old coordinates. */
 uint8_t pi_link_rearm_empty_raw(const pi_target_t *sample);
 uint8_t pi_link_c_ring_locked(void);
+#define PI_C_RING_EMPTY_MS 150U
+uint8_t pi_link_c_ring_paused(void);
 typedef struct {
-    const char *reason;
-    uint32_t tick;
+    const char *reason,*last_loss;
+    uint32_t tick,empty_at;
+    uint8_t empty;
     int16_t dx,dy; /* selected centre relative to gripper */
     uint8_t slot,count,has_point,locked,single_id,lost,valid;
 } pi_c_ring_debug_t;

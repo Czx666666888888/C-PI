@@ -628,14 +628,36 @@ void pi_link_get_raw_target(pi_target_t *target) {
 static uint8_t competition_locked, competition_lost;
 /* Retain the last C observation across a mission stop for the fault page. */
 static pi_c_ring_debug_t c_view;
+/* Called inside the selector critical section. Empty frames clear the drive
+ * target immediately. Only the previous centre survives for reacquisition. */
+static void c_ring_lost(const char *reason) {
+    competition_lost=c_view.lost=1U;
+    c_view.empty=c_view.locked=c_view.has_point=0U;
+    c_view.last_loss=c_view.reason=reason;
+}
+static void expire_ring_gap(void) {
+    if(competition_selection.enabled==PI_SELECT_C_RING && c_view.empty &&
+       HAL_GetTick()-c_view.empty_at>PI_C_RING_EMPTY_MS) c_ring_lost("EMPTY TIMEOUT");
+}
+uint8_t pi_link_c_ring_paused(void) {
+    uint8_t paused;
+    taskENTER_CRITICAL();
+    expire_ring_gap();
+    paused=(uint8_t)(competition_selection.enabled==PI_SELECT_C_RING && competition_locked &&
+                     !competition_lost && c_view.empty);
+    taskEXIT_CRITICAL();
+    return paused;
+}
 void pi_link_get_c_ring_debug(pi_c_ring_debug_t *out) {
     taskENTER_CRITICAL();
+    expire_ring_gap();
     *out=c_view;
     taskEXIT_CRITICAL();
 }
 uint8_t pi_link_c_ring_locked(void) {
     uint8_t locked;
     taskENTER_CRITICAL();
+    expire_ring_gap();
     locked=(uint8_t)(competition_selection.enabled==PI_SELECT_C_RING && competition_locked && !competition_lost);
     taskEXIT_CRITICAL();
     return locked;
@@ -666,6 +688,10 @@ uint8_t pi_link_rearm_empty_raw(const pi_target_t *sample) {
 static int16_t competition_dx, competition_dy;
 static uint8_t ring_slot,ring_empty;
 static uint16_t ring_radius;
+static uint8_t within_ring_lock(const pi_ring_t *r) {
+    int32_t dx=r->dx-competition_dx,dy=r->dy-competition_dy;
+    return (uint8_t)(dx*dx+dy*dy<=(int64_t)ring_radius*ring_radius);
+}
 void pi_link_select_block(const pi_selection_t *selection) {
     pi_link_select_station(selection,NULL);
 }
@@ -684,7 +710,8 @@ void pi_link_select_ring(const pi_selection_t *selection,uint8_t slot,uint8_t em
     competition_hand.enabled=competition_locked=competition_lost=0;
     /* Image order at C is 1,2,3. Only T still sees 3,2,1. */
     if(selection->enabled==PI_SELECT_C_RING) {
-        memset(&c_view,0,sizeof(c_view));
+        const char *last=c_view.slot==slot?c_view.last_loss:NULL;
+        memset(&c_view,0,sizeof(c_view));c_view.last_loss=last;
         c_view.slot=slot;c_view.reason="WAIT FRAME";
     }
     if(selection->enabled==PI_SELECT_T_RING && slot<3U) {
@@ -754,13 +781,11 @@ static uint8_t station_ring(pi_target_t *t) {
     if(s->enabled==PI_SELECT_C_RING && competition_locked) {
         for(i=0;i<n;i++) {
             const pi_ring_t *r=&loc_scratch.rings[i];
-            int32_t dx=r->dx-competition_dx,dy=r->dy-competition_dy;
-            uint8_t id=(loc_scratch.ring_ids>>(2U*i))&3U;
-            if(dx*dx+dy*dy>(int64_t)radius*radius) continue;
-            if(match!=3U || (id && id!=ring_slot+1U)) return 0;
+            if(!within_ring_lock(r)) continue;
+            if(match!=3U) {c_view.reason="AMBIGUOUS";return 0;}
             match=i;
         }
-        if(match==3U) return 0;
+        if(match==3U) {c_view.reason="CENTER JUMP";return 0;}
         t->dx=loc_scratch.rings[match].dx;t->dy=loc_scratch.rings[match].dy;
         return 1;
     }
@@ -847,20 +872,43 @@ static void select_station_target(pi_target_t *t) {
     if(competition_lost || ring!=(s->color==0U)) return;
     if(ring) {
         if(s->enabled==PI_SELECT_C_RING) {
+            expire_ring_gap();
+            if(competition_lost) return;
             c_view.count=loc_scratch.ring_count;
             c_view.valid=(uint8_t)(loc_scratch.valid && ring_slot<3U && (ring_empty&(1U<<ring_slot)));
             c_view.single_id=c_view.count==1U?loc_scratch.ring_ids:0U;
             c_view.tick=loc_scratch.last_rx_tick-loc_scratch.age_ms;
             c_view.has_point=c_view.locked=0;
+            if(competition_locked && (!c_view.valid ||
+               HAL_GetTick()-c_view.tick>CPI_PI_LOC_CONTROL_TIMEOUT_MS)) {
+                c_ring_lost("STALE FRAME");return;
+            }
+            /* Seeing only a numbered neighbour outside the tracking gate is
+             * a missing target, never a reason to follow that neighbour. */
+            if(competition_locked && (!c_view.count ||
+               (c_view.single_id && c_view.single_id!=ring_slot+1U &&
+                !within_ring_lock(&loc_scratch.rings[0])))) {
+                if(!c_view.empty) c_view.empty_at=c_view.tick;
+                c_view.empty=c_view.locked=1U;
+                c_view.reason=c_view.count?"NEIGHBOR ONLY":"EMPTY FRAME";
+                expire_ring_gap();
+                return;
+            }
+            if(c_view.empty && (int32_t)(c_view.tick-c_view.empty_at)<=0) {
+                c_view.locked=1U;return;
+            }
+            c_view.empty=0U;
             c_view.reason=!loc_scratch.valid || !c_view.count?"NO RING":
                 ring_slot>=3U || !(ring_empty&(1U<<ring_slot))?"NOT EMPTY":"GEOMETRY";
         }
         count=station_ring(t);
         if(s->enabled==PI_SELECT_C_RING && count) {
-            c_view.reason="OK";c_view.locked=c_view.has_point=1;
+            c_view.reason=competition_locked && c_view.count==1U && c_view.single_id!=ring_slot+1U?
+                "CENTER ONLY":"OK";
+            c_view.locked=c_view.has_point=1;
             c_view.dx=t->dx-PI_GRIP_DX;c_view.dy=t->dy-PI_GRIP_DY;
         } else if(s->enabled==PI_SELECT_C_RING && competition_locked) {
-            c_view.lost=1;c_view.reason="LOCK LOST";
+            c_ring_lost(c_view.reason);
         }
     }
     else if(s->enabled==PI_SELECT_AUTO || s->enabled==PI_SELECT_RAW) count=automatic_block(t,s);
