@@ -211,6 +211,20 @@ int main(int argc,char **argv) {
   assert(!vx && !vy && terminal());
   puts("raw first frame drive and stale stop PASS");return 0;
  }
+ if(!strcmp(mode,"c_ring_first")) {
+  pi_selection_t s={PI_SELECT_C_RING,0,0,0,0,0,CPI_PI_LOC_CLUSTER_RADIUS_PX};
+  uint8_t p[]={0,0,0,3,0,0,236,255,156,255,236,255,56,255,236,255};
+  setup_xy();g_visual_xy_stop=1;cycle(0,0,1);wire_pi=0;
+  assert(pi_link_request_task(PI_TASK_RING));pi_link_process();ack_task();
+  pi_link_select_ring(&s,0,7);
+  tick+=10;hb();send_frame(7,p,sizeof(p),0);
+  assert(pi_link_c_ring_locked() && visual_xy_runtime_start(tick));
+  cycle(0,0,0);cycle(0,0,0);
+  assert(g_visual_xy.state==VISUAL_XY_RUNNING && vx>0 && !vy);
+  for(unsigned i=0;i<42;i++) {hb();cycle(0,0,0);}
+  assert(!vx && !vy && terminal());
+  puts("C1 first ring frame drives XY and stale data stops PASS");return 0;
+ }
  if(!strcmp(mode,"auto_ring")) {
   pi_filter_config_t filter={320,240,12};pi_link_configure_filter(&filter);hb();
   assert(pi_link_request_task(PI_TASK_RING));pi_link_process();ack_task();
@@ -221,7 +235,18 @@ int main(int argc,char **argv) {
   ring_frames(80,0,0,1,999);ring_frames(80,-30,0,2,-30);
   pi_link_select_ring(&s,2,6);ring_frames(-30,80,0,2,999);
   pi_link_select_ring(&s,2,4);ring_frames(-30,0,0,1,-30);
-  puts("automatic full/partial ring selection PASS");return 0;
+  s.enabled=PI_SELECT_C_RING;
+  for(unsigned slot=0;slot<3;slot++) {
+   uint8_t p[]={0,0,0,3,80,0,0,0,226,255,0,0,116,255,0,0};
+   pi_target_t t;
+   pi_link_select_ring(&s,slot,7);
+   tick+=60;hb();send_frame(7,p,sizeof(p),0);pi_link_get_control_target(&t);
+   assert(t.valid && t.dx==80-110*(int)slot && g_pi_filter_info.support==1 && pi_link_c_ring_locked());
+  }
+  pi_link_select_ring(&s,0,3);ring_frames(-30,80,0,2,999);
+  pi_link_select_ring(&s,0,3);ring_frames(-140,-30,0,2,-30);
+  ring_frames(-140,0,0,1,999);assert(!pi_link_c_ring_locked());
+  puts("automatic full/partial ring selection + C map first frame PASS");return 0;
  }
  if(!strcmp(mode,"ring_order")) {
   pi_filter_config_t filter={320,240,12};pi_link_configure_filter(&filter);hb();

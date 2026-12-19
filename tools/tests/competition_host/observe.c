@@ -286,7 +286,7 @@ int main(void) {
     frame.age_ms=100;poll(150);assert(!sample.mask);
     frame.age_ms=0;poll(200);observe_poll(&g_mission.request,430);
     assert(dispatched && !survey.mask);poll(450);
-    assert(!dispatched && survey.mask==7 && survey.point[0].dx==-100);
+    assert(!dispatched && survey.mask==7 && survey.point[0].dx==100 && survey.point[2].dx==-100);
     begin(OBS_SLOT,P_C_PLACE,0,2,500);
     target=(pi_target_t){.task=PI_TASK_RING,.valid=1,.task_generation=4,.dx=-100};
     poll(550);poll(800);assert(dispatched); /* neighbour instead of slot 3 */
@@ -294,7 +294,13 @@ int main(void) {
     assert(g_mission.state==M_FAILED && g_mission.error==ME_TARGET && g_mission.raw_error==0x75003);
     puts("PASS wrong C ring rejected until ERR9 RAW 00075003");
     begin(OBS_SLOT,P_C_PLACE,0,2,800);
-    target.dx=0;poll(850);poll(1100);assert(!dispatched);
+    target.dx=0;poll(850);assert(!dispatched);
+    g_mission.request.action=ALIGN_SLOT;
+    selector_set=need_align=1;expected_pi_task=PI_TASK_RING;
+    target.source_type=7;
+    alignment_poll(860);assert(xy_started && xy_id && !align_finished);
+    xy_started=need_align=0;
+    puts("PASS same C ring frame starts XY without observation or arming dwell");
     begin(OBS_ROW,P_C_PLACE,1,1,1200);
     frame.ring_count=0;poll(1300);poll(2500);assert(dispatched && !survey.mask);
     frame.ring_count=1;frame.rings[0].dx=0;poll(2600);poll(2850);

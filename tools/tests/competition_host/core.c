@@ -134,6 +134,12 @@ static void whole(const char *code) {
                 assert(q.action==OBS_SLOT && m.program[m.pc+1].action==ALIGN_SLOT);
                 assert(m.program[m.pc+1].slot==q.slot && m.program[m.pc+2].action==TAKE);
                 assert(m.program[m.pc+3].slot==q.slot && m.program[m.pc+3].color==q.color);
+                if(q.phase==P_C_PLACE) {
+                    unsigned slot=code[8*q.batch+4+q.item]-'1';
+                    assert(q.slot==slot && q.color==code[8*q.batch+q.item]-'0');
+                    assert(m.program[m.pc+2].slot==q.item);
+                    assert(fabsf(q.y-(1.20f-.15f*slot))<.0001f);
+                }
                 assert(checks/3+1==surveys);checks++;
             }
         }

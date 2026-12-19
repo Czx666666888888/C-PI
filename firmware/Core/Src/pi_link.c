@@ -116,7 +116,7 @@ static uint32_t distance(int16_t a, int16_t b)
     return (uint32_t)(d < 0 ? -d : d);
 }
 
-static void filter_target(const pi_target_t *target,uint8_t single_raw)
+static void filter_target(const pi_target_t *target,uint8_t single_frame)
 {
     uint8_t i, j, mask, best_mask = 0U, best_count = 0U, selected = 0U;
     uint32_t now = HAL_GetTick(), best_cost = 0xFFFFFFFFU;
@@ -136,9 +136,9 @@ static void filter_target(const pi_target_t *target,uint8_t single_raw)
         reset_filter();
         return;
     }
-    /* Raw pickup follows the closest requested colour in the latest frame.
+    /* Raw pickup and C ring alignment use the latest accepted frame.
      * Selection, age and coordinate limits still precede publication. */
-    if (single_raw) {
+    if (single_frame) {
         sample_count=0U;
         g_pi_filter_info.support=1U;
         g_pi_control_target=*target; /* caller holds the selector critical section */
@@ -626,6 +626,13 @@ void pi_link_get_raw_target(pi_target_t *target) {
        !fresh(target,HAL_GetTick(),CPI_PI_LOC_CONTROL_TIMEOUT_MS)) target->valid=0;
 }
 static uint8_t competition_locked, competition_lost;
+uint8_t pi_link_c_ring_locked(void) {
+    uint8_t locked;
+    taskENTER_CRITICAL();
+    locked=(uint8_t)(competition_selection.enabled==PI_SELECT_C_RING && competition_locked && !competition_lost);
+    taskEXIT_CRITICAL();
+    return locked;
+}
 uint8_t pi_link_raw_lock_lost(void) {
     uint8_t lost;
     taskENTER_CRITICAL();
@@ -652,6 +659,11 @@ void pi_link_select_ring(const pi_selection_t *selection,uint8_t slot,uint8_t em
     competition_selection=*selection;
     competition_selection.color=0;
     competition_hand.enabled=competition_locked=competition_lost=0;
+    /* C map left is +Y, opposite the established camera order. */
+    if(selection->enabled==PI_SELECT_C_RING && slot<3U) {
+        slot=(uint8_t)(2U-slot);
+        empty_mask=(uint8_t)(((empty_mask&1U)<<2)|(empty_mask&2U)|((empty_mask&4U)>>2));
+    }
     ring_slot=slot;ring_empty=empty_mask;ring_radius=selection->continuity_px;
     reset_filter();
     taskEXIT_CRITICAL();
@@ -716,7 +728,7 @@ static uint8_t station_ring(pi_target_t *t) {
         if(row[0].dx==row[1].dx) return 0;
         if(row[0].dx>row[1].dx) {pi_ring_t p=row[0];row[0]=row[1];row[1]=p;}
     }
-    if(s->enabled==PI_SELECT_AUTO && n<3U && !competition_locked) {
+    if((s->enabled==PI_SELECT_AUTO || s->enabled==PI_SELECT_C_RING) && n<3U && !competition_locked) {
         candidate=pi_link_partial_ring(row,n);
         if(candidate>=n) return 0;
     }
@@ -838,7 +850,8 @@ static void select_localization_target(void)
             }
         }
     }
-    filter_target(&target,competition_selection.enabled==PI_SELECT_RAW && task==PI_TASK_BLOCK);
+    filter_target(&target,(competition_selection.enabled==PI_SELECT_RAW && task==PI_TASK_BLOCK) ||
+                          (competition_selection.enabled==PI_SELECT_C_RING && task==PI_TASK_RING));
     taskEXIT_CRITICAL();
 }
 

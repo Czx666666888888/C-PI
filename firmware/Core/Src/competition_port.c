@@ -626,6 +626,7 @@ static void reset_selector(const mission_request_t *q) {
         const mission_stock_t *row=q->phase==P_C_PLACE?g_mission.c:g_mission.bottom;
         uint8_t i,empty_mask=0;
         for(i=0;i<3;i++) if(row[i].known && !row[i].color) empty_mask|=(uint8_t)(1U<<i);
+        if(q->phase==P_C_PLACE) s.enabled=PI_SELECT_C_RING;
         pi_link_select_ring(&s,q->slot,empty_mask);
     } else {
         s.color=q->color;
@@ -668,6 +669,9 @@ static uint8_t collect_row(const mission_request_t *q,const pi_localization_t *l
     if(l->ring_count==3) {
         memcpy(v->point,l->rings,sizeof(v->point));
         if(!pi_link_order_row(v->point)) return 0;
+        if(q->phase==P_C_PLACE) {
+            pi_ring_t tmp=v->point[0];v->point[0]=v->point[2];v->point[2]=tmp;
+        }
         v->mask=7;return 1;
     }
     /* Only a uniquely centred observation at W/N can anchor slot 2. */
@@ -678,6 +682,7 @@ static uint8_t collect_row(const mission_request_t *q,const pi_localization_t *l
         i=1U-i;
         if(l->rings[i].dx==v->point[1].dx) return 0;
         j=l->rings[i].dx<v->point[1].dx?0U:2U;
+        if(q->phase==P_C_PLACE) j=2U-j;
         v->point[j]=l->rings[i];v->mask|=(uint8_t)(1U<<j);
     }
     return 1;
@@ -702,10 +707,10 @@ static uint8_t survey_consistent(const mission_request_t *q,const row_view_t *v)
             v->point[q->slot].dy)<=limit*limit);
         return (uint8_t)((uint32_t)(ex*ex+ey*ey)<=limit*limit);
     }
-    span=t?p[a].x-p[b].x:p[b].y-p[a].y;
+    span=t?p[a].x-p[b].x:p[a].y-p[b].y;
     if(span<=0) return 0;
-    pitch=(float)(survey.point[b].dx-survey.point[a].dx)/(b-a);
-    k=((t?p[a].x-p[q->slot].x:p[q->slot].y-p[a].y)-(v->axis-survey.axis))/span;
+    pitch=fabsf((float)(survey.point[b].dx-survey.point[a].dx))/(b-a);
+    k=((t?p[a].x-p[q->slot].x:p[a].y-p[q->slot].y)-(v->axis-survey.axis))/span;
     dx=survey.point[a].dx+k*(survey.point[b].dx-survey.point[a].dx);
     dy=survey.point[a].dy+k*(survey.point[b].dy-survey.point[a].dy);
     /* A conservative identity check, not a pixel-to-motor correction. */
@@ -741,7 +746,7 @@ static void observe_poll(const mission_request_t *q,uint32_t now) {
     if(!pi_bound || !task_active(task)) return;
     g_mission.child_received=1;
     memset(&v,0,sizeof(v));v.batch=q->batch;v.phase=q->phase;
-    v.axis=q->phase==P_T_PLACE?-x:y;v.yaw=field_heading();
+    v.axis=q->phase==P_T_PLACE?-x:-y;v.yaw=field_heading();
     if(q->action==OBS_ROW) {
         static pi_localization_t l; /* Task04 only; keep full frame off the RTOS stack. */
         pi_link_get_localization(&l);
@@ -762,7 +767,8 @@ static void observe_poll(const mission_request_t *q,uint32_t now) {
         if(!survey_consistent(q,&v)) {sample.mask=0;return;}
         seq=target.seq;
     }
-    if(!stable_view(&v,seq,now)) return;
+    /* C slot identity is checked above. Keep the W/N reference dwell. */
+    if(!(q->phase==P_C_PLACE && q->action==OBS_SLOT) && !stable_view(&v,seq,now)) return;
     if(q->action==OBS_ROW) {
         /* Give a complete triple priority over a fleeting partial view. */
         if(v.mask!=7 && now-g_mission.submitted<1000U) return;
@@ -962,7 +968,7 @@ static void alignment_poll(uint32_t now) {
         if(q->action==ALIGN_SLOT) {
             row_view_t v;float x,y;
             memset(&v,0,sizeof(v));field_pose(&x,&y);
-            v.axis=q->phase==P_T_PLACE?-x:y;v.yaw=field_heading();
+            v.axis=q->phase==P_T_PLACE?-x:-y;v.yaw=field_heading();
             v.point[q->slot].dx=target.dx;v.point[q->slot].dy=target.dy;
             if(!survey_consistent(q,&v)) {source_stable=0;return;}
         }
@@ -970,7 +976,7 @@ static void alignment_poll(uint32_t now) {
             source_stable=0;
             memset(&raw_watch,0,sizeof(raw_watch));
             if(!raw_track(&latest)) return;
-        } else {
+        } else if(!(q->phase==P_C_PLACE && q->action==ALIGN_SLOT)) {
             if(!source_stable) {
                 source_stable=1;source_stable_at=now;stable_seq=target.seq;
                 stable_dx=target.dx;stable_dy=target.dy;return;
@@ -1114,7 +1120,11 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
             raw_session_id=0;raw_last=NULL;raw_count=0;memset(&raw_watch,0,sizeof(raw_watch));
         }
         if(q.kind!=MC_ARM || q.action!=ALIGN_SLOT) selector_set=0;
-        else {source_stable=0;xy_wait_at=now;} /* retain the OBS_SLOT identity */
+        else {
+            source_stable=0;
+            /* Reuse the still-fresh C ring lock from OBS_SLOT. */
+            if(q.phase!=P_C_PLACE) xy_wait_at=now;
+        }
         if(q.kind==MC_NAV || q.kind==MC_TURN) {
             /* Exactly one field axis, including taught points; reject diagonals. */
             float x,y;field_pose(&x,&y);

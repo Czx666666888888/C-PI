@@ -119,13 +119,14 @@ void pi_link_get_rx_info(pi_rx_info_t *info);
 /* Only MAIN_Task may configure/change filter parameters. Invalid config disables it. */
 void pi_link_configure_filter(const pi_filter_config_t *config);
 /* Managed tasks use the Pi primary block or the geometric middle of three
- * rings from 0x07. Only PI_SELECT_RAW publishes each accepted frame without
+ * rings from 0x07. PI_SELECT_RAW and PI_SELECT_C_RING publish each accepted frame without
  * temporal consensus. Unknown/white blocks do not authorize motion.
  * A task switch, lost source, empty result or expired observation invalidates it. */
 void pi_link_get_control_target(pi_target_t *target);
 /* Newest RAW measurement for tracking and identity checks. Drive via control target only. */
 void pi_link_get_raw_target(pi_target_t *target);
 uint8_t pi_link_raw_lock_lost(void);
+uint8_t pi_link_c_ring_locked(void);
 /* Gripper in raw LOCALIZATION coordinates. */
 #define PI_GRIP_DX (290 - 320)
 #define PI_GRIP_DY (240 - 260)
@@ -147,7 +148,7 @@ static inline void pi_link_get_alignment_target(pi_target_t *target, uint8_t gri
 }
 /* enabled=1 preserves the legacy rectangle selector. Match modes do
  * not use min/max coordinates. A lost lock requires explicit re-selection. */
-enum { PI_SELECT_RECT=1, PI_SELECT_AUTO, PI_SELECT_RAW };
+enum { PI_SELECT_RECT=1, PI_SELECT_AUTO, PI_SELECT_RAW, PI_SELECT_C_RING };
 /* Resolve a partial row at the current OPS station. Returns n if ambiguous. */
 uint8_t pi_link_partial_ring(const pi_ring_t *row,uint8_t n);
 typedef struct {
