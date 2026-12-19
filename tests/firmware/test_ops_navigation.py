@@ -340,14 +340,14 @@ void test_emit(int32_t x,int32_t y,float yaw,uint8_t out[14]){
         self.assertGreater(self.debug.bad, 0)
 
     def test_measured_axes_and_rotated_body_transform(self):
-        self.prime(); self.start(0, .2)
+        self.prime(); self.start(.2, 0)
         vx, vy, wz = self.step(10)
         self.assertGreater(vx, 0); self.assertAlmostEqual(vy, 0); self.assertAlmostEqual(wz, 0)
-        self.start(-.2, 0)
+        self.start(0, .2)
         vx, vy, _ = self.step(11)
         self.assertAlmostEqual(vx, 0); self.assertLess(vy, 0)
         self.c.test_reset(); self.prime(yaw=math.pi/2)
-        self.start(.2, 0, 90)
+        self.start(0, -.2, 90)
         vx, vy, wz = self.step(10)
         self.assertGreater(vx, 0); self.assertAlmostEqual(vy, 0, places=6)
         self.assertAlmostEqual(wz, 0, places=6)
@@ -430,14 +430,45 @@ void test_emit(int32_t x,int32_t y,float yaw,uint8_t out[14]){
                 self.assertLessEqual(math.hypot(vx, vy), .150001)
                 self.assertLessEqual(abs(wz), .400001)
                 # Ideal body -> measured competition frame, plus a small yaw disturbance.
-                x += (math.sin(yaw)*vx+math.cos(yaw)*vy)*.01
-                y += (math.cos(yaw)*vx-math.sin(yaw)*vy)*.01
+                x += (math.cos(yaw)*vx-math.sin(yaw)*vy)*.01
+                y += (-math.sin(yaw)*vx-math.cos(yaw)*vy)*.01
                 yaw += (wz+.01)*.01
                 if self.debug.state == 3:
                     break
             self.assertEqual(self.debug.state, 3, (target, x, y, yaw))
             self.assertLess(math.hypot(x-target[0], y-target[1]), .0051)
             self.assertLess(abs(yaw-math.radians(target[2])), math.radians(2.1))
+
+    def test_raw_to_processing_two_ccw_turns(self):
+        rotate = self.c.ops_nav_rotate_in_place
+        rotate.argtypes = [C.c_float]
+        rotate.restype = C.c_uint32
+        for x, y in ((-1.90, 1.05), (-1.87, 1.12)):
+            self.c.test_reset()
+            yaw, t = math.pi/2, 10
+            self.prime(x, y, yaw)
+            for angle in (180, None, 270):
+                tx, ty = (x, y) if angle else (-.20, 1.05)
+                req = (rotate(math.remainder(angle-math.degrees(yaw), 360))
+                       if angle else self.c.ops_nav_move_to(tx, ty, 180))
+                self.assertTrue(req)
+                for i in range(2000):
+                    t += 10
+                    self.feed(packet(x, y, yaw), t)
+                    vx, vy, wz = self.step(t)
+                    if i == 0:
+                        if angle:
+                            self.assertGreater(wz, 0)
+                        else:
+                            self.assertLess(vx, 0)
+                    x += (math.cos(yaw)*vx-math.sin(yaw)*vy)*.01
+                    y += (-math.sin(yaw)*vx-math.cos(yaw)*vy)*.01
+                    yaw += wz*.01
+                    if self.debug.state == 3:
+                        break
+                self.assertEqual((self.debug.ack, self.debug.state), (req, 3))
+                self.assertLessEqual(math.hypot(x-tx, y-ty), .0051)
+                self.assertLessEqual(abs(math.degrees(yaw)-(angle or 180)), 2.01)
 
     def test_relative_forward_ten_cm_nonzero_start_and_heading(self):
         for x, y, yaw in ((.4, .7, 0), (.2, -.4, math.pi/2), (-.3, .6, -math.pi/4)):

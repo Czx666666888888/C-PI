@@ -511,13 +511,22 @@ static uint8_t road_limit_exceeded(void) {
 static uint8_t turn_window(const mission_request_t *q,uint8_t picks,float x,float y) {
     /* The return to raw still carries batch 0 at J. Only the initial trip has no picks. */
     uint8_t pivot=(q->phase==P_RAW && q->batch==0U && !picks)?CP_K:CP_J;
+    if(q->phase==P_C_PLACE) {
+        float delta=remainderf(q->yaw_deg-field_heading(),360.0f);
+        if(picks!=3U+6U*q->batch || delta<=0.0f || delta>=180.0f) return 0;
+        if(q->slot==CP_R) return fabsf(x-q->x)<=.01f && fabsf(y-q->y)<=.01f;
+        pivot=CP_W;
+    }
     return q->slot==pivot && fabsf(x-cfg()->points[pivot].x)<=.01f &&
            fabsf(y-cfg()->points[pivot].y)<=.01f;
 }
 static uint8_t route_axis(mission_request_t *q,float x,float y) {
-    /* After raw XY, join the departure lane at the actual X. The next
-     * leg to J covers X. Inbound RLINE still uses the taught point. */
-    if(q->kind==MC_NAV && q->phase==P_C_PLACE && q->slot==CP_RLINE) q->x=x;
+    /* Turn where the last raw alignment ended. Only the direct R-W leg
+     * absorbs its lateral offset while travelling to the taught W point. */
+    if(q->phase==P_C_PLACE && q->cross_zone) {
+        if(q->kind==MC_TURN && q->slot==CP_R) {q->x=x;q->y=y;}
+        if(q->kind==MC_NAV && q->slot==CP_W) return x<q->x;
+    }
     return (uint8_t)(fabsf(x-q->x)<=.02f || fabsf(y-q->y)<=.02f);
 }
 static uint8_t action_window(const mission_request_t *q) {
@@ -1126,11 +1135,11 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
             if(q.phase!=P_C_PLACE) xy_wait_at=now;
         }
         if(q.kind==MC_NAV || q.kind==MC_TURN) {
-            /* Exactly one field axis, including taught points; reject diagonals. */
+            /* Resolve the live R pivot before validating the motion. */
             float x,y;field_pose(&x,&y);
             if(!route_axis(&q,x,y)) {fault(ME_CONFIG,0x74005,now);return;}
             if(q.kind==MC_NAV && q.phase==P_SCAN && q.slot==CP_E2 && !qr_prewarm(now)) return;
-            g_mission.request.x=q.x;
+            g_mission.request.x=q.x;g_mission.request.y=q.y;
             if(q.kind==MC_TURN) {
                 if(!turn_window(&q,g_mission.picks,x,y)) {fault(ME_NAV,0x7400F,now);return;}
                 nav_id=ops_nav_rotate_in_place(remainderf(q.yaw_deg-field_heading(),360.0f));

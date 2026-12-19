@@ -88,8 +88,11 @@ static void build_batches(mission_t *m) {
             c=m->colors[b][i];arm(m,b,i,P_RAW,PICK_RAW,0,c);arm(m,b,i,P_RAW,STOW,i,c);
         }
         arm(m,b,2,P_RAW,ARM_STOW,0,0);
-        nav(m,b,0,P_C_PLACE,CP_RLINE,0);nav(m,b,0,P_C_PLACE,CP_J,1);
-        turn_at(m,b,P_C_PLACE,CP_J,g_competition_config.c_yaw_deg);nav(m,b,0,P_C_PLACE,CP_W,1);
+        /* Two CCW quarter turns, one uninterrupted OPS leg between them. */
+        if(different_yaw(m->build_yaw,g_competition_config.c_yaw_deg))
+            turn_at(m,b,P_C_PLACE,CP_R,m->build_yaw+90.0f);
+        nav(m,b,0,P_C_PLACE,CP_W,1);
+        turn_at(m,b,P_C_PLACE,CP_W,g_competition_config.c_yaw_deg);
         observe(m,b,0,P_C_PLACE,OBS_ROW,1,0);
         for(i=0;i<3U;i++) {
             c=m->colors[b][i];s=m->cslots[b][i];
