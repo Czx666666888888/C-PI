@@ -27,7 +27,8 @@ static struct {uint32_t ok;} g_id6_tx;
 static unsigned fd_parts=2;
 static float last_rpm;
 static unsigned last_dir;
-static float rack_pos=12.0f;
+static float rack_pos=12.0f,slot_rpm;
+static uint8_t delay_slot_ack;
 #define X_V2_Modify_Ctrl_Mode(addr,save,mode) assert((addr)==6 && !(save) && (mode))
 #define X_V2_Modify_FOC_mA(addr,save,ma) assert((addr)==6 && !(save) && (ma)==6000)
 #define X_V2_Origin_Interrupt(addr) ((void)0)
@@ -113,7 +114,7 @@ static void step(void) {
         axis_feedback_t a={0};a.pos_seen=a.vel_seen=1;a.frames=a.vel_tick=a.pos_tick=task04_tick;
         a.pos=raw_lift;
         feedback[0]=a;
-        a.pos=rack_pos;feedback[1]=a;
+        a.pos=rack_pos;a.rpm=slot_rpm;feedback[1]=a;
         if(rack.state>=R_MOVE && test_clock-rack_status_at>=80U) {
             CAN_HandleTypeDef bus={CAN1};
             CAN_RxHeaderTypeDef h={CAN_ID_EXT,CAN_RTR_DATA,0x600U,3};
@@ -121,7 +122,7 @@ static void step(void) {
             competition_can_feedback(&bus,&h,d);
         }
     }
-    if(rack_fd_wait && !rack_fd_reply) {
+    if(rack_fd_wait && !rack_fd_reply && !delay_slot_ack) {
         CAN_HandleTypeDef bus={CAN1};
         CAN_RxHeaderTypeDef h={CAN_ID_EXT,CAN_RTR_DATA,0x600U,3};
         uint8_t d[8]={0xfd,2,0x6b};
@@ -573,7 +574,42 @@ int main(void) {
     puts("PASS approach to R starts both axes and waits at observation height");
     for(int slot=0;slot<3;slot++) for(int take=0;take<2;take++) {
         n=0;arm_box.id++;arm_box.slot=slot;arm_box.color=1;arm_box.action=take?TAKE:STOW;
+        unsigned prior=rack_moves;
+        float observe=rack.zero-RACK_OBSERVE_DEG;
+        char slot_rows[8][22];
+        for(int i=0;i<60 && ast!=A_ROTATE;i++) step();
+        assert(ast==A_ROTATE);
+        step();assert(entered && !rack_fd_wait);
+        rack_pos=observe+2.f;step();assert(rack_moves==prior);
+        rack_stall.pending=1;rack_pos=observe+2.1f;feedback[1].pos=rack_pos;
+        /* A pending stall suppresses a new position command. */
+        assert(!slot_reach_ready(test_clock,&(moto_info_t){0}) && rack_moves==prior);
+        rack_stall.pending=0;step();
+        assert(rack_moves==prior+1 && rack.state==R_MOVE && rack_pos==observe);
+        g_mission.state=M_RUNNING;
+        assert(competition_format_oled(slot_rows) && strstr(slot_rows[0],"CORRECT"));
+        assert(strstr(slot_rows[3],"GOAL:1165 POS:1144"));
+        delay_slot_ack=1;
+        for(int k=0;k<4;k++) step();
+        assert(ast==A_ROTATE && rack_moves==prior+1 && rack_fd_wait);
+        delay_slot_ack=0;
+        for(int k=0;k<30 && ast!=A_LOWER;k++) step();
+        assert(ast==A_LOWER && !entered && rack.state==R_PARK);
+        unsigned before=lift_moves;
+        /* A pre-turn feedback pair must not be used for descent. */
+        assert(!slot_reach_ready(test_clock,&(moto_info_t){0}) && lift_moves==before);
+        rack_pos=observe-1.5f;step();
+        assert(!entered && rack_moves==prior+2 && rack_pos==observe && lift_moves==before);
+        step();assert(rack.state==R_PARK && !entered);
+        rack_pos=observe+1.f;slot_rpm=-2.1f;step();
+        assert(!entered && lift_moves==before && rack_moves==prior+2);
+        assert(competition_format_oled(slot_rows) && strstr(slot_rows[0],"CHECK"));
+        slot_rpm=2.f;step();
+        assert(entered && ast==A_LOWER && lift_moves==before+1);
+        slot_rpm=0;rack_pos=observe-3.f;step();
+        assert(rack_moves==prior+3 && rack_pos==observe && lift_moves==before+1);
         for(int i=0;i<250 && ast!=A_BACK_WORK;i++) step();
+        assert(rack_moves==prior+3 && lift_moves==before+2);
         assert(ast==A_BACK_WORK);
         reached=0;
         for(int i=0;i<15;i++) {step();assert(arm_result.id!=arm_box.id);}
@@ -586,6 +622,8 @@ int main(void) {
         assert(fabsf(raw_lift+242.3f-720)<0.01f);
         step();assert(angle==210 && n==2);
     }
+    const unsigned slot_moves=rack_moves-1U;assert(slot_moves==18U);
+    puts("PASS ID6 all slots STOW/TAKE: 2 deg hold, FD ACK, final 1 deg/2 rpm, drift in descent and OLED");
     n=0;arm_box.id++;arm_box.action=ARM_VIEW;
     for(int i=0;i<100 && arm_result.id!=arm_box.id;i++) step();
     assert(arm_result.id==arm_box.id && !need_align && fabsf(raw_lift+242.3f-720)<0.01f);
@@ -645,7 +683,7 @@ int main(void) {
                 assert(ast==A_ALIGN && dwell.in_gap && dwell.armed);
                 unsigned prior=lift_moves;
                 see(1,25,9,1);assert(ast==A_LOWER && entered && lift_moves==prior+1 && dwell.armed);
-                assert(rack_moves==1 && !need_align);
+                assert(rack_moves==slot_moves+1 && !need_align);
                 puts("PASS calibration resumes, skips first target, tolerates brief gaps and rejects duplicate frames");
             } else {
                 step();align_finished=2;step();
@@ -680,11 +718,11 @@ int main(void) {
             if(ast==A_GRIP) assert(fabsf(raw_lift+242.3f-settings.poses[p].contact_lift_deg)<0.01f);
         }
         if(arm_box.action==PICK_RAW) {
-            assert(!dwell.armed && rack_moves==2 && rack.state==R_PARK && rack_pos==-104.5f);
+            assert(!dwell.armed && rack_moves==slot_moves+2 && rack.state==R_PARK && rack_pos==-104.5f);
             n=0;arm_box.id++;arm_box.action=STOW;arm_box.slot=2;
             float yaw=rack.yaw;
             for(int k=0;k<260 && arm_result.id!=arm_box.id;k++) step();
-            assert(rack_moves==3 && angle==yaw && rack_pos==rack.locked && rack.calibrated);
+            assert(rack_moves==slot_moves+3 && angle==yaw && rack_pos==rack.locked && rack.calibrated);
             assert(arm_result.id==arm_box.id);
             step();
             arm_box.id++;arm_box.action=PICK_RAW;arm_box.item=1;arm_box.color=2;

@@ -1426,8 +1426,8 @@ uint8_t competition_drive_permitted(uint32_t now) {
     return (uint8_t)(need_align && !align_finished && visual_xy_test_drive_permitted(now));
 }
 
-/* Arm action child FSM. Every motor setpoint is sent once on state entry;
- * feedback queries are polling only. ID6 adjusts reach only for PICK_RAW.
+/* Arm action child FSM. Feedback queries are polling only.
+ * Task06 owns both raw reach and closed-loop supervision at the car slots.
  * Only empty-hand pickups and ALIGN_SLOT can request XY. */
 typedef enum { A_IDLE,A_CLEAR=2,A_ROTATE,A_ALIGN=5,A_LOWER,
                A_GRIP=8,A_RAISE,A_STOWED=12,A_BACK_WORK=15,
@@ -1596,6 +1596,40 @@ void competition_arm_query_id5(uint32_t now) {
     (void)xTaskResumeAll();
     poll_rpm^=1U;
 }
+/* Slot transfers keep the observation extension. A_RESTORE_RAW must be
+ * free to return to the memorized pickup reach after the turn back. */
+#define SLOT_DRIFT_DEG 2.f
+#define SLOT_LOWER_DEG 1.f
+#define SLOT_LOWER_RPM 2.f
+static uint8_t slot_active(void) {
+    return car_action() && ast!=A_IDLE && ast!=A_RESTORE_RAW;
+}
+static uint8_t slot_reach_ready(uint32_t now,const moto_info_t *gm) {
+    axis_feedback_t a;
+    float goal=rack.zero-RACK_OBSERVE_DEG;
+    uint8_t lowering=ast==A_LOWER && !entered;
+    if(!rack.active || (rack.state!=R_PARK && rack.state!=R_MOVE)) {
+        arm_finish(0x8103A,0);return 0;
+    }
+    if(rack.state==R_MOVE) {
+        /* Reuse the existing FD acknowledgement, motion and timeout checks.
+         * Never restart a trajectory while its acknowledgement is pending. */
+        int result=rack_step(now,gm);
+        if(result<0) arm_finish((uint32_t)-result,0);
+        return 0;
+    }
+    if(!fresh_axis(&a,1,&now)) {arm_finish(rack_loss(&a,now),0);return 0;}
+    if(rack_stall.pending || rack_drive(rack_flags)) return 0;
+    /* Require both channels to have updated since the turn settled. */
+    if(lowering && ((int32_t)(a.pos_tick-phase_started)<=0 ||
+                    (int32_t)(a.vel_tick-phase_started)<=0)) return 0;
+    if(fabsf(a.pos-goal)>(lowering?SLOT_LOWER_DEG:SLOT_DRIFT_DEG) || rack.goal!=goal) {
+        (void)rack_position(goal);
+        return 0;
+    }
+    return !lowering || (fabsf(a.rpm)<=SLOT_LOWER_RPM &&
+                         gimbal_is_target_reached(gm->rotor_angle,gm->rotor_speed));
+}
 int16_t competition_arm_poll(uint32_t now) {
     mission_request_t box;axis_feedback_t lift;moto_info_t gm;uint32_t epoch;uint8_t valid;
     int16_t voltage=0;uint8_t was_entered=entered;
@@ -1733,6 +1767,10 @@ int16_t competition_arm_poll(uint32_t now) {
             rack_begin(now);
         }
         return voltage;
+    }
+    if(slot_active() && !slot_reach_ready(now,&gm)) {
+        /* Hold the current GM target and do not advance the arm or resend ID5. */
+        return ast==A_IDLE?0:gimbal_update(gm.rotor_angle,gm.rotor_speed);
     }
     if(ast==A_HOME_RACK || ast==A_PREP_RAW || ast==A_RESTORE_RAW ||
        (aq.action==PICK_RAW && (ast==A_ALIGN || ast==A_RACK_RETURN))) {
@@ -1876,6 +1914,28 @@ int16_t competition_arm_poll(uint32_t now) {
 uint8_t competition_format_oled(char rows[8][22]) {
     rack_diag_t diag;
     taskENTER_CRITICAL();diag=rack_diag;taskEXIT_CRITICAL();
+    if(g_mission.state==M_RUNNING && slot_active() && rack.active && !arm_fault) {
+        axis_feedback_t a;
+        float reach;
+        unsigned flags;
+        const char *mode;
+        taskENTER_CRITICAL();
+        a=feedback[1];reach=rack.zero-a.pos;flags=rack_last_flags&255U;
+        mode=rack_stall.pending?"ST PENDING":rack.state==R_MOVE?"CORRECT":
+            (ast==A_LOWER && !entered)?"CHECK":"HOLD";
+        diag.stall_ms=rack_stall.span;
+        taskEXIT_CRITICAL();
+        snprintf(rows[0],22,"ID6 SLOT %s",mode);
+        snprintf(rows[1],22,"%s %d DEG ARM:%u",aq.action==TAKE?"TAKE":"STOW",
+                 (int)lroundf(car_path.slot_deg),(unsigned)ast);
+        snprintf(rows[2],22,"EXT x0.1 DEG");
+        snprintf(rows[3],22,"GOAL:%ld POS:%ld",lroundf(RACK_OBSERVE_DEG*10.f),lroundf(reach*10.f));
+        snprintf(rows[4],22,"D:%+ld RPMx10:%+ld",lroundf((reach-RACK_OBSERVE_DEG)*10.f),lroundf(a.rpm*10.f));
+        snprintf(rows[5],22,"3A:%02X EN:%u ST:%u P:%u",flags,flags&1U,(flags>>2)&1U,(flags>>3)&1U);
+        snprintf(rows[6],22,"ST:%lums ACK:%02X",(unsigned long)diag.stall_ms,(unsigned)(rack_fd_reply&255U));
+        snprintf(rows[7],22,"DOWN:1 DEG / 2 RPM");
+        return 1;
+    }
     if((diag.code && g_mission.state==M_FAILED && g_mission.raw_error==diag.code) ||
        (diag.state && !diag.code && g_mission.state==M_RUNNING &&
         (ast==A_HOME_RACK || (diag.state==R_MOVE && rack.state==R_MOVE)))) {
