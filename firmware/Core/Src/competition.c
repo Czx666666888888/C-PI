@@ -77,6 +77,8 @@ static void observe(mission_t *m,uint8_t batch,uint8_t item,uint8_t phase,
     if(action==OBS_ROW) arm(m,batch,item,phase,ARM_STOW,0,0);
     else arm(m,batch,item,phase,ALIGN_SLOT,slot,color);
 }
+/* Keep item as the QR index. Load slots C/B/A and unload A/B/C. */
+static uint8_t car_slot(uint8_t item) { return (uint8_t)(2U-item); }
 static void build_batches(mission_t *m) {
     uint8_t b,i,c,s;
     /* ARM_HOME stays stowed through QR and K. First lift move belongs to PICK_RAW at R. */
@@ -85,7 +87,7 @@ static void build_batches(mission_t *m) {
     nav(m,0,0,P_RAW,CP_R,1);
     for(b=0;b<2U;b++) {
         for(i=0;i<3U;i++) {
-            c=m->colors[b][i];arm(m,b,i,P_RAW,PICK_RAW,0,c);arm(m,b,i,P_RAW,STOW,i,c);
+            c=m->colors[b][i];arm(m,b,i,P_RAW,PICK_RAW,0,c);arm(m,b,i,P_RAW,STOW,car_slot(i),c);
         }
         arm(m,b,2,P_RAW,ARM_STOW,0,0);
         /* Two CCW quarter turns, one uninterrupted OPS leg between them. */
@@ -94,18 +96,19 @@ static void build_batches(mission_t *m) {
         nav(m,b,0,P_C_PLACE,CP_W,1);
         turn_at(m,b,P_C_PLACE,CP_W,g_competition_config.c_yaw_deg);
         observe(m,b,0,P_C_PLACE,OBS_ROW,1,0);
-        for(i=0;i<3U;i++) {
+        for(i=3U;i>0U;) {
+            --i;
             c=m->colors[b][i];s=m->cslots[b][i];
             nav(m,b,i,P_C_PLACE,(uint8_t)(CP_C1+s),0);
             observe(m,b,i,P_C_PLACE,OBS_SLOT,s,c);
-            arm(m,b,i,P_C_PLACE,TAKE,i,c);arm(m,b,i,P_C_PLACE,PLACE_C,s,c);
+            arm(m,b,i,P_C_PLACE,TAKE,car_slot(i),c);arm(m,b,i,P_C_PLACE,PLACE_C,s,c);
             arm(m,b,i,P_C_PLACE,ARM_STOW,0,0);nav(m,b,i,P_C_PLACE,CP_W,0);
         }
         /* This loop only starts after all THREE PLACE_C motions. */
         for(i=0;i<3U;i++) {
             c=m->colors[b][i];s=m->cslots[b][i];
             nav(m,b,i,P_C_PICK,(uint8_t)(CP_C1+s),0);
-            arm(m,b,i,P_C_PICK,PICK_C,s,c);arm(m,b,i,P_C_PICK,STOW,i,c);
+            arm(m,b,i,P_C_PICK,PICK_C,s,c);arm(m,b,i,P_C_PICK,STOW,car_slot(i),c);
             arm(m,b,i,P_C_PICK,ARM_STOW,0,0);nav(m,b,i,P_C_PICK,CP_W,0);
         }
         /* Last recovery already returned the stowed arm to W. */
@@ -113,14 +116,15 @@ static void build_batches(mission_t *m) {
         turn_at(m,b,P_T_PLACE,CP_WN,g_competition_config.t_yaw_deg);
         nav(m,b,0,P_T_PLACE,CP_N,1);
         observe(m,b,0,P_T_PLACE,OBS_ROW,1,0);
-        for(i=0;i<3U;i++) {
+        for(i=3U;i>0U;) {
+            --i;
             c=m->colors[b][i];s=m->cslots[0][i];
             /* Second batch looks up colour in batch 1; runtime verifies the
              * action-based map before emitting this instruction. Never group 4. */
             if(b) { uint8_t j;for(j=0;j<3U;j++) if(m->colors[0][j]==c) s=m->cslots[0][j]; }
             nav(m,b,i,P_T_PLACE,(uint8_t)(CP_T1+s),0);
             observe(m,b,i,P_T_PLACE,OBS_SLOT,s,c);
-            arm(m,b,i,P_T_PLACE,TAKE,i,c);arm(m,b,i,P_T_PLACE,b?STACK_T:PLACE_T,s,c);
+            arm(m,b,i,P_T_PLACE,TAKE,car_slot(i),c);arm(m,b,i,P_T_PLACE,b?STACK_T:PLACE_T,s,c);
             arm(m,b,i,P_T_PLACE,ARM_STOW,0,0);nav(m,b,i,P_T_PLACE,CP_N,0);
         }
         nav(m,b,0,b?P_HOME:P_RAW,CP_J,1); /* N -> J */
@@ -173,7 +177,7 @@ uint8_t mission_next(mission_t *m,uint32_t now,mission_request_t *q) {
                 mission_fail(m,ME_INVENTORY,7,now);return 0;
             }
         }
-        if(p->action==OBS_SLOT && (!contains(m->car[p->item],p->color) ||
+        if(p->action==OBS_SLOT && (p->item>=3U || !contains(m->car[car_slot(p->item)],p->color) ||
            (base && (!contains(row[p->slot],p->color) || !empty(m->top[p->slot]))))) {
             mission_fail(m,ME_INVENTORY,8,now);return 0;
         }

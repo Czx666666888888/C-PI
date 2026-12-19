@@ -34,9 +34,9 @@
  * 第二列为是否经 0° 中转。C 槽回位沿角度减小方向走 60° → 0° → 210°。 */
 competition_car_path_t competition_car_path(uint8_t slot) {
     static const competition_car_path_t paths[3]={
-        { 0.0f,0}, /* A 槽，任务第 1 件 */
-        {30.0f,1}, /* B 槽，任务第 2 件 */
-        {60.0f,1}  /* C 槽，任务第 3 件 */
+        { 0.0f,0}, /* A 槽，第三件装入，第一件取出 */
+        {30.0f,1}, /* B 槽，第二件装入，第二件取出 */
+        {60.0f,1}  /* C 槽，第一件装入，第三件取出 */
     };
     return paths[slot];
 }

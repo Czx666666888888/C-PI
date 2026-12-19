@@ -268,6 +268,20 @@ static void raw_tests(void) {
     filter_wait=0;raw_frame(3200,0,-33,-8,5);assert(xy_started);
     g_visual_xy.state=VISUAL_XY_RUNNING;lost=1;target.valid=0;alignment_poll(3210);
     assert(align_finished==2 && resets==1);lost=0;
+    /* An empty Pi observation just before the 300 ms threshold must
+     * not release the lift, even with zero pixel error on prior frames. */
+    align_finished=source_stable=0;hold_at=3220;
+    g_ops_nav.state=OPS_NAV_HOLDING;work_hold=g_ops_nav.ack_id=g_ops_goal.request_id;
+    raw_frame(3230,0,0,0,5);raw_frame(3529,0,0,0,5);
+    assert(work_hold && source_stable && !align_finished && raw_watch.last-source_stable_at==299);
+    frame=(pi_localization_t){.received=1,.valid=1};target.valid=0;lost=1;
+    alignment_poll(3530);
+    assert(!work_hold && !source_stable && align_finished==2);
+    publish_raw_view(&g_mission.request);assert(!strcmp(raw_view.stage,"RETRY"));
+    xy_started=align_finished=lost=0;
+    publish_raw_view(&g_mission.request);assert(!strcmp(raw_view.stage,"EMPTY FRAME"));
+    raw_frame(3600,0,0,0,5);assert(xy_started && !align_finished);
+    puts("PASS empty frame after 299 ms at zero error resets hold and retries XY");
     submissions=0;g_visual_xy.state=VISUAL_XY_OFF;
     xy_started=need_align=align_finished=source_stable=0;xy_wait_at=0;
     memset(&target,0,sizeof(target));memset(&g_mission,0,sizeof(g_mission));
