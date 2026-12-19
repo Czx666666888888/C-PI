@@ -72,6 +72,8 @@ assert dispatch.index('q.phase==P_SCAN && q.slot==CP_E2 && !qr_prewarm(now)') < 
 check += port[port.index('static float field_heading('):port.index('static void competition_field_to_ops(')]
 check += port[port.index('static uint8_t ring_action'):port.index('static void reset_selector')]
 check += port[port.index('/* Raw OLED snapshot'):port.index('static volatile mission_request_t arm_box')]
+check += port[port.index('static uint8_t peer_late('):port.index('/* Only cyclic traffic')]
+check += port[port.index('uint8_t competition_drive_permitted('):port.index('/* Arm action child FSM')]
 check += port[port.index('/* Task04 only. Compare observations'):port.index('void competition_poll(')]
 (out/'observe_actual.inc').write_text(check, encoding='utf-8')
 observe_exe = out/'observe.exe'

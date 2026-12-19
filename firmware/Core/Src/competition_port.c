@@ -780,9 +780,9 @@ typedef struct { raw_pose_t pose;uint32_t at;int16_t dx,dy; } raw_point_t;
 static raw_pose_t raw_history[48];
 static uint8_t raw_head,raw_count;
 static struct {
-    raw_point_t anchor,rest;
-    uint32_t last,drive_since,pause_at;
-    uint8_t active,driving,paused,resting;
+    raw_point_t anchor;
+    uint32_t last;
+    uint8_t active;
 } raw_watch;
 static const char *raw_last;
 /* Start a new Pi tracker only at the observation height. A locked tracker
@@ -842,23 +842,17 @@ static uint8_t raw_moving(const raw_point_t *a,const raw_point_t *b,float tolera
     cross=(v*forward-u*left)/travel;
     return (uint8_t)(along>tolerance || fabsf(cross)>tolerance);
 }
-/* A single point moving along the drive axis is not observable without
- * pixel scale. Bound continuous corrections and sample again at rest. */
-static uint8_t raw_track(const pi_target_t *t,uint32_t now) {
+/* Refresh the motion reference during continuous XY, without braking.
+ * Without pixel scale, motion along the expected direction can go undetected. */
+static uint8_t raw_track(const pi_target_t *t) {
     raw_point_t p;uint32_t capture=t->last_rx_tick-t->age_ms;
     /* Inside the XY deadband there is no translation to compensate. Do
      * not restart arming or settling for a missing historic OPS sample. */
     if(abs(t->dx-PI_GRIP_DX)<NAV_VISUAL_LIMIT_PX &&
        abs(t->dy-PI_GRIP_DY)<NAV_VISUAL_LIMIT_PX) {
-        raw_watch.paused=raw_watch.driving=raw_watch.active=0;
+        raw_watch.active=0;
         return 1;
     }
-    if(g_visual_xy.state==VISUAL_XY_RUNNING && !raw_watch.paused) {
-        if(!raw_watch.driving) {raw_watch.driving=1;raw_watch.drive_since=now;}
-        if(now-raw_watch.drive_since>=160U) {
-            raw_watch.paused=1;raw_watch.pause_at=now;raw_watch.resting=0;
-        }
-    } else raw_watch.driving=0;
     if(raw_watch.active && capture==raw_watch.last) return 1;
     if(raw_watch.active && (int32_t)(capture-raw_watch.last)<0) {raw_last="TIME";return 0;}
     if(!raw_point(t,&p)) {raw_last="POSE";return 0;}
@@ -869,22 +863,12 @@ static uint8_t raw_track(const pi_target_t *t,uint32_t now) {
        hypotf(p.pose.x-raw_watch.anchor.pose.x,p.pose.y-raw_watch.anchor.pose.y)>=.001f))
         raw_watch.anchor=p;
     raw_watch.active=1;raw_watch.last=capture;
-    if(raw_watch.paused && (int32_t)(capture-raw_watch.pause_at)>=40) {
-        raw_point_t *r=&raw_watch.rest;
-        if(!raw_watch.resting || hypotf(p.pose.x-r->pose.x,p.pose.y-r->pose.y)>=.001f ||
-           fabsf(remainderf(p.pose.yaw-r->pose.yaw,6.2831853f))>.0035f) {
-            *r=p;raw_watch.resting=1;
-        } else if(raw_moving(r,&p,NAV_VISUAL_LIMIT_PX)) {raw_last="MOVE";return 0;}
-        else if(capture-r->at>=100U) {
-            raw_watch.paused=raw_watch.driving=0;raw_watch.anchor=p;
-        }
-    }
     return 1;
 }
 static void raw_retry(void) {
     if(work_hold) {(void)ops_nav_stop();work_hold=0;}
     else if(!xy_stop) visual_xy_runtime_cancel();
-    xy_stop=0;raw_watch.paused=0;source_stable=0;align_finished=2;
+    xy_stop=0;source_stable=0;align_finished=2;
 }
 /* Before the first drive request, cancel XY without dropping the arm's
  * existing hold. Once driving, always use the full stop/release path. */
@@ -914,7 +898,7 @@ static void alignment_poll(uint32_t now) {
             raw_interrupted(q,lost);
             return;
         }
-        if(xy_started && !xy_stop && !work_hold && !raw_track(&latest,now)) {
+        if(xy_started && !xy_stop && !work_hold && !raw_track(&latest)) {
             raw_interrupted(q,0);return;
         }
     }
@@ -927,7 +911,7 @@ static void alignment_poll(uint32_t now) {
         xy_stop=0;
         hold_at=now;work_hold=ops_nav_hold_at(g_ops_pose.x_m,g_ops_pose.y_m,g_ops_pose.yaw_deg);
         if(!work_hold) fault(ME_REQUEST,0x73005,now);
-        else if(raw) {raw_watch.paused=0;source_stable=0;}
+        else if(raw) source_stable=0;
         return;
     }
     if(work_hold) {
@@ -985,7 +969,7 @@ static void alignment_poll(uint32_t now) {
         if(raw) {
             source_stable=0;
             memset(&raw_watch,0,sizeof(raw_watch));
-            if(!raw_track(&latest,now)) return;
+            if(!raw_track(&latest)) return;
         } else {
             if(!source_stable) {
                 source_stable=1;source_stable_at=now;stable_seq=target.seq;
@@ -1069,8 +1053,7 @@ static void publish_raw_view(const mission_request_t *q) {
                 uint32_t ms=raw_watch.last-source_stable_at;
                 v.stable_ms=(uint16_t)(ms>300U?300U:ms);
             }
-        } else if(raw_watch.paused) v.stage="CHECK MOTION";
-        else if(g_visual_xy.state==VISUAL_XY_WAIT_HOLD) v.stage="WAIT GM HOLD";
+        } else if(g_visual_xy.state==VISUAL_XY_WAIT_HOLD) v.stage="WAIT GM HOLD";
         else v.stage=g_visual_xy.state==VISUAL_XY_RUNNING?"ALIGN XY":"ARMING XY";
     } else v.stage="WAIT PI";
     taskENTER_CRITICAL();raw_view=v;taskEXIT_CRITICAL();
@@ -1213,8 +1196,6 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
 }
 uint8_t competition_drive_permitted(uint32_t now) {
     if(g_mission.state!=M_RUNNING || peer_late(now,task06_tick) || !pi_link_heartbeat_online()) return 0;
-    if(g_mission.request.kind==MC_ARM && g_mission.request.action==PICK_RAW &&
-       need_align && raw_watch.paused) return 0;
     if(work_hold) return (uint8_t)(g_ops_goal.request_id==work_hold && g_ops_nav.ack_id==work_hold &&
         (g_ops_nav.state==OPS_NAV_RUNNING || g_ops_nav.state==OPS_NAV_HOLDING));
     if(g_mission.request.kind==MC_NAV || g_mission.request.kind==MC_TURN || (g_mission.request.kind==MC_QR && nav_id)) return 1;

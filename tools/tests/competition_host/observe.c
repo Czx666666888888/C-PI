@@ -49,10 +49,14 @@ void pi_link_get_control_target(pi_target_t *t) {*t=target;if(filter_wait)t->val
 void pi_link_get_raw_target(pi_target_t *t) {*t=target;}
 static void field_pose(float *x,float *y) {*x=g_mission.request.x;*y=g_mission.request.y;}
 static int request_pi(int task);
+static uint32_t task06_tick,nav_id;
+uint8_t visual_xy_test_drive_permitted(uint32_t now) {
+    (void)now;return g_visual_xy.state==VISUAL_XY_RUNNING;
+}
 #include "observe_actual.inc"
 
 static uint8_t qr_task_sent,qr_step,qr_locked;
-static uint32_t qr_at,qr_session_at,nav_id;
+static uint32_t qr_at,qr_session_at;
 static char locked_code[16];
 static pi_qr_result_t qr_frame;
 static unsigned qr_requests,qr_moves,qr_completed;
@@ -209,9 +213,14 @@ static void raw_tests(void) {
     /* Delayed frame must use its old pose even if the chassis has stopped. */
     g_ops_pose.x_m=.008f;g_ops_pose.rx_tick=950;target.last_rx_tick=950;target.age_ms=50;
     alignment_poll(950);assert(!align_finished);
-    raw_frame(980,.008f,24,0,5);assert(raw_watch.paused && !align_finished);
-    raw_frame(1040,.008f,24,0,5);raw_frame(1160,.008f,24,0,5);
-    assert(!raw_watch.paused && !align_finished);
+    g_mission.state=M_RUNNING;
+    for(unsigned ms=980;ms<=1160;ms+=20) {
+        task06_tick=ms;
+        raw_frame(ms,.008f,24,0,5);
+        assert(competition_drive_permitted(ms) && xy_id==1 && !cancels);
+    }
+    assert(!competition_drive_permitted(1210)); /* stale Task06 */
+    task06_tick=1200;
     raw_frame(1200,.008f,24,12,5);assert(align_finished==2 && cancels==1);
     assert(g_mission.request.id==9 && g_mission.request.item==1 && !g_mission.picks);
     xy_started=align_finished=source_stable=0;xy_wait_at=1200;g_visual_xy.state=VISUAL_XY_OFF;
@@ -262,7 +271,7 @@ static void raw_tests(void) {
     submissions=0;g_visual_xy.state=VISUAL_XY_OFF;
     xy_started=need_align=align_finished=source_stable=0;xy_wait_at=0;
     memset(&target,0,sizeof(target));memset(&g_mission,0,sizeof(g_mission));
-    puts("PASS raw wait/retry, forward/side/yaw compensation, delayed frames, pause and departure");
+    puts("PASS raw wait/retry, forward/side/yaw compensation, delayed frames, continuous XY and departure");
 }
 int main(void) {
     scan_tests();
@@ -281,6 +290,10 @@ int main(void) {
     begin(OBS_SLOT,P_C_PLACE,0,2,500);
     target=(pi_target_t){.task=PI_TASK_RING,.valid=1,.task_generation=4,.dx=-100};
     poll(550);poll(800);assert(dispatched); /* neighbour instead of slot 3 */
+    poll(500+settings.action_timeout_ms);
+    assert(g_mission.state==M_FAILED && g_mission.error==ME_TARGET && g_mission.raw_error==0x75003);
+    puts("PASS wrong C ring rejected until ERR9 RAW 00075003");
+    begin(OBS_SLOT,P_C_PLACE,0,2,800);
     target.dx=0;poll(850);poll(1100);assert(!dispatched);
     begin(OBS_ROW,P_C_PLACE,1,1,1200);
     frame.ring_count=0;poll(1300);poll(2500);assert(dispatched && !survey.mask);
