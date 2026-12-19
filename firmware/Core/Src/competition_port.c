@@ -1355,6 +1355,11 @@ static void arm_finish(uint32_t error,uint8_t raised) {
     if(error) arm_stop();
     taskENTER_CRITICAL();arm_result=r;taskEXIT_CRITICAL();ast=A_IDLE;
 }
+static uint32_t arm_phase_timeout(arm_state_t state) {
+    if(state==A_ROTATE || state==A_OUT_ZERO || state==A_BACK_ZERO || state==A_BACK_WORK)
+        return CPI_COMP_GM_ROTATE_TIMEOUT_MS;
+    return cfg()->action_timeout_ms;
+}
 static void phase(arm_state_t s,uint32_t now) {ast=s;arm_last_stage=(uint8_t)s;entered=settling=0;phase_started=now;}
 static void move_lift(float target,uint32_t now) {
     axis_feedback_t a;float delta;uint8_t ok;
@@ -1457,7 +1462,7 @@ int16_t competition_arm_poll(uint32_t now) {
     if(ast==A_IDLE) {
         if(idle_pose && initialized) {
             if(fabsf(id6_relative_deg(&lift_ref,lift.pos)-idle_lift)>2.0f ||
-               fabsf(remainderf((float)gm.rotor_angle*360.0f/8192.0f-idle_angle,360.0f))>2.0f) {
+               fabsf(remainderf((float)gm.rotor_angle*360.0f/8192.0f-idle_angle,360.0f))>CPI_COMP_GM_ARRIVAL_DEG) {
                 arm_fault=0x81013;arm_stop();idle_pose=0;return 0;
             }
             return gimbal_update(gm.rotor_angle,gm.rotor_speed);
@@ -1477,7 +1482,7 @@ int16_t competition_arm_poll(uint32_t now) {
     }
     if(ast==A_ALIGN && aq.action==PICK_RAW && waiting_for_raw && !align_finished)
         arm_started=phase_started=now;
-    if((ast!=A_ALIGN && now-phase_started>=cfg()->action_timeout_ms) ||
+    if((ast!=A_ALIGN && now-phase_started>=arm_phase_timeout(ast)) ||
        now-arm_started>=cfg()->raw_wait_ms+12U*cfg()->action_timeout_ms) {
         arm_finish(0x81012U,0);return 0;
     }

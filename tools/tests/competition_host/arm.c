@@ -365,7 +365,9 @@ int main(void) {
         reads=opens=enables=n=0;angle=j==1?60:145;reached=(j==0);
         arm_box.id++;arm_box.action=ARM_HOME;arm_result=(mission_result_t){0};
         g_mission.state=M_RUNNING;competition_arm_init();
-        for(int i=0;i<600 && !arm_result.done;i++) {
+        assert(arm_phase_timeout(A_BACK_ZERO)==20000U && arm_phase_timeout(A_BACK_WORK)==20000U);
+        assert(arm_phase_timeout(A_LOWER)==10000U && arm_phase_timeout(A_RAISE)==10000U);
+        for(int i=0;i<1100 && !arm_result.done;i++) {
             task04_tick+=20;test_clock=task04_tick;
             feedback[0]=(axis_feedback_t){.pos_seen=1,.vel_seen=1,.pos_tick=test_clock,
                 .vel_tick=test_clock,.pos=raw_lift,.rpm=j?0:3.5f};
@@ -375,6 +377,7 @@ int main(void) {
             if(j && n && !arm_result.done) angle=90; /* Stalled feedback differs from the goal. */
         }
         assert(ast==A_IDLE && arm_result.raw_error==0x81012 && opens==1);
+        assert(test_clock-phase_started==(j?20000U:10000U));
         g_mission.state=M_FAILED;g_mission.raw_error=arm_result.raw_error;
         assert(competition_format_oled(rows) && strstr(rows[1],"00081012"));
         assert(strstr(rows[0],j==0?"ID5 ZERO":j==1?"GM TO 0":"GM TO 210"));

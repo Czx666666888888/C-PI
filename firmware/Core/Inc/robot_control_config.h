@@ -50,6 +50,9 @@
 #define CPI_GM6020_POSITION_TEST 0
 #endif
 /* User-measured absolute encoder poses; do not subtract the initial 210deg. */
+/* Match arm rotation only. The PID dead zone and standalone tests are independent. */
+#define CPI_COMP_GM_ARRIVAL_DEG 3.0f
+#define CPI_COMP_GM_ROTATE_TIMEOUT_MS 20000U
 #define CPI_GM6020_INITIAL_ANGLE_DEG 210.0f
 #define CPI_GM6020_PLACE1_ANGLE_DEG 0.0f
 #define CPI_GM6020_PLACE2_ANGLE_DEG 30.0f

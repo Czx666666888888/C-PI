@@ -46,6 +46,15 @@ assert 'SG90_Init()' not in result.stdout
 assert 'ops_nav_test_route()' not in result.stdout and 'chassis_forward_for(' not in result.stdout
 print('PASS competition exclusive boot; trace .local/competition-sequence.csv; hardware UNVERIFIED')
 
+# Exercise the real competition GM6020 arrival gate, separately from the arm FSM stubs.
+gm_exe = out/'gm_arrival.exe'
+subprocess.run([gcc, '-std=c99', '-DCPI_COMPETITION_ENABLE=1',
+                '-I', str(root/'tools/tests/gm6020_host'), '-I', str(root/'firmware/Core/Inc'),
+                '-I', str(root/'firmware/Lib/6020/Inc'), '-I', str(root/'firmware/Lib/6020_pid/Inc'),
+                str(root/'tools/tests/competition_host/gm_arrival.c'),
+                str(root/'firmware/Lib/6020_pid/Src/6020_pid.c'), '-lm', '-o', str(gm_exe)], check=True)
+subprocess.run([str(gm_exe)], check=True)
+
 # Exercise the production Task06 arm FSM without HAL, CAN, UART or motors.
 arm = port[port.index('typedef struct {'):port.index('volatile uint32_t g_competition_stop')]
 arm += 'static volatile uint8_t arm_last_stage;\n'
