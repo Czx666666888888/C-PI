@@ -38,6 +38,54 @@ def face_bounds(ellipse):
     return x, y, round(cx+rx)-x+1, round(cy+ry)-y+1
 
 
+def find_light_blue_face(gray, contour, box):
+    """Seek a circular cap in either contrast polarity, including lateral views."""
+    x, y, w, h = box
+    if min(w, h) < 24:
+        return None
+    component = np.zeros((h, w), np.uint8)
+    cv2.drawContours(component, [contour], -1, 255, cv2.FILLED, offset=(-x, -y))
+    local = cv2.GaussianBlur(gray[y:y+h, x:x+w], (5, 5), 0)
+    low, high = np.percentile(local[component != 0], (5, 95))
+    if high - low < 6:
+        return None
+    area = cv2.contourArea(contour)
+    candidates = []
+    for level in np.unique(np.linspace(low, high, 11).astype(int))[1:-1]:
+        for polarity in (cv2.CMP_GE, cv2.CMP_LE):
+            part = cv2.bitwise_and(cv2.compare(local, int(level), polarity), component)
+            padded = cv2.copyMakeBorder(part, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
+            distances = cv2.distanceTransform(padded, cv2.DIST_L2, 5)
+            _, r, _, (i, j) = cv2.minMaxLoc(distances)
+            if max(500, .24*area) <= pi*r*r <= .82*area:
+                candidates.append((i-1, j-1, r))
+    if len(candidates) < 3:
+        return None
+    points = np.asarray(candidates)
+    delta = points[:, None, :] - points[None, :, :]
+    same = np.sum(delta**2, axis=2) <= np.maximum(3, .16*points[:, 2:3])**2
+    votes = same.sum(axis=1)
+    # Prefer a broad, repeatable cap to a small disk inside the remaining side wall.
+    idx = np.argmax(np.where(votes >= 3, votes * points[:, 2]**2, 0))
+    if votes[idx] < 3:
+        return None
+    cx, cy, r = np.median(points[same[idx]], axis=0)
+    # Require evidence on the inner rim as well as the outer silhouette.
+    def sample(scale):
+        cols = np.rint(cx + scale*r*RIM_X).astype(int)
+        rows = np.rint(cy + scale*r*RIM_Y).astype(int)
+        valid = (cols >= 0) & (cols < w) & (rows >= 0) & (rows < h)
+        cols, rows = cols.clip(0, w-1), rows.clip(0, h-1)
+        return local[rows, cols].astype(int), valid & (component[rows, cols] != 0)
+
+    inner, inside = sample(.8)
+    outer, attached = sample(1.18)
+    edge = inside & attached & (np.abs(inner-outer) >= 4)
+    if inside.sum() < 65 or edge.sum() < 8 or (edge | ~attached).sum() < 45:
+        return None
+    return ((float(cx+x), float(cy+y)), (float(2*r), float(2*r)), 0.0)
+
+
 def find_top_face(gray, contour, box):
     x, y, w, h = box
     if w < 30 or h < 24:
