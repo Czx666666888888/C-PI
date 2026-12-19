@@ -443,7 +443,7 @@ void test_emit(int32_t x,int32_t y,float yaw,uint8_t out[14]){
         rotate = self.c.ops_nav_rotate_in_place
         rotate.argtypes = [C.c_float]
         rotate.restype = C.c_uint32
-        x, y, yaw, tick = -.20, 1.05, -math.pi/2, 10
+        x, y, yaw, tick = -.20, .95, -math.pi/2, 10
         self.prime(x, y, yaw)
         for phase in ('WN', 'turn', 'N'):
             tx, ty = (-1.05 if phase == 'N' else -.20), 1.90
@@ -479,8 +479,8 @@ void test_emit(int32_t x,int32_t y,float yaw,uint8_t out[14]){
             self.c.test_reset()
             yaw, t = math.pi/2, 10
             self.prime(x, y, yaw)
-            for angle in (180, None, 270):
-                tx, ty = (x, y) if angle else (-.20, 1.05)
+            for phase, angle in (("R", 180), ("lane", None), ("W", None), ("turn", 270)):
+                tx, ty = (x, y) if angle else (x if phase == "lane" else -.20, .95)
                 req = (rotate(math.remainder(angle-math.degrees(yaw), 360))
                        if angle else self.c.ops_nav_move_to(tx, ty, 180))
                 self.assertTrue(req)
@@ -491,6 +491,8 @@ void test_emit(int32_t x,int32_t y,float yaw,uint8_t out[14]){
                     if i == 0:
                         if angle:
                             self.assertGreater(wz, 0)
+                        elif phase == "lane":
+                            self.assertLess(vy, 0)
                         else:
                             self.assertLess(vx, 0)
                     x += (math.cos(yaw)*vx-math.sin(yaw)*vy)*.01

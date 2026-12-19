@@ -49,11 +49,16 @@ static void field_test(void) {
         assert(turn_window(&q,3+6*batch,corrected_x,corrected_y));
         assert(!turn_window(&q,2+6*batch,corrected_x,corrected_y));
         q.yaw_deg=0;assert(!turn_window(&q,3+6*batch,corrected_x,corrected_y));
-        q.kind=MC_NAV;q.slot=CP_W;q.yaw_deg=180;
-        q.x=cfg()->points[CP_W].x;q.y=cfg()->points[CP_W].y;
+        q.kind=MC_NAV;q.slot=CP_RW;q.yaw_deg=180;
+        q.x=cfg()->points[CP_RW].x;q.y=cfg()->points[CP_RW].y;
         assert(route_axis(&q,corrected_x,corrected_y));
-        assert(q.x==-.20f && q.y==1.05f);
-        q.cross_zone=0;assert(!route_axis(&q,corrected_x,corrected_y));
+        assert(q.x==corrected_x && q.y==.95f);
+        q.slot=CP_W;
+        q.x=cfg()->points[CP_W].x;q.y=cfg()->points[CP_W].y;
+        assert(!route_axis(&q,corrected_x,1.05f));
+        assert(route_axis(&q,corrected_x,.95f));
+        assert(q.x==-.20f && q.y==.95f);
+        q.cross_zone=0;assert(!route_axis(&q,corrected_x,1.05f));
     }
     printf("PASS relative OPS, transit limit %s, independent S2 parking check\n",cfg()->enforce_road?"ON":"OFF");
 }
@@ -131,8 +136,9 @@ static void whole(const char *code) {
                 assert(q.yaw_deg-yaw==90);
                 if(q.slot==CP_R) {
                     assert(m.program[m.pc-1].action==ARM_STOW);
-                    assert(m.program[m.pc+1].kind==MC_NAV && m.program[m.pc+1].slot==CP_W);
-                    assert(m.program[m.pc+1].cross_zone && m.program[m.pc+2].kind==MC_TURN);
+                    assert(m.program[m.pc+1].kind==MC_NAV && m.program[m.pc+1].slot==CP_RW);
+                    assert(m.program[m.pc+1].cross_zone && m.program[m.pc+2].kind==MC_NAV);
+                    assert(m.program[m.pc+2].slot==CP_W && m.program[m.pc+3].kind==MC_TURN);
                 } else assert(m.program[m.pc+2].action==OBS_ROW);
             }
             if(q.phase==P_C_PLACE || q.phase==P_T_PLACE) {
@@ -177,7 +183,7 @@ static void whole(const char *code) {
                     unsigned slot=code[8*q.batch+4+q.item]-'1';
                     assert(q.slot==slot && q.color==code[8*q.batch+q.item]-'0');
                     assert(m.program[m.pc+2].slot==2U-q.item);
-                    assert(fabsf(q.y-(1.20f-.15f*slot))<.0001f);
+                    assert(fabsf(q.y-(1.10f-.15f*slot))<.0001f);
                 }
                 assert(checks/3+1==surveys);checks++;
             }

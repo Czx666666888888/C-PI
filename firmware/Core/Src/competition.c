@@ -90,9 +90,10 @@ static void build_batches(mission_t *m) {
             c=m->colors[b][i];arm(m,b,i,P_RAW,PICK_RAW,0,c);arm(m,b,i,P_RAW,STOW,car_slot(i),c);
         }
         arm(m,b,2,P_RAW,ARM_STOW,0,0);
-        /* Two CCW quarter turns, one uninterrupted OPS leg between them. */
+        /* After the R turn, reach W lane Y before travelling along X. */
         if(different_yaw(m->build_yaw,g_competition_config.c_yaw_deg))
             turn_at(m,b,P_C_PLACE,CP_R,m->build_yaw+90.0f);
+        nav(m,b,0,P_C_PLACE,CP_RW,1);
         nav(m,b,0,P_C_PLACE,CP_W,1);
         turn_at(m,b,P_C_PLACE,CP_W,g_competition_config.c_yaw_deg);
         observe(m,b,0,P_C_PLACE,OBS_ROW,1,0);

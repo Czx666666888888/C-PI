@@ -526,11 +526,12 @@ static uint8_t turn_window(const mission_request_t *q,uint8_t picks,float x,floa
            fabsf(y-cfg()->points[pivot].y)<=.01f;
 }
 static uint8_t route_axis(mission_request_t *q,float x,float y) {
-    /* Turn where the last raw alignment ended. Only the direct R-W leg
-     * absorbs its lateral offset while travelling to the taught W point. */
+    /* Turn at the last raw alignment pose. Hold post-turn X
+     * until the chassis reaches the W lane. */
     if(q->phase==P_C_PLACE && q->cross_zone) {
         if(q->kind==MC_TURN && q->slot==CP_R) {q->x=x;q->y=y;}
-        if(q->kind==MC_NAV && q->slot==CP_W) return x<q->x;
+        if(q->kind==MC_NAV && q->slot==CP_RW) q->x=x;
+        if(q->kind==MC_NAV && q->slot==CP_W) return x<q->x && fabsf(y-q->y)<=.02f;
     }
     return (uint8_t)(fabsf(x-q->x)<=.02f || fabsf(y-q->y)<=.02f);
 }

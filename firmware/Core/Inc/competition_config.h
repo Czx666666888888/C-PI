@@ -5,7 +5,7 @@
 typedef struct { float x,y; } competition_point_t;
 typedef struct { float xmin,xmax,ymin,ymax; } competition_rect_t;
 typedef enum { CP_S2,CP_E2,CP_Q,CP_K,CP_R,CP_W,CP_C1,CP_C2,CP_C3,
-               CP_N,CP_T1,CP_T2,CP_T3,CP_J,CP_RLINE,CP_WN,CP_COUNT } competition_point_id_t;
+               CP_N,CP_T1,CP_T2,CP_T3,CP_J,CP_RLINE,CP_WN,CP_RW,CP_COUNT } competition_point_id_t;
 typedef enum { AP_HOME,AP_RAW,AP_CAR,AP_GROUND,AP_STACK,AP_QR,AP_COUNT } competition_pose_id_t;
 #define COMP_WORK_DEG 210.0f
 /* Outbound via zero, slot contact, return via zero, normal hold. */
