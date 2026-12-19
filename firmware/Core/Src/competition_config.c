@@ -9,7 +9,7 @@
 #define EXIT_Y       0.05f    /* 出口 E2、扫码 Q、拐点 K 共用的行车线 */
 #define MID_X       (-1.05f)  /* 扫码 Q、转向 J、暂存观察 N 共用的中心线 */
 #define RAW_LINE_X  (-1.90f)  /* 原料区进场拐点所在直线 */
-#define RAW_X       (-1.80f)  /* 仅两批原料抓取点 R */
+#define RAW_X       (-1.85f)  /* 仅两批原料抓取点 R */
 #define RAW_Y        1.08f    /* 原料盘实际抓取点，可与离站中心线不同 */
 #define CROSS_Y      1.05f    /* 第二批进站 RLINE、J */
 #define PROCESS_Y    1.05f    /* 粗加工观察 W */

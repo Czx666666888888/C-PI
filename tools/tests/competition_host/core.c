@@ -44,12 +44,12 @@ static void field_test(void) {
     else assert(road_failure.x_mm==0); /* bypassed without computing a violation */
     ops_nav_move_to(-1.2f,2.8f,179);capture_start();
     move_field(cfg()->points[CP_R].x,cfg()->points[CP_R].y,90);field_pose(&x,&y);
-    assert(fabsf(x+1.80f)<.00001f && fabsf(y-1.08f)<.00001f && fabsf(field_heading()-90)<.001f);
+    assert(fabsf(x+1.85f)<.00001f && fabsf(y-1.08f)<.00001f && fabsf(field_heading()-90)<.001f);
     assert(vehicle_legal() && !whole_vehicle_home());
     /* Visual correction on both axes: pivot here and drive directly to W. */
     for(unsigned batch=0;batch<2;batch++) {
         mission_request_t q={.kind=MC_ARM,.phase=P_RAW,.action=PICK_RAW,.batch=batch};
-        float corrected_x=x+(batch?.06f:-.06f),corrected_y=y+(batch?-.08f:.08f);
+        float corrected_x=x+(batch?.08f:-.08f),corrected_y=y+(batch?-.08f:.08f);
         move_field(corrected_x,corrected_y,90);
         assert(action_window(&q));
         q.action=STOW;assert(action_window(&q));
@@ -212,7 +212,7 @@ static void whole(const char *code) {
             if(q.phase==P_C_PLACE && q.slot==CP_R) {
                 assert(q.batch==returns && raw==3U*(returns+1U) && q.item==2 && q.cross_zone);
                 assert(m.program[m.pc-1].action==ARM_STOW && m.program[m.pc-2].action==STOW);
-                assert(q.x==-1.80f && q.y==1.08f && q.yaw_deg==cfg()->raw_yaw_deg);
+                assert(q.x==-1.85f && q.y==1.08f && q.yaw_deg==cfg()->raw_yaw_deg);
                 returns++;
             }
             if(q.phase==P_RAW && raw==0) {
@@ -224,10 +224,10 @@ static void whole(const char *code) {
             }
             assert(m.arm_stowed && m.hand.known && !m.hand.color);
             if(q.phase==P_RAW && q.slot==CP_R) {
-                assert(x==-1.90f && q.x==-1.80f && q.y==1.08f && route_axis(&q,x,y));
+                assert(x==-1.90f && q.x==-1.85f && q.y==1.08f && route_axis(&q,x,y));
                 assert(!route_axis(&q,x+.05f,y));
             } else if(q.phase==P_C_PLACE && q.slot==CP_W) {
-                assert(x==-1.80f && y==1.08f && q.x==-.20f && q.y==1.05f && route_axis(&q,x,y));
+                assert(x==-1.85f && y==1.08f && q.x==-.20f && q.y==1.05f && route_axis(&q,x,y));
             } else assert(fabsf(x-q.x)<.0001f || fabsf(y-q.y)<.0001f);
             x=q.x;y=q.y;navs++;
             assert(q.yaw_deg==yaw);
