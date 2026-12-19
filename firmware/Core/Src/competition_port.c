@@ -36,8 +36,8 @@ static volatile uint16_t enable_reply,move_reply;
 static volatile uint16_t id5_rejected;
 static volatile uint16_t rack_cfg,rack_ack,rack_home,rack_flags;
 /* Raw OLED snapshot: Task04 publishes, display task only reads. */
-/* Task04 publishes only a fresh selected observation while OPS holds R. */
-typedef struct { uint32_t request,capture; int16_t dx,dy; uint8_t valid; } raw_aim_t;
+/* The nearest unambiguous cap, regardless of colour, while OPS holds R. */
+typedef struct { uint32_t request,capture; int16_t dx,dy; uint8_t valid,color;uint16_t seq; } raw_aim_t;
 static volatile raw_aim_t raw_aim;
 static const char * volatile raw_stage;
 static volatile int raw_reach10;
@@ -1014,56 +1014,50 @@ static void observe_poll(const mission_request_t *q,uint32_t now) {
     result.received=result.done=result.mechanical=result.observed=1;
     mission_accept(&g_mission,&result,now);dispatched=0;
 }
-static const char *raw_last;
-/* Start a new Pi tracker only at the observation height. A locked tracker
- * can keep searching its previous crop after a block leaves the turntable. */
-static uint32_t raw_session_id,raw_search_at;
+/* A single BLOCK session spans the batch. Do not restart vision when a
+ * different colour occupies the station: its departure proves a new dwell. */
+static uint32_t raw_session_id;
 static uint8_t raw_block_session(const mission_request_t *q,uint32_t now) {
-    static pi_localization_t loc;
-    if(!need_align || align_finished || xy_started || xy_stop) {
-        raw_search_at=now;
-        return 1;
-    }
-    if(raw_session_id==q->id) {
-        if(!pi_bound || !task_active(PI_TASK_BLOCK)) {raw_search_at=now;return 1;}
-        pi_link_get_localization(&loc);
-        if(!loc.valid) {raw_search_at=now;return 1;}
-        for(uint8_t i=0;i<loc.block_count;i++) {
-            if(loc.blocks[i].color==q->color) {raw_search_at=now;return 1;}
-        }
-        if(now-raw_search_at<1500U) return 1;
-        raw_last="RESCAN";
-    }
-    if(!request_pi(PI_TASK_BLOCK)) return 0;
-    raw_aim.valid=0;raw_session_id=q->id;raw_search_at=now;selector_set=0;
+    if(!need_align || align_finished || raw_session_id==q->id) return 1;
+    if(expected_pi_task!=PI_TASK_BLOCK && !request_pi(PI_TASK_BLOCK)) return 0;
+    raw_aim.valid=0;raw_session_id=q->id;xy_wait_at=now;
     return 1;
+}
+static void raw_observe(const mission_request_t *q,uint32_t now) {
+    static pi_localization_t loc;
+    raw_aim_t v={0};
+    uint32_t best=UINT32_MAX;
+    uint8_t tie=0;
+    if(!work_hold) {
+        work_hold=ops_nav_hold_at(g_ops_pose.x_m,g_ops_pose.y_m,g_ops_pose.yaw_deg);
+        if(!work_hold) fault(ME_REQUEST,0x73005,now);
+        return;
+    }
+    pi_link_get_localization(&loc);
+    v.capture=loc.last_rx_tick-loc.age_ms;
+    v.request=q->id;v.seq=loc.seq;
+    if(g_ops_nav.ack_id==work_hold && g_ops_nav.state==OPS_NAV_HOLDING &&
+       loc.valid && task_active(PI_TASK_BLOCK) && (int32_t)(v.capture-xy_wait_at)>0 &&
+       (int32_t)(now-v.capture)<=350) {
+        for(uint8_t i=0;i<loc.block_count;i++) {
+            const pi_block_t *b=&loc.blocks[i];
+            if(!b->color || b->color>6U) continue;
+            uint32_t d=pi_grip_distance_sq(b->dx,b->dy);
+            if(d==best) tie=1;
+            if(d>=best) continue;
+            best=d;tie=0;v.color=b->color;
+            v.dx=b->dx-PI_GRIP_DX;v.dy=b->dy-PI_GRIP_DY;
+        }
+        v.valid=(uint8_t)(v.color && !tie);
+    }
+    taskENTER_CRITICAL();raw_aim=v;taskEXIT_CRITICAL();
 }
 
 static void alignment_poll(uint32_t now) {
     pi_target_t target;const mission_request_t *q=&g_mission.request;
 
     if(!need_align || align_finished || !pi_bound) return;
-    if(q->action==PICK_RAW) {
-        raw_aim_t v={0};
-        if(!selector_set || pi_link_raw_lock_lost()) {
-            raw_aim.valid=0;
-            reset_selector(q);
-        }
-        if(!work_hold) {
-            work_hold=ops_nav_hold_at(g_ops_pose.x_m,g_ops_pose.y_m,g_ops_pose.yaw_deg);
-            if(!work_hold) fault(ME_REQUEST,0x73005,now);
-            return;
-        }
-        pi_link_get_raw_target(&target);
-        v.capture=target.last_rx_tick-target.age_ms;
-        v.request=q->id;
-        v.valid=(uint8_t)(!pi_link_block_paused() && g_ops_nav.ack_id==work_hold && g_ops_nav.state==OPS_NAV_HOLDING &&
-            target.valid && target.task==PI_TASK_BLOCK && target.color==q->color &&
-            target.task_generation==expected_generation && (int32_t)(v.capture-xy_wait_at)>0);
-        v.dx=target.dx-PI_GRIP_DX;v.dy=target.dy-PI_GRIP_DY;
-        taskENTER_CRITICAL();raw_aim=v;taskEXIT_CRITICAL();
-        return;
-    }
+    if(q->action==PICK_RAW) {raw_observe(q,now);return;}
     /* The XY runtime submits STOP. Wait for that exact stop before enabling
      * OPS position hold. Keep this hold through the matching transfer pair. */
     if(xy_stop) {
@@ -1145,46 +1139,19 @@ static void alignment_poll(uint32_t now) {
         fault(ME_TARGET,0x73000U+g_visual_xy.reason,now);
     }
 }
-/* Diagnostic only. Show the closest visible block even if the selector
- * rejects it. Never use this unfiltered observation to command motion. */
 static void publish_raw_view(const mission_request_t *q) {
-    static pi_localization_t loc;
     raw_view_t v={0};
-    pi_target_t selected;
-    uint32_t best=UINT32_MAX,wanted=UINT32_MAX;
-    uint8_t tie=0;
-    v.request=q->id;v.want=q->color;v.last=raw_last;
-    if(pi_bound && expected_pi_task==PI_TASK_BLOCK && task_active(PI_TASK_BLOCK)) {
-        pi_link_get_localization(&loc);
-        for(uint8_t i=0;loc.valid && i<loc.block_count;i++) {
-            const pi_block_t *b=&loc.blocks[i];
-            uint32_t d=pi_grip_distance_sq(b->dx,b->dy);
-            if(!b->color || b->color>6U) continue;
-            if(b->color==q->color) {
-                if(d<wanted) {wanted=d;tie=0;}
-                else if(d==wanted) tie=1;
-            }
-            if(d>=best) continue;
-            best=d;v.seen=b->color;v.dx=b->dx-PI_GRIP_DX;v.dy=b->dy-PI_GRIP_DY;
-        }
-        pi_link_get_raw_target(&selected);
-        v.match_ok=(uint8_t)(selector_set && selected.valid && selected.color==q->color &&
-            selected.task_generation==expected_generation &&
-            (int32_t)(selected.last_rx_tick-selected.age_ms-xy_wait_at)>0);
-        if(v.match_ok) {
-            v.seen=selected.color;v.dx=selected.dx-PI_GRIP_DX;v.dy=selected.dy-PI_GRIP_DY;
-        }
-        if(align_finished==2U) v.stage="RETRY";
-        else if(align_finished==1U) v.stage="READY";
-        else if(!v.seen && !loc.received) v.stage="NO LOC";
-        else if(!v.seen && !loc.valid) v.stage="STALE LOC";
-        else if(!v.seen) v.stage=loc.block_count?"NO VALID COLOR":"EMPTY FRAME";
-        else if(!v.match_ok && tie) v.stage="EQUAL DIST";
-        else if(!v.match_ok && wanted==UINT32_MAX) v.stage="WAIT COLOR";
-        else if(!v.match_ok) v.stage="WAIT FRAME";
-        else v.stage=raw_stage?raw_stage:"WAIT ARM";
-    } else v.stage="WAIT PI";
+    raw_aim_t a;
+    taskENTER_CRITICAL();a=raw_aim;taskEXIT_CRITICAL();
+    v.request=q->id;v.want=q->color;
+    if(a.request==q->id && a.valid) {
+        v.seen=a.color;v.match_ok=(a.color==q->color);v.dx=a.dx;v.dy=a.dy;
+    }
+    v.stage=!pi_bound?"WAIT PI":!v.seen?"WAIT FRAME":raw_stage?raw_stage:"WAIT ARM";
     taskENTER_CRITICAL();raw_view=v;taskEXIT_CRITICAL();
+}
+static uint8_t raw_entry(const mission_request_t *q) {
+    return q->kind==MC_NAV && q->phase==P_RAW && q->slot==CP_R;
 }
 void competition_poll(uint32_t now,uint8_t chassis_ready) {
     mission_request_t q;mission_result_t r;pi_task_info_t info;uint8_t ready;
@@ -1239,7 +1206,7 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
         dispatched=1;nav_id=0;xy_started=0;
         waiting_for_raw=0;request_watch_at=now;
         if(q.kind==MC_ARM && q.action==PICK_RAW) {
-            raw_session_id=0;raw_last=NULL;raw_aim.valid=0;
+            raw_session_id=0;raw_aim.valid=0;
         }
         if(!recall_stop(&q)) {fault(ME_INVENTORY,0x74010,now);return;}
         g_mission.request.x=q.x;g_mission.request.y=q.y;
@@ -1259,7 +1226,14 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
             } else if(q.slot==CP_S2 && q.phase==P_HOME) nav_id=ops_nav_move_to(start_x,start_y,start_yaw);
             /* All route points use normal OPS braking. Only scan_poll uses the QR search cap. */
             else nav_id=move_field(q.x,q.y,q.yaw_deg);
-            if(!nav_id) fault(ME_REQUEST,0x74006,now);
+            if(!nav_id) {fault(ME_REQUEST,0x74006,now);return;}
+            if(raw_entry(&q)) {
+                /* Task06 prepares the arm under this same navigation ID. */
+                mission_request_t prep=q;
+                if(!request_pi(PI_TASK_BLOCK)) {fault(ME_REQUEST,0x74009,now);return;}
+                prep.action=ARM_VIEW;
+                taskENTER_CRITICAL();arm_box=prep;taskEXIT_CRITICAL();
+            }
         } else if(q.kind==MC_OBSERVE) {
             uint8_t task=base_view(&q)?PI_TASK_BLOCK:PI_TASK_RING;
             sample.mask=0;
@@ -1282,15 +1256,21 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
     }
     if(!g_mission.awaiting) return;
     q=g_mission.request;
-    /* A missing colour is a wait, never a licence to keep driving the rack. */
+    /* The turntable may need an entire revolution. Motion has its own watchdog. */
     waiting_for_raw=(uint8_t)(q.kind==MC_ARM && q.action==PICK_RAW && arm_received_id==q.id &&
-        need_align && !align_finished && !raw_aim.valid && pi_bound && task_active(PI_TASK_BLOCK));
+        need_align && !align_finished && pi_bound && task_active(PI_TASK_BLOCK));
     if(waiting_for_raw) request_watch_at=now;
     if(q.kind!=MC_QR && now-request_watch_at>=(q.kind==MC_ARM?cfg()->raw_wait_ms+12U*cfg()->action_timeout_ms:30000U)) {
         fault(ME_TIMEOUT,0x7400B,now);return;
     }
     if(q.kind==MC_NAV || q.kind==MC_TURN) {
+        if(raw_entry(&q)) {
+            taskENTER_CRITICAL();r=arm_result;taskEXIT_CRITICAL();
+            if(r.id==q.id && r.raw_error) {fault(ME_ARM,r.raw_error,now);return;}
+            if(task_fault()) {fault(ME_LINK,0x7400A,now);return;}
+        }
         if(nav_id && nav_done(now)) {
+            if(raw_entry(&q) && (!pi_bound || r.id!=q.id || !r.done || !r.mechanical)) return;
             if(q.kind==MC_NAV && q.phase==P_HOME && q.slot==CP_S2 && !whole_vehicle_home()) fault(ME_NAV,0x7400D,now);
             else accepted(now,0,1,0);
         }
@@ -1321,7 +1301,7 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
         if(arm_received_id==q.id) g_mission.child_received=1;
         if(r.id==q.id && r.done) {
             if(q.phase==P_HOME && q.action==ARM_STOW && !whole_vehicle_home()) {fault(ME_NAV,0x7400D,now);return;}
-            if(work_hold && (q.action==STOW || q.action==PLACE_C || q.action==PLACE_T || q.action==STACK_T)) {
+            if(work_hold && ((q.action==STOW && (q.phase!=P_RAW || q.item==2U)) || q.action==PLACE_C || q.action==PLACE_T || q.action==STACK_T)) {
                 (void)ops_nav_stop();work_hold=0;
             }
             accepted(now,r.raw_error,r.mechanical,r.material);
@@ -1347,7 +1327,7 @@ uint8_t competition_drive_permitted(uint32_t now) {
  * Only empty-hand pickups and ALIGN_SLOT can request XY. */
 typedef enum { A_IDLE,A_CLEAR=2,A_ROTATE,A_ALIGN=5,A_LOWER,
                A_GRIP=8,A_RAISE,A_STOWED=12,A_BACK_WORK=15,
-               A_HOME_OPEN=18,A_HOME_ZERO,A_RACK_RETURN } arm_state_t; /* Retain OLED IDs after removing retreat states. */
+               A_HOME_OPEN=18,A_HOME_ZERO,A_RACK_RETURN,A_HOME_RACK,A_PREP_RAW,A_RESTORE_RAW } arm_state_t; /* Retain OLED IDs after removing retreat states. */
 static arm_state_t ast;
 /* Task06 freezes the clearance move before STOP can alter feedback. */
 static struct {
@@ -1432,10 +1412,10 @@ static void arm_finish(uint32_t error,uint8_t raised) {
     mission_result_t r;memset(&r,0,sizeof(r));r.id=aq.id;r.raw_error=error;r.done=1;r.mechanical=(uint8_t)!error;r.material=0; /* action-only ledger */
     r.received=1;
     if(!error) {
-        if(aq.action==STOW && aq.phase==P_RAW && aq.item==2U) rack.active=0;
+
         idle_pose=1;
         idle_lift=raised?ap->carry_lift_deg:ap->contact_lift_deg;
-        idle_angle=aq.action==PICK_RAW?rack.yaw:COMP_WORK_DEG;
+        idle_angle=(aq.action==PICK_RAW || ast==A_RESTORE_RAW)?rack.yaw:COMP_WORK_DEG;
     }
     if(error) arm_stop();
     taskENTER_CRITICAL();arm_result=r;taskEXIT_CRITICAL();ast=A_IDLE;
@@ -1551,7 +1531,25 @@ int16_t competition_arm_poll(uint32_t now) {
            (aq.action!=ARM_HOME && !initialized)) {
             arm_finish(0x81010,0);return 0;
         }
-        phase(aq.action==ARM_HOME?A_HOME_OPEN:A_CLEAR,now);was_entered=0;
+        if(aq.action==ARM_VIEW && aq.kind==MC_NAV && aq.phase==P_RAW && aq.slot==CP_R) {
+            if(!rack.active || rack.state!=R_PARK) {arm_finish(0x8103A,0);return 0;}
+            rack.calibrated=0;rack.batch=aq.batch;rack.yaw=COMP_WORK_DEG;
+            phase(A_PREP_RAW,now);
+            move_lift(cfg()->clearance_lift_deg,now);
+            if(ast==A_IDLE) return 0;
+            vTaskSuspendAll();
+            rack_position(rack.zero-RACK_OBSERVE_DEG,now);
+            (void)xTaskResumeAll();
+        } else if(aq.action==PICK_RAW) {
+            if(!rack.active || rack.state!=R_PARK || rack.batch!=aq.batch ||
+               rack.calibrated!=(aq.item!=0U) ||
+               fabsf(lift.pos-lift_ref.zero-cfg()->clearance_lift_deg)>2.f) {
+                arm_finish(0x8103A,0);return 0;
+            }
+            rack_watch(now);
+            phase(A_ALIGN,now);need_align=1;
+        } else phase(aq.action==ARM_HOME?A_HOME_OPEN:A_CLEAR,now);
+        was_entered=0;
     }
     if(ast==A_IDLE) {
         if(idle_pose && initialized) {
@@ -1618,21 +1616,26 @@ int16_t competition_arm_poll(uint32_t now) {
         status=id6_relative_step(&lift_ref,lift.pos,lift.rpm,lift.pos_tick,lift.vel_tick);
         if(status<0) {arm_finish(0x81016,0);return 0;}
         if(status>0) {
-            home_view.stage=0;
-            arm_finish(0,0);
+            phase(A_HOME_RACK,now);
+            rack_begin(now);
         }
         return voltage;
     }
-    if(aq.action==PICK_RAW && (ast==A_ALIGN || ast==A_RACK_RETURN)) {
+    if(ast==A_HOME_RACK || ast==A_PREP_RAW || ast==A_RESTORE_RAW ||
+       (aq.action==PICK_RAW && (ast==A_ALIGN || ast==A_RACK_RETURN))) {
         int result;
         uint32_t drops=g_chassis_can_tx_drop_count;
         vTaskSuspendAll();
-        result=rack_step(now,&gm);
+        result=rack.state==R_PARK?1:rack_step(now,&gm);
         (void)xTaskResumeAll();
         if(drops!=g_chassis_can_tx_drop_count) result=-0x81035;
         if(result<0) {arm_finish((uint32_t)-result,0);return 0;}
         if(result>0) {
-            if(ast==A_RACK_RETURN) arm_finish(0,1);
+            if(ast==A_HOME_RACK) {home_view.stage=0;arm_finish(0,0);}
+            else if(ast==A_PREP_RAW) {
+                if(settled(lift_reached(now),now) && gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed))
+                    arm_finish(0,1);
+            } else if(ast==A_RACK_RETURN || ast==A_RESTORE_RAW) arm_finish(0,1);
             else {
                 need_align=0;align_finished=align_released=1;
                 phase(A_LOWER,now);
@@ -1675,10 +1678,12 @@ int16_t competition_arm_poll(uint32_t now) {
                 else gimbal_goto_angle(COMP_WORK_DEG);
             }
             break;
-        case A_BACK_WORK:
-            if(car_path.via_zero) gimbal_goto_via_zero(COMP_WORK_DEG,0U);
-            else gimbal_goto_angle(COMP_WORK_DEG);
+        case A_BACK_WORK: {
+            float yaw=restore_raw()?rack.yaw:COMP_WORK_DEG;
+            if(car_path.via_zero) gimbal_goto_via_zero(yaw,0U);
+            else gimbal_goto_angle(yaw);
             break;
+        }
         case A_LOWER:move_lift(ap->contact_lift_deg,now);break;
         case A_GRIP:SG90_SetAngle(picking()?cfg()->grip_close_deg:cfg()->grip_open_deg);phase_started=now;break;
         case A_RAISE:move_lift(ap->carry_lift_deg,now);break;
@@ -1693,8 +1698,15 @@ int16_t competition_arm_poll(uint32_t now) {
     if(aq.action==ARM_HOME) home_cmd=voltage;
     if(ast==A_CLEAR && settled(lift_reached(now),now))
         phase(A_ROTATE,now);
-    else if(ast==A_BACK_WORK && settled(gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed),now))
-        arm_finish(0,1);
+    else if(ast==A_BACK_WORK && settled(gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed),now)) {
+        if(restore_raw()) {
+            /* Rotate at the observation extension before restoring the saved reach. */
+            phase(A_RESTORE_RAW,now);
+            vTaskSuspendAll();
+            rack_position(rack.locked,now);
+            (void)xTaskResumeAll();
+        } else arm_finish(0,1);
+    }
     else if(ast==A_ROTATE && (aq.action==PICK_RAW ?
             gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed) :
             settled(gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed),now))) {
@@ -1704,8 +1716,7 @@ int16_t competition_arm_poll(uint32_t now) {
             settling=1;
         }
         else if(aq.action==ARM_VIEW) arm_finish(0,1);
-        else if(aq.action==PICK_RAW || aq.action==PICK_C || aq.action==ALIGN_SLOT) {
-            if(aq.action==PICK_RAW) rack_begin(now);
+        else if(aq.action==PICK_C || aq.action==ALIGN_SLOT) {
             phase(A_ALIGN,now);need_align=1;
         } else phase(A_LOWER,now);
     } else if(ast==A_LOWER && settled(lift_reached(now),now)) {
@@ -1730,7 +1741,7 @@ int16_t competition_arm_poll(uint32_t now) {
         if(aq.action==PICK_RAW) {
             phase(A_RACK_RETURN,now);
             vTaskSuspendAll();
-            rack_position(now);
+            rack_position(rack.zero-RACK_OBSERVE_DEG,now);
             (void)xTaskResumeAll();
         } else if(car_action()) phase(A_BACK_WORK,now);
         else arm_finish(0,1);

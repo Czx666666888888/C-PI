@@ -118,6 +118,12 @@ static void step(void) {
     if(arm_box.action==ARM_HOME && !n) assert(v==0);
     else assert(v==42);
 }
+static void see(unsigned color,int dx,int dy,unsigned count) {
+    for(unsigned i=0;i<count;i++) {
+        raw_aim=(raw_aim_t){aq.id,test_clock+1,dx,dy,1,color,(uint16_t)(test_clock+1)};
+        step();
+    }
+}
 mission_t g_mission;
 static void startup_oled_test(void) {
     char rows[8][22];
@@ -270,7 +276,21 @@ int main(void) {
         assert(ast==A_HOME_ZERO && angle==210);
         step();assert(enables==1 && !lift_ref.valid);
         for(int i=0;i<9;i++) {step();assert(!arm_result.done && !lift_ref.valid);}
-        step();assert(arm_result.done && lift_ref.valid);
+        step();assert(!arm_result.done && lift_ref.valid && ast==A_HOME_RACK);
+        CAN_HandleTypeDef bus={CAN1};
+        CAN_RxHeaderTypeDef h={CAN_ID_EXT,CAN_RTR_DATA,0x600U,3};
+        uint8_t d[8]={0x4c,2,0};
+        step();step();step();assert(rack.state==R_START);
+        competition_can_feedback(&bus,&h,d);assert(!rack_cfg);
+        d[2]=0x6b;competition_can_feedback(&bus,&h,d);step();
+        assert(rack.state==R_HOME);
+        d[0]=0x3b;d[1]=3;competition_can_feedback(&bus,&h,d);step();
+        assert(!rack_moves && rack.state==R_HOME);
+        d[1]=7;competition_can_feedback(&bus,&h,d);
+        d[1]=3;competition_can_feedback(&bus,&h,d);step();
+        d[0]=0x3a;d[1]=1;competition_can_feedback(&bus,&h,d);step();
+        step();assert(arm_result.done && rack.state==R_PARK && !rack_moves);
+        assert(rack.zero==12.f && rack_pos==12.f);
         assert(ast==A_IDLE);
         competition_arm_query_id5(test_clock);
         competition_arm_query_id5(test_clock+10U);
@@ -289,6 +309,14 @@ int main(void) {
     assert(ast==A_IDLE && !lift_moves && !closes && opens==1 && idle_pose && idle_lift==0);
     assert(fabsf(raw_lift-lift_ref.zero)<.01f);
     puts("PASS ID5 remains at HOME zero without motion or grip commands for 32s");
+    arm_box.id++;arm_box.kind=MC_NAV;arm_box.action=ARM_VIEW;arm_box.phase=P_RAW;arm_box.slot=CP_R;
+    step();assert(ast==A_PREP_RAW && lift_moves==1 && rack_moves==1 && !need_align);
+    assert(rack_pos==-104.5f && !rack.calibrated);
+    for(int i=0;i<40 && arm_result.id!=arm_box.id;i++) step();
+    assert(ast==A_IDLE && arm_result.id==arm_box.id && rack.state==R_PARK);
+    assert(fabsf(raw_lift-lift_ref.zero-720)<.01f);
+    arm_box.kind=MC_ARM;arm_box.phase=P_C_PICK;
+    puts("PASS approach to R starts both axes and waits at observation height");
     for(int slot=0;slot<3;slot++) for(int take=0;take<2;take++) {
         n=0;arm_box.id++;arm_box.slot=slot;arm_box.color=1;arm_box.action=take?TAKE:STOW;
         for(int i=0;i<250 && ast!=A_BACK_WORK;i++) step();
@@ -297,10 +325,6 @@ int main(void) {
         for(int i=0;i<15;i++) {step();assert(arm_result.id!=arm_box.id);}
         reached=1;
         for(int i=0;i<15 && arm_result.id!=arm_box.id;i++) step();
-        if(arm_box.action==PICK_RAW) {
-            assert(rack_moves==2 && rack.state==R_PARK && rack_pos==-104.5f);
-            rack.active=0;angle=210;gimbal_goto_angle(210);
-        }
         assert(arm_result.id==arm_box.id && !arm_result.material && arm_result.mechanical);
         assert(grip==(take?settings.grip_close_deg:settings.grip_open_deg) && angle==210 && ast==A_IDLE);
         assert(n==2 && commands[0]==slot*30 && commands[1]==210);
@@ -314,6 +338,7 @@ int main(void) {
     const int outside[]={PICK_RAW,PLACE_C,PICK_C,PLACE_T,STACK_T,ALIGN_SLOT};
     for(int j=0;j<6;j++) {
         n=0;arm_box.id++;arm_box.action=outside[j];
+        arm_box.phase=j?P_C_PLACE:P_RAW;arm_box.item=0;arm_box.color=1;
         need_align=align_finished=align_released=0;
         int p=outside[j]==PICK_RAW?AP_RAW:outside[j]==STACK_T?AP_STACK:AP_GROUND;
         assert(settings.poses[p].extend_deg==0);
@@ -324,20 +349,6 @@ int main(void) {
             assert(need_align && ast==A_ALIGN && angle==210 && fabsf(raw_lift+242.3f-720)<0.01f);
             if(arm_box.action==PICK_RAW) {
                 int saved_closes=closes,saved_moves=lift_moves;
-                CAN_HandleTypeDef bus={CAN1};
-                CAN_RxHeaderTypeDef h={CAN_ID_EXT,CAN_RTR_DATA,0x600U,3};
-                uint8_t d[8]={0x4c,2,0};
-                step();step();step();assert(rack.state==R_START);
-                competition_can_feedback(&bus,&h,d);assert(!rack_cfg);
-                d[2]=0x6b;competition_can_feedback(&bus,&h,d);step();
-                assert(rack.state==R_HOME);
-                d[0]=0x3b;d[1]=3;competition_can_feedback(&bus,&h,d);step();
-                assert(!rack_moves && rack.state==R_HOME);
-                d[1]=7;competition_can_feedback(&bus,&h,d);
-                d[1]=3;competition_can_feedback(&bus,&h,d);step();
-                d[0]=0x3a;d[1]=1;competition_can_feedback(&bus,&h,d);step();
-                step();assert(rack_moves==1 && rack_pos==-104.5f);
-                step();assert(rack.state==R_TRACK);
                 waiting_for_raw=1;
                 for(int i=0;i<8000;i++) step();
                 waiting_for_raw=0;
@@ -346,14 +357,20 @@ int main(void) {
                 puts("PASS raw wait 160s, same request, no lift/grip");
             }
             if(arm_box.action==PICK_RAW) {
-                raw_aim=(raw_aim_t){aq.id,test_clock,30,20,1};step();
-                assert(angle<210.f && !rack_speed && ast==A_ALIGN);
-                raw_aim.dx=0;step();raw_aim.capture=test_clock+1;step();
-                assert(rack_speed==1 && ast==A_ALIGN);
-                raw_aim.valid=0;step();assert(rack_stops==1 && ast==A_ALIGN);
-                raw_aim.valid=1;raw_aim.dy=0;step();assert(ast==A_ALIGN);
-                raw_aim.capture=test_clock+1;step();assert(ast==A_LOWER);
+                see(3,30,20,5);assert(angle==210.f && !rack_speed);
+                see(3,30,20,1);assert(angle<210.f && !rack_speed);
+                see(3,0,20,1);see(3,0,20,6);assert(rack_speed && !rack.calibrated);
+                rack_pos=-113.5f;raw_aim.valid=0;step();assert(rack_stops==1);
+                see(1,0,0,6);assert(rack.calibrated && !dwell.armed && ast==A_ALIGN);
+                assert(rack.locked==-113.5f);
+                see(1,0,0,10);assert(ast==A_ALIGN);
+                raw_aim.valid=0;step();see(1,0,0,7);assert(ast==A_ALIGN);
+                see(2,0,0,1);see(1,0,0,7);assert(ast==A_ALIGN);
+                see(2,0,0,6);assert(dwell.armed);
+                see(1,0,0,1);for(int k=0;k<6;k++) step();assert(ast==A_ALIGN);
+                see(1,0,0,1);assert(ast==A_LOWER);
                 assert(rack_moves==1 && !need_align);
+                puts("PASS calibration resumes, skips first target, rejects gaps, flicker and duplicate frames");
             } else {
                 step();align_finished=2;step();
                 assert(need_align && align_released==2 && ast==A_ALIGN);
@@ -385,7 +402,32 @@ int main(void) {
         }
         if(arm_box.action==PICK_RAW) {
             assert(rack_moves==2 && rack.state==R_PARK && rack_pos==-104.5f);
-            rack.active=0;angle=210;gimbal_goto_angle(210);
+            n=0;arm_box.id++;arm_box.action=STOW;arm_box.slot=2;
+            float yaw=rack.yaw;
+            for(int k=0;k<260 && arm_result.id!=arm_box.id;k++) step();
+            assert(rack_moves==3 && angle==yaw && rack_pos==rack.locked && rack.calibrated);
+            assert(arm_result.id==arm_box.id);
+            step();
+            arm_box.id++;arm_box.action=PICK_RAW;arm_box.item=1;arm_box.color=2;
+            need_align=align_finished=align_released=0;step();
+            unsigned speeds=rack_speed;
+            see(2,0,0,10);assert(!dwell.armed && ast==A_ALIGN);
+            see(4,0,0,6);assert(dwell.armed);
+            see(2,40,30,80);assert(!dwell.armed && angle==yaw && rack_speed==speeds);
+            see(2,0,0,7);assert(ast==A_ALIGN);
+            see(5,0,0,6);see(2,0,0,5);assert(ast==A_ALIGN);
+            see(2,0,0,1);assert(ast==A_LOWER && rack_speed==speeds);
+            for(int k=0;k<260 && arm_result.id!=arm_box.id;k++) step();
+            assert(arm_result.id==arm_box.id && rack.state==R_PARK);
+            n=0;arm_box.id++;arm_box.action=STOW;arm_box.slot=0;arm_box.item=2;
+            for(int k=0;k<260 && arm_result.id!=arm_box.id;k++) step();
+            assert(angle==210 && rack_pos==-104.5f);
+            arm_box.id++;arm_box.kind=MC_NAV;arm_box.action=ARM_VIEW;arm_box.batch=1;
+            arm_box.slot=CP_R;arm_box.item=0;
+            for(int k=0;k<40 && arm_result.id!=arm_box.id;k++) step();
+            assert(!rack.calibrated && rack.batch==1 && rack.state==R_PARK);
+            arm_box.kind=MC_ARM;arm_box.batch=0;arm_box.slot=0;
+            puts("PASS restore saved yaw and extension, new stop only, timeout and batch reset");
         }
         assert(arm_result.id==arm_box.id && !arm_result.material && arm_result.mechanical);
     }
@@ -417,6 +459,7 @@ int main(void) {
         competition_can_feedback(&bus,&h,reply);
         for(int i=0;i<600 && ast==A_CLEAR;i++) {
             task04_tick+=20;test_clock=task04_tick;
+            feedback[1].pos_tick=feedback[1].vel_tick=test_clock;
             feedback[0].frames++;feedback[0].pos=mark;
             feedback[0].pos_tick=feedback[0].vel_tick=test_clock;
             competition_arm_poll(test_clock);

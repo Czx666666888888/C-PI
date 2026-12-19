@@ -183,8 +183,8 @@ static void poll(uint32_t now) {
 }
 static void raw_frame(uint32_t now,float x,int dx,int dy,unsigned color) {
     g_ops_pose.valid=1;g_ops_pose.rx_tick=now;g_ops_pose.x_m=x;
-    target=(pi_target_t){.valid=1,.source_type=7,.task=PI_TASK_BLOCK,.task_generation=4,.seq=now,
-        .last_rx_tick=now,.dx=dx+PI_GRIP_DX,.dy=dy+PI_GRIP_DY,.color=color};
+    frame=(pi_localization_t){.valid=1,.received=1,.seq=now,.last_rx_tick=now,.block_count=1};
+    frame.blocks[0]=(pi_block_t){.dx=dx+PI_GRIP_DX,.dy=dy+PI_GRIP_DY,.color=color};
     alignment_poll(now);
 }
 static void raw_tests(void) {
@@ -195,52 +195,33 @@ static void raw_tests(void) {
         need_align=1;active=PI_TASK_BLOCK;
         assert(raw_block_session(&q,20) && block_requests==1 && !pi_bound);
         assert(raw_block_session(&q,30) && block_requests==1);
-        pi_bound=1;publish_raw_view(&q);assert(!strcmp(raw_view.stage,"NO LOC"));
-        frame.received=1;publish_raw_view(&q);assert(!strcmp(raw_view.stage,"STALE LOC"));
-        assert(raw_block_session(&q,2000) && block_requests==1);
-        frame.valid=1;publish_raw_view(&q);assert(!strcmp(raw_view.stage,"EMPTY FRAME"));
-        assert(raw_block_session(&q,3499) && block_requests==1);
-        assert(raw_block_session(&q,3500) && block_requests==2 && !pi_bound);
-        pi_bound=1;frame.block_count=1;frame.blocks[0].color=q.color;
-        assert(raw_block_session(&q,5500) && block_requests==2);
-        frame.blocks[0].color=1;xy_started=1;
-        assert(raw_block_session(&q,7500) && block_requests==2);
-        xy_started=0;
-        assert(raw_block_session(&q,9000) && block_requests==3);
-        pi_bound=1;q.id++;
-        assert(raw_block_session(&q,9010) && block_requests==4);
-        frame=(pi_localization_t){0};pi_bound=1;raw_last=NULL;
-        puts("PASS raw BLOCK after lift, empty/colour rescan, no restart during motion, new item");
+        pi_bound=1;assert(raw_block_session(&q,3510) && block_requests==1);
+        q.kind=MC_NAV;q.phase=P_RAW;q.slot=CP_R;assert(raw_entry(&q));
+        q.phase=P_C_PLACE;assert(!raw_entry(&q));
     }
-    expected_pi_task=PI_TASK_BLOCK;selector_set=need_align=1;xy_wait_at=10;
-    raw_frame(100,0,40,0,1);raw_frame(450,0,40,0,1);assert(!xy_started);
-    active=PI_TASK_BLOCK;
-    frame.valid=1;frame.block_count=1;
-    frame.blocks[0]=(pi_block_t){.color=1,.dx=PI_GRIP_DX+30,.dy=PI_GRIP_DY};
-    publish_raw_view(&g_mission.request);
-    assert(!strcmp(raw_view.stage,"WAIT COLOR") && raw_view.dx==30 && !raw_view.match_ok);
-    frame.blocks[0].color=5;frame.blocks[0].dx=PI_GRIP_DX+120;
-    publish_raw_view(&g_mission.request);
-    assert(!strcmp(raw_view.stage,"WAIT FRAME") && !raw_view.match_ok);
-    frame.block_count=2;frame.blocks[1]=frame.blocks[0];
-    publish_raw_view(&g_mission.request);
-    assert(!strcmp(raw_view.stage,"EQUAL DIST") && !raw_view.match_ok);
-    frame=(pi_localization_t){0};
+    raw_frame(100,0,40,0,1);
     assert(work_hold && !xy_started && !raw_aim.valid);
     g_ops_nav.ack_id=work_hold;g_ops_nav.state=OPS_NAV_HOLDING;
     raw_frame(500,0,40,12,5);
-    assert(raw_aim.valid && raw_aim.dx==40 && raw_aim.dy==12 && !xy_started);
-    raw_frame(520,0,0,0,1);assert(!raw_aim.valid && !xy_started);
-    raw_frame(550,0,0,0,5);assert(raw_aim.valid && !align_finished);
-    paused=1;alignment_poll(555);assert(!raw_aim.valid);paused=0;
-    lost=1;target.valid=0;alignment_poll(560);assert(!raw_aim.valid && !lost);
-    raw_frame(580,0,2,4,5);assert(raw_aim.valid && raw_aim.dy==4);
+    assert(raw_aim.valid && raw_aim.dx==40 && raw_aim.dy==12);
+    raw_frame(520,0,0,0,1);
+    assert(raw_aim.valid && raw_aim.color==1);
+    publish_raw_view(&g_mission.request);
+    assert(raw_view.seen==1 && !raw_view.match_ok);
+    frame.block_count=2;frame.blocks[1]=frame.blocks[0];
+    alignment_poll(535);assert(!raw_aim.valid);
+    frame.blocks[1].dx+=25;alignment_poll(540);assert(raw_aim.valid && !raw_aim.dx);
+    frame.block_count=0;alignment_poll(555);assert(!raw_aim.valid);
+    raw_frame(600,0,2,4,5);assert(raw_aim.valid && raw_aim.dy==4);
+    alignment_poll(951);assert(!raw_aim.valid);
+    assert(submissions==1);
+    frame=(pi_localization_t){0};
     assert(!g_visual_xy.runtime_request && !cancels);
     work_hold=0;
     submissions=0;g_visual_xy.state=VISUAL_XY_OFF;
     xy_started=need_align=align_finished=0;xy_wait_at=0;
     memset(&target,0,sizeof(target));memset(&g_mission,0,sizeof(g_mission));
-    puts("PASS raw holds chassis and forwards only matching frames to Task06");
+    puts("PASS single OPS hold, nearest colour, equal distance, empty and stale observations");
 }
 int main(void) {
     scan_tests();

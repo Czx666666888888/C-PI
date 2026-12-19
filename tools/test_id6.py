@@ -32,7 +32,7 @@ for flags, entry in [(['-DCPI_COMPETITION_ENABLE=0','-DCPI_ID5_POSITION_TEST=0']
     assert entry in restored and 'axis_test_poll(' not in restored
 
 port = source('competition_port.c')
-actual = port[port.index('typedef struct {'):port.index('static volatile mission_request_t')]
+actual = port[port.index('typedef struct {'):port.index('/* Raw OLED snapshot:')]
 actual += port[port.index('void competition_can_feedback'):port.index('static uint8_t task_active')]
 (out/'id6.inc').write_text(actual, encoding='utf-8')
 (out/'can.h').write_text('#include <stdint.h>\n#define __IO volatile\n')

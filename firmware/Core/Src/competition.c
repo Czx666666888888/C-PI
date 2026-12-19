@@ -81,7 +81,7 @@ static void observe(mission_t *m,uint8_t batch,uint8_t item,uint8_t phase,
 static uint8_t car_slot(uint8_t item) { return (uint8_t)(2U-item); }
 static void build_batches(mission_t *m) {
     uint8_t b,i,c,s;
-    /* ARM_HOME stays stowed through QR and K. First lift move belongs to PICK_RAW at R. */
+    /* ARM_HOME stays stowed through QR and K. The final approach to R prepares lift and rack in parallel. */
     nav(m,0,0,P_RAW,CP_K,1);
     turn_at(m,0,P_RAW,CP_K,g_competition_config.raw_yaw_deg);
     nav(m,0,0,P_RAW,CP_R,1);
