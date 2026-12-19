@@ -56,6 +56,7 @@ static void fault(mission_error_t e,uint32_t raw,uint32_t now) {mission_fail(&g_
 uint8_t pi_link_c_ring_locked(void) {return target.valid;}
 static pi_c_ring_debug_t diagnostic;
 uint8_t pi_link_c_ring_paused(void) {return diagnostic.empty;}
+uint8_t pi_link_block_paused(void) {return 0;}
 static float search_x,search_y;
 void pi_link_get_c_ring_debug(pi_c_ring_debug_t *v) {*v=diagnostic;}
 static void competition_field_to_ops(float x,float y,float *ox,float *oy) {*ox=x;*oy=y;}

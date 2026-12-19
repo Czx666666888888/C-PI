@@ -70,7 +70,7 @@ static uint16_t last_target_seq;
 static uint32_t last_target_tick;
 static pi_filter_config_t filter_config;
 static pi_target_t samples[FILTER_SIZE];
-static uint8_t sample_count;
+static uint8_t sample_count,block_gap;
 static uint32_t sample_bucket_tick;
 volatile pi_target_t g_pi_target;
 volatile pi_rx_info_t g_pi_rx_info;
@@ -92,7 +92,7 @@ static uint32_t control_timeout(const pi_target_t *target)
 
 static void reset_filter(void)
 {
-    sample_count = 0U;
+    sample_count = block_gap = 0U;
     taskENTER_CRITICAL();
     g_pi_control_target.valid = 0U;
     g_pi_filter_info.support = 0U;
@@ -209,7 +209,10 @@ static void filter_target(const pi_target_t *target,uint8_t single_frame)
     }
     taskENTER_CRITICAL();
     /* Preserve one real observation's coordinate pair AND its original age. */
-    g_pi_control_target = samples[selected];
+    /* After an empty frame, older points may support consensus but cannot
+     * supply the first position used to restart motion. */
+    g_pi_control_target = block_gap ? *target : samples[selected];
+    block_gap=0U;
     ++g_pi_filter_info.published;
     taskEXIT_CRITICAL();
 }
@@ -930,6 +933,27 @@ static void select_station_target(pi_target_t *t) {
         t->color=s->color;t->valid=1U;
     } else if(competition_locked) competition_lost=1U;
 }
+/* A fresh empty station frame stops motion but cannot extend the last
+ * actual observation's lifetime. Caller holds the selector critical section. */
+static uint8_t block_history_live(uint32_t now) {
+    if(!sample_count || !competition_locked || competition_lost ||
+       competition_selection.enabled!=PI_SELECT_AUTO || !competition_selection.color ||
+       rx_fault || task_mailbox!=0xFFU || g_pi_task_info.state!=PI_TASK_ACTIVE ||
+       g_pi_task_info.active_task!=PI_TASK_BLOCK) return 0;
+    const pi_target_t *last=&samples[sample_count-1U];
+    return last->source_type==7U && last->task==PI_TASK_BLOCK &&
+           last->task_generation==g_pi_task_info.generation &&
+           last->color==competition_selection.color &&
+           now-last->last_rx_tick<=CPI_PI_LOC_FILTER_WINDOW_MS &&
+           fresh(last,now,CPI_PI_LOC_CONTROL_TIMEOUT_MS);
+}
+uint8_t pi_link_block_paused(void) {
+    uint8_t paused;
+    taskENTER_CRITICAL();
+    paused=block_gap && block_history_live(HAL_GetTick());
+    taskEXIT_CRITICAL();
+    return paused;
+}
 static void select_localization_target(void)
 {
     pi_target_t target;
@@ -940,6 +964,19 @@ static void select_localization_target(void)
     target.received=1U; target.source_type=7U; target.task=task;
     target.task_generation=g_pi_task_info.generation;
     target.seq=loc_scratch.seq; target.age_ms=loc_scratch.age_ms; target.last_rx_tick=loc_scratch.last_rx_tick;
+    if(task==PI_TASK_BLOCK && !loc_scratch.block_count && !loc_scratch.ring_count &&
+       loc_scratch.valid && block_history_live(HAL_GetTick()) &&
+       loc_scratch.age_ms<=CPI_PI_LOC_CONTROL_TIMEOUT_MS &&
+       HAL_GetTick()-loc_scratch.last_rx_tick<=CPI_PI_LOC_CONTROL_TIMEOUT_MS-loc_scratch.age_ms) {
+        block_gap=1U;
+        g_pi_control_target.valid=0U;
+        taskEXIT_CRITICAL();
+        return;
+    }
+    if(block_gap && !block_history_live(HAL_GetTick())) {
+        reset_filter();
+        competition_locked=0U;
+    }
     if(competition_selection.enabled) {
         select_station_target(&target);
         /* The consensus point can lag a departing turntable by several frames. */
@@ -1068,7 +1105,7 @@ static void accept_extended(uint16_t seq)
         taskENTER_CRITICAL(); localization=loc_scratch; taskEXIT_CRITICAL();
         select_localization_target();
         if (task_managed && g_pi_task_info.active_task==PI_TASK_BLOCK && !blocks) {
-            reset_filter();
+            /* The managed 0x07 selector owns filter history, including gaps. */
             g_pi_target.valid=0U;
         }
     }

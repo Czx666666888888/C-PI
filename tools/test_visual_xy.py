@@ -18,7 +18,7 @@ cmd = [gcc, '-DCPI_COMPETITION_ENABLE=0', '-DCPI_ID5_POSITION_TEST=0', '-DCPI_PI
 for p in includes:cmd+=['-I',str(p)]
 exe = out / 'chassis_xy.exe'
 subprocess.run(cmd+list(map(str,sources))+['-lm','-o',str(exe)],check=True)
-base_cases=('c_ring_single','c_ring_first','raw_first','raw_aligned','auto_blocks','auto_ring','hold_first','wait_hold','arm_timeout','chassis_xy','base_can_loss','base_pause','gimbal_loss','ops_loss','usb_loss','stop','target_loss','color',
+base_cases=('station_gap','c_ring_single','c_ring_first','raw_first','raw_aligned','auto_blocks','auto_ring','hold_first','wait_hold','arm_timeout','chassis_xy','base_can_loss','base_pause','gimbal_loss','ops_loss','usb_loss','stop','target_loss','color',
             'wait_disconnect','wait_ops_loss','crc','sequence','age','y_watchdog')
 for case in base_cases:
     subprocess.run([str(exe),case],check=True)

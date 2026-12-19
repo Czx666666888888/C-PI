@@ -237,12 +237,13 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
     if(g_visual_y_supervised) {
         update_tracking(now,&target);
         if(!running()) return;
-    } else if(g_visual_xy.runtime_request && binding.task==PI_TASK_RING &&
-              !target.valid && pi_link_c_ring_paused()) {
+    } else if(g_visual_xy.runtime_request && !target.valid &&
+              ((binding.task==PI_TASK_RING && pi_link_c_ring_paused()) ||
+               (binding.task==PI_TASK_BLOCK && pi_link_block_paused()))) {
         g_visual_xy.loss=XY_TARGET_LOST;g_visual_xy.aligned=0U;settling=0U;
     } else if(!target.valid || target.source_type!=7U || target.color!=binding.color) {
         finish(VISUAL_XY_FAULT,8U);return;
-    } else if(binding.task==PI_TASK_RING) g_visual_xy.loss=XY_TRACK_OK;
+    } else if(g_visual_xy.runtime_request) g_visual_xy.loss=XY_TRACK_OK;
     /* The KEY test stays armed until stop/fault. Runtime jobs
      * retain their original deadline. Preparation is separately bounded. */
     if(g_visual_xy.runtime_request && g_visual_xy.elapsed_ms>=CPI_VISUAL_Y_TIMEOUT_MS) {

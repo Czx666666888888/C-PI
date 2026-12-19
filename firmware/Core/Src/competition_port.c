@@ -1200,7 +1200,7 @@ static void alignment_poll(uint32_t now) {
         if(station_xy(q) &&
            fabsf(remainderf(field_heading()-q->yaw_deg,360.f))>cfg()->start_yaw_tolerance_deg) return;
         /* Last empty-hand check before the view can be occluded. */
-        if(numbered_ring(q) && pi_link_c_ring_paused()) return;
+        if((numbered_ring(q) && pi_link_c_ring_paused()) || pi_link_block_paused()) return;
         pi_link_get_alignment_target(&target,1U);
         if(target.valid && (int32_t)(target.last_rx_tick-target.age_ms-hold_at)<=0) return;
         if(!target.valid || target.task_generation!=expected_generation || target.task!=expected_pi_task ||
@@ -1247,7 +1247,7 @@ static void alignment_poll(uint32_t now) {
     if(g_visual_xy.state==VISUAL_XY_WAIT_LINK || (raw && g_visual_xy.state==VISUAL_XY_WAIT_HOLD)) {
         pi_link_get_control_target(&target);
         if(raw && !target.valid) {raw_last="FILTER";raw_interrupted(q,pi_link_raw_lock_lost());return;}
-        if(!target.valid && !(numbered_ring(q) && pi_link_c_ring_paused())) {
+        if(!target.valid && !(numbered_ring(q) && pi_link_c_ring_paused()) && !pi_link_block_paused()) {
             visual_xy_runtime_cancel();align_finished=2;return;
         }
     }
@@ -1469,8 +1469,8 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
 }
 uint8_t competition_drive_permitted(uint32_t now) {
     if(g_mission.state!=M_RUNNING || peer_late(now,task06_tick) || !pi_link_heartbeat_online()) return 0;
-    if(numbered_ring(&g_mission.request) && g_mission.request.action==ALIGN_SLOT &&
-       pi_link_c_ring_paused()) return 0;
+    if((numbered_ring(&g_mission.request) && g_mission.request.action==ALIGN_SLOT &&
+        pi_link_c_ring_paused()) || (need_align && !align_finished && pi_link_block_paused())) return 0;
     if(work_hold) return (uint8_t)(g_ops_goal.request_id==work_hold && g_ops_nav.ack_id==work_hold &&
         (g_ops_nav.state==OPS_NAV_RUNNING || g_ops_nav.state==OPS_NAV_HOLDING));
     if(c_search.id && !c_search.stopping && g_ops_goal.request_id==c_search.id &&

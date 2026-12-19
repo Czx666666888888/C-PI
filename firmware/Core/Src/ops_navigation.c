@@ -497,8 +497,9 @@ void ops_nav_step(uint32_t now, uint8_t ready, float *vx, float *vy, float *wz) 
         if(!(goal.hold_position && supervised_request==goal.request_id) &&
            (uint32_t)(now-goal_at)>=goal.timeout_ms) { stop(OPS_NAV_GOAL_TIMEOUT); goto done; }
         /* Keep the same visual request and its original deadline, with zero output. */
-        if(chassis_xy && visual_binding.task==PI_TASK_RING && !target.valid &&
-           pi_link_heartbeat_online() && pi_link_c_ring_paused()) {
+        if(chassis_xy && !target.valid && pi_link_heartbeat_online() &&
+           ((visual_binding.task==PI_TASK_RING && pi_link_c_ring_paused()) ||
+            (visual_binding.task==PI_TASK_BLOCK && pi_link_block_paused()))) {
             settling=0U;g_ops_nav.state=OPS_NAV_RUNNING;goto done;
         }
         if(goal.hold_position && supervised_request==goal.request_id && pi_link_heartbeat_online() &&

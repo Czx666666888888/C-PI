@@ -193,10 +193,49 @@ int main(int argc,char **argv) {
     pi_link_get_control_target(&t);assert(!t.valid); /* stations still need consensus */
     pi_link_select_block(&s);
   }
+  {
+   pi_target_t t;
+   uint8_t empty[]={0,0,0,0};
+   tick+=30;hb();visual(-40,-20,5,0);
+   tick+=30;send_frame(7,empty,sizeof(empty),0);
+   assert(pi_link_block_paused() && g_pi_filter_info.support==1);
+   tick+=30;visual(-39,-20,5,0);assert(g_pi_filter_info.support==2);
+   tick+=30;send_frame(7,empty,sizeof(empty),0);
+   tick+=30;visual(-36,-20,5,0);pi_link_get_control_target(&t);
+   assert(t.valid && t.dx==-36 && !pi_link_block_paused());
+   tick+=30;send_frame(7,empty,sizeof(empty),0);pi_link_get_control_target(&t);
+   assert(!t.valid && pi_link_block_paused() && g_pi_filter_info.support==3);
+   for(int i=0;i<6;i++){tick+=60;hb();send_frame(7,empty,sizeof(empty),0);}
+   assert(!pi_link_block_paused() && !g_pi_filter_info.support);
+   tick+=30;visual(-36,-20,5,0);pi_link_get_control_target(&t);
+   assert(!t.valid && g_pi_filter_info.support==1);
+   tick+=30;send_frame(7,empty,sizeof(empty),0);
+   tick+=30;visual(-36,-20,1,0);assert(!pi_link_block_paused() && !g_pi_filter_info.support);
+   pi_link_select_block(&s);
+  }
   auto_blocks(0,-40,5,-40);   /* gripper and image centre disagree */
   auto_blocks(-40,-30,5,999); /* two continuations */
   pi_link_select_block(&s);auto_blocks(60,-30,1,60);
   puts("automatic raw and station locks PASS");return 0;
+ }
+ if(!strcmp(mode,"station_gap")) {
+  pi_selection_t s={PI_SELECT_AUTO,5,0,0,0,0,CPI_PI_LOC_CLUSTER_RADIUS_PX};
+  uint8_t empty[]={0,0,0,0};
+  setup_xy();g_visual_xy_stop=1;cycle(0,0,1);
+  pi_link_select_block(&s);wire_pi=0;
+  assert(visual_xy_runtime_start(tick));
+  for(int i=0;i<40;i++){hb();visual(-110,-20,5,0);cycle(0,0,0);}
+  assert(g_visual_xy.state==VISUAL_XY_RUNNING && vx<0);
+  uint32_t request=g_visual_xy.x_request;
+  for(int i=0;i<10;i++){
+   hb();send_frame(7,empty,sizeof(empty),0);cycle(0,0,0);
+   assert(pi_link_block_paused() && !vx && !vy && !wz && !terminal());
+  }
+  hb();visual(-109,-20,5,0);cycle(0,0,0);
+  assert(!pi_link_block_paused() && vx<0 && request==g_visual_xy.x_request);
+  for(int i=0;i<37;i++){hb();send_frame(7,empty,sizeof(empty),0);cycle(0,0,0);}
+  assert(!vx && !vy && !wz && terminal());
+  puts("station empty pause, resume and expiry PASS");return 0;
  }
  if(!strcmp(mode,"raw_first") || !strcmp(mode,"raw_aligned")) {
   pi_selection_t s={PI_SELECT_RAW,5,0,0,0,0,CPI_PI_LOC_CLUSTER_RADIUS_PX};
