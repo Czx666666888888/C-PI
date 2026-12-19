@@ -16,7 +16,7 @@ def locate(frame, **settings):
 class LocalizationTests(unittest.TestCase):
     def test_track_all_ids_loss_distractors_and_recovery(self):
         for code, bgr in enumerate(((0,0,255), (0,255,255), (255,0,0),
-                                    (0,255,0), (0,0,0), (255,255,0)), 1):
+                                    (0,255,0), (0,0,0), (255,209,169)), 1):
             tracker = BlockTracker()
 
             def sample(x=None):

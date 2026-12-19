@@ -11,8 +11,8 @@ from hsv_preview import CONFIG, COLORS, analyze, validate
 class PreviewTests(unittest.TestCase):
     def test_independent_masks_and_detections(self):
         frame = np.full((480, 640, 3), 180, np.uint8)
-        samples = [(0, 220, 240), (28, 220, 240), (116, 220, 240),
-                   (60, 220, 240), (0, 0, 35), (92, 200, 240), (175, 220, 240)]
+        samples = [(0, 220, 240), (28, 220, 240), (107, 175, 167),
+                   (60, 220, 240), (0, 0, 35), (106, 86, 255), (175, 220, 240)]
         for i, hsv in enumerate(samples):
             bgr = cv2.cvtColor(np.uint8([[hsv]]), cv2.COLOR_HSV2BGR)[0, 0]
             cv2.circle(frame, (90 + i % 4 * 150, 130 + i // 4 * 210), 38, bgr.tolist(), -1)
@@ -23,7 +23,7 @@ class PreviewTests(unittest.TestCase):
                 self.assertCountEqual([b['color'] for b in result['blocks']], list(COLORS) + ['Red'])
                 self.assertGreater(result['coverage'], 0)
                 for low, high in settings[name]:
-                    low[2] = high[2] = 255
+                    low[2] = high[2] = 254  # No sample has V=254.
                 result = analyze(frame, settings, name, [90, 130])
                 self.assertEqual(result['coverage'], 0)
                 self.assertCountEqual([b['color'] for b in result['blocks']],

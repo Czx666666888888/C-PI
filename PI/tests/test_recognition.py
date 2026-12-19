@@ -39,7 +39,7 @@ class RecognitionTests(unittest.TestCase):
     def test_six_colors(self):
         hues = {'Red': (0,255,255), 'Yellow': (27,255,255),
                 'Blue': (115,255,255), 'Green': (60,255,255),
-                'Black': (0,0,20), 'Light Blue': (92,200,255)}
+                'Black': (0,0,20), 'Light Blue': (106,86,255)}
         for name, hsv in hues.items():
             image = np.full((480,640,3), 255, np.uint8)
             bgr = cv2.cvtColor(np.uint8([[hsv]]), cv2.COLOR_HSV2BGR)[0,0]
