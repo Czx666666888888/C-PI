@@ -38,6 +38,46 @@ def face_bounds(ellipse):
     return x, y, round(cx+rx)-x+1, round(cy+ry)-y+1
 
 
+def find_black_face(gray, contour, box):
+    """Use the inner rim against the attached wall to distinguish cap from silhouette."""
+    x, y, w, h = box
+    size = min(w, h)
+    if size < 30 or size < .55*max(w, h):
+        return None
+    left, top = max(0, x-6), max(0, y-6)
+    crop = cv2.GaussianBlur(gray[top:y+h+6, left:x+w+6], (5, 5), 1)
+    circles = cv2.HoughCircles(crop, cv2.HOUGH_GRADIENT, 1, 3, param1=26, param2=10,
+                               minRadius=int(.34*size), maxRadius=int(.51*size))
+    if circles is None:
+        return None
+    mask = np.zeros_like(crop)
+    cv2.drawContours(mask, [contour], -1, 255, cv2.FILLED, offset=(-left, -top))
+    cx, cy, r = circles[0, :24].T[..., None]
+
+    def sample(scale):
+        cols = np.rint(cx + scale*r*RIM_X).astype(int).clip(0, crop.shape[1]-1)
+        rows = np.rint(cy + scale*r*RIM_Y).astype(int).clip(0, crop.shape[0]-1)
+        return crop[rows, cols].astype(int), mask[rows, cols] != 0
+
+    inner, inside = sample(.88)
+    outer, wall = sample(1.12)
+    _, attached = sample(1.22)
+    edge = np.abs(inner-outer) >= 11
+    # Count consistent contrast polarity on the wall. The background should be brighter.
+    internal = np.maximum(((inner-outer >= 14) & wall & attached).sum(axis=1),
+                          ((outer-inner >= 14) & wall & attached).sum(axis=1))
+    external = ((outer-inner >= 20) & ~wall).sum(axis=1)
+    valid = ((inside.sum(axis=1) >= 68) & (internal >= 14) & (external >= 19)
+             & (edge.sum(axis=1) >= 50) & (r[:, 0] >= .37*size))
+    valid &= pi*r[:, 0]**2 >= 500
+    if not valid.any():
+        return None
+    scores = edge.sum(axis=1) + .6*internal
+    i = np.argmax(np.where(valid, scores, -1))
+    u, v, radius = map(float, circles[0, i])
+    return ((u+left, v+top), (2*radius, 2*radius), 0.0)
+
+
 def find_light_blue_face(gray, contour, box):
     """Seek a circular cap in either contrast polarity, including lateral views."""
     x, y, w, h = box

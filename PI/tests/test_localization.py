@@ -14,6 +14,22 @@ def locate(frame, **settings):
 
 
 class LocalizationTests(unittest.TestCase):
+    def test_black_face_both_sides_with_saturation_above_100(self):
+        def bgr(v):
+            return tuple(map(int, cv2.cvtColor(np.uint8([[[45, 108, v]]]), cv2.COLOR_HSV2BGR)[0, 0]))
+
+        for sign in (-1, 1):
+            frame = np.full((480, 640, 3), 190, np.uint8)
+            cv2.circle(frame, (320, 240), 40, bgr(94), -1)
+            center = (320 + sign * 13, 233)
+            cv2.circle(frame, center, 33, bgr(42), -1)
+            loc = Localization(frame.shape, printed_only=True)
+            detect(frame, localization=loc, scan_printed=False, use_localized_blocks=True)
+            self.assertEqual([b['color'] for b in loc.blocks], ['Black'])
+            np.testing.assert_allclose(loc.blocks[0]['center'], center, atol=3)
+            self.assertAlmostEqual(loc.blocks[0]['dx'], sign * 13, delta=3)
+            self.assertAlmostEqual(loc.blocks[0]['dy'], 7, delta=3)
+
     def test_light_blue_face_before_whole_ellipse(self):
         def bgr(v):
             return tuple(map(int, cv2.cvtColor(np.uint8([[[100, 85, v]]]), cv2.COLOR_HSV2BGR)[0, 0]))

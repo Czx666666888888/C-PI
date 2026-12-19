@@ -6,7 +6,7 @@ import numpy as np
 
 from vision.printed_ring import find_printed_rings
 from vision.round_arc import fit_elliptic_arc, fit_major_arc, sample_boundary
-from vision.top_face import face_bounds, find_light_blue_face, find_top_face, fit_face
+from vision.top_face import face_bounds, find_black_face, find_light_blue_face, find_top_face, fit_face
 
 
 def ellipse_like(contour, *, complete=False):
@@ -73,6 +73,7 @@ def fit_contour(job, gray):
     inner_box = None
     arc_degrees = None
     face_ellipse = None
+    cap_fit = {'Black': find_black_face, 'Light Blue': find_light_blue_face}.get(color)
     if hole_ratio >= .08:
         if not closed_ellipse or hole_ratio > .87 or not ellipse_like(inner):
             return None
@@ -84,8 +85,8 @@ def fit_contour(job, gray):
         inner_box = [ix + ox, iy + oy, iw, ih]
     elif sum(cv2.contourArea(hole) for hole in holes) > .08 * area:
         return None
-    elif color == 'Light Blue' and not clipped and gray is not None and (
-            face := find_light_blue_face(gray, outer, box)) is not None:
+    elif cap_fit is not None and not clipped and gray is not None and (
+            face := cap_fit(gray, outer, box)) is not None:
         # A complete outer ellipse can still include the attached side wall.
         (cx, cy), (a, b), angle = face
         x, y, bw, bh = face_bounds(face)
