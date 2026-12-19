@@ -749,6 +749,21 @@ static uint8_t station_ring(pi_target_t *t) {
         ++empty_count;
         if(i<ring_slot) ++before;
     }
+    /* Follow the already selected centre in wire order. A neighbour appearing
+     * or disappearing must not change the row index or shrink the lock gate. */
+    if(s->enabled==PI_SELECT_C_RING && competition_locked) {
+        for(i=0;i<n;i++) {
+            const pi_ring_t *r=&loc_scratch.rings[i];
+            int32_t dx=r->dx-competition_dx,dy=r->dy-competition_dy;
+            uint8_t id=(loc_scratch.ring_ids>>(2U*i))&3U;
+            if(dx*dx+dy*dy>(int64_t)radius*radius) continue;
+            if(match!=3U || (id && id!=ring_slot+1U)) return 0;
+            match=i;
+        }
+        if(match==3U) return 0;
+        t->dx=loc_scratch.rings[match].dx;t->dy=loc_scratch.rings[match].dy;
+        return 1;
+    }
     for(i=0;i<n;i++) row[i]=loc_scratch.rings[i];
     if(n==3 && !pi_link_order_row(row)) return 0;
     if(n==2) {
@@ -767,11 +782,13 @@ static uint8_t station_ring(pi_target_t *t) {
             if(right==2U) left=1U;
             if(left==wanted) candidate=0;
             else if(right==wanted) candidate=1;
-            else if(!competition_locked || (left && right)) {c_view.reason="PAIR UNKNOWN";return 0;}
-            else candidate=left?1U:right?0U:3U;
+            else {c_view.reason="PAIR UNKNOWN";return 0;}
         } else {
-            if(!competition_locked) {c_view.reason="SINGLE";return 0;}
-            if(c_view.single_id && c_view.single_id!=wanted) return 0;
+            if(c_view.single_id!=wanted) {
+                c_view.reason=c_view.single_id?"WRONG ID":"ID UNKNOWN";
+                return 0;
+            }
+            candidate=0U;
         }
     } else if((s->enabled==PI_SELECT_AUTO || s->enabled==PI_SELECT_T_RING) && n<3U && !competition_locked) {
         candidate=pi_link_partial_ring(row,n);

@@ -219,6 +219,30 @@ int main(int argc,char **argv) {
   assert(!vx && !vy && terminal());
   puts("raw first frame drive and stale stop PASS");return 0;
  }
+ if(!strcmp(mode,"c_ring_single")) {
+  pi_selection_t s={PI_SELECT_C_RING,0,0,0,0,0,CPI_PI_LOC_CLUSTER_RADIUS_PX};
+  /* Actual Pi wire coordinates, C3 (203,285) and intermittent C2 (50,302). */
+  uint8_t one[]={0,0,0,129,139,255,211,255,3};
+  uint8_t two[]={0,0,0,130,139,255,211,255,242,254,194,255,11};
+  uint8_t rev[]={0,0,0,130,242,254,194,255,139,255,211,255,14};
+  setup_xy();g_visual_xy_stop=1;cycle(0,0,1);wire_pi=0;
+  assert(pi_link_request_task(PI_TASK_RING));pi_link_process();ack_task();
+  pi_link_select_ring(&s,2,7);
+  tick+=10;hb();send_frame(7,one,sizeof(one),0);
+  assert(pi_link_c_ring_locked() && visual_xy_runtime_start_yaw(tick,0.f));
+  cycle(0,0,0);cycle(0,0,0);
+  assert(g_visual_xy.state==VISUAL_XY_RUNNING && vx<0);
+  for(unsigned i=0;i<60;i++) {
+   pi_target_t t;
+   hb();send_frame(7,i%3==0?two:i%3==1?rev:one,i%3==2?sizeof(one):sizeof(two),0);
+   cycle(0,0,0);pi_link_get_control_target(&t);
+   assert(pi_link_c_ring_locked() && t.valid && t.dx==-117 && t.dy==-45);
+   assert(g_visual_xy.state==VISUAL_XY_RUNNING && vx<0);
+  }
+  one[8]=2;send_frame(7,one,sizeof(one),0);cycle(0,0,0);
+  assert(!pi_link_c_ring_locked() && !vx && !vy);
+  puts("C3 single-frame XY, 60 neighbour changes and wrong ID stop PASS");return 0;
+ }
  if(!strcmp(mode,"c_ring_first")) {
   pi_selection_t s={PI_SELECT_C_RING,0,0,0,0,0,CPI_PI_LOC_CLUSTER_RADIUS_PX};
   uint8_t p[]={0,0,0,3,0,0,236,255,100,0,236,255,200,0,236,255};
@@ -266,7 +290,15 @@ int main(int argc,char **argv) {
    uint8_t one[]={0,0,0,129,146,255,238,255,3};
    uint8_t pair[]={0,0,0,130,146,255,238,255,247,254,235,255,11};
    tick+=60;hb();send_frame(7,one,sizeof(one),0);pi_link_get_c_ring_debug(&view);
-   assert(view.single_id==3 && !view.locked);
+   assert(view.single_id==3 && view.locked);
+   pi_link_select_ring(&s,0,7);
+   tick+=60;hb();send_frame(7,one,sizeof(one),0);assert(!pi_link_c_ring_locked());
+   pi_link_get_c_ring_debug(&view);assert(!strcmp(view.reason,"WRONG ID"));
+   for(unsigned i=1;i<=3;i++) {
+    pi_link_select_ring(&s,i-1,1U<<(i-1));one[8]=i;
+    tick+=60;hb();send_frame(7,one,sizeof(one),0);
+    assert(pi_link_c_ring_locked() && g_pi_filter_info.support==1);
+   }
    uint32_t errors=g_pi_frame_errors;
    one[8]=4;send_frame(7,one,sizeof(one),0);assert(g_pi_frame_errors==errors+1);
    pi_link_select_ring(&s,0,7);
