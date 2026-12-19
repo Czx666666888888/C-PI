@@ -154,7 +154,7 @@ static void whole(const char *code) {
                     assert(m.program[m.pc+1].cross_zone && m.program[m.pc+2].kind==MC_TURN);
                 } else {
                     assert(q.slot==CP_W && m.program[m.pc+1].kind==MC_NAV);
-                    assert(m.program[m.pc+1].slot==CP_C1+m.cslots[q.batch][0]);
+                    assert(m.program[m.pc+1].slot==CP_C1+m.cslots[q.batch][2]);
                 }
             }
             if(q.phase==P_C_PLACE || q.phase==P_T_PLACE) {
@@ -206,13 +206,13 @@ static void whole(const char *code) {
             if(q.action==STOW || q.action==TAKE) {
                 unsigned index=q.phase==P_RAW?raw-1U:q.phase==P_C_PICK?ck[q.batch]-1U:
                                q.phase==P_C_PLACE?cp[q.batch]:q.batch?stack:flat;
-                unsigned slot=(q.action==STOW || q.phase==P_C_PLACE)?2U-index%3U:index%3U;
+                unsigned slot=q.action==STOW?2U-index%3U:index%3U;
                 assert(q.slot==slot && q.item==2U-slot);
                 assert(competition_car_path(q.slot).slot_deg==30.0f*slot);
                 assert(q.color==code[q.batch*8+q.item]-'0');
                 if(q.action==TAKE) assert(m.car[slot].color==q.color);
             }
-            if(q.action==PLACE_C) {assert(q.item==cp[q.batch]);assert(q.slot==(unsigned)(code[q.batch*8+4+q.item]-'1'));cp[q.batch]++;}
+            if(q.action==PLACE_C) {assert(q.item==2U-cp[q.batch]);assert(q.slot==(unsigned)(code[q.batch*8+4+q.item]-'1'));cp[q.batch]++;}
             if(q.action==PICK_C) {assert(cp[q.batch]==3 && q.item==ck[q.batch]);ck[q.batch]++;}
             if(q.action==PLACE_T) {assert(ck[0]==3 && q.slot==code[4+q.item]-'1');flat++;assert(!m.store_slot_by_color[q.color]);}
             if(q.action==STACK_T) {
@@ -269,6 +269,8 @@ int main(void) {
     assert(!mission_next(&m,++tick,&q) && m.error==ME_INVENTORY);puts("stack requires action colour map PASS");
     init();
     do {q=next();if(q.kind!=MC_OBSERVE) complete(q,"156+123+516+231");} while(q.kind!=MC_OBSERVE);
+    assert(q.action==OBS_SLOT && q.item==2 && q.color==6 && q.slot==2);
+    assert(m.program[m.pc+2].action==TAKE && m.program[m.pc+2].slot==0);
     r=(mission_result_t){.id=q.id,.received=1,.done=1,.mechanical=1};
     mission_accept(&m,&r,++tick);
     assert(m.state==M_FAILED && m.error==ME_TARGET && m.car[0].color==6 && m.car[1].color==5 && m.car[2].color==1 && m.hand.known && !m.hand.color);
