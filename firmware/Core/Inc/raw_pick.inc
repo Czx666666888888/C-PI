@@ -190,7 +190,7 @@ static void rack_stop_track(uint32_t now,const moto_info_t *gm) {
  * Only a fresh, unambiguous block can confirm a new dwell. */
 #define RAW_STABLE_MS 100U
 #define RAW_DRIFT_PX 10
-#define RAW_FRAME_GAP_MS 300U
+#define RAW_ALIGN_PX 10
 #define RAW_EMPTY_MS 150U
 #define RAW_CHANGE_MS 1500U
 static struct {
@@ -213,7 +213,7 @@ static void rack_watch(uint32_t now) {
 }
 static uint8_t stable_cap(const raw_aim_t *v) {
     /* The stability duration and maximum spacing of valid samples are independent. */
-    if(!dwell.color || dwell.color!=v->color || v->capture-dwell.last>RAW_FRAME_GAP_MS ||
+    if(!dwell.color || dwell.color!=v->color ||
        v->dx-dwell.min_x>RAW_DRIFT_PX || dwell.max_x-v->dx>RAW_DRIFT_PX ||
        v->dy-dwell.min_y>RAW_DRIFT_PX || dwell.max_y-v->dy>RAW_DRIFT_PX) {
         dwell.color=v->color;dwell.first=v->capture;
@@ -341,8 +341,7 @@ static int rack_step(uint32_t now,const moto_info_t *gm) {
     }
     if(dwell.in_gap) {
         if(!current || now-dwell.empty_at>RAW_EMPTY_MS ||
-           v.capture-dwell.empty_capture>RAW_EMPTY_MS ||
-           v.capture-dwell.last>RAW_FRAME_GAP_MS) {
+           v.capture-dwell.empty_capture>RAW_EMPTY_MS) {
             dwell.color=0;
         } else if(v.empty) {
             raw_stage="EMPTY HOLD";return 0;
@@ -363,8 +362,7 @@ static int rack_step(uint32_t now,const moto_info_t *gm) {
     if(rack.calibrated) {
         /* No more image-driven motor commands until the next batch. */
         if(!fresh) return 0;
-        if(!gimbal_is_target_reached(gm->rotor_angle,gm->rotor_speed) ||
-           fabsf(a.pos-rack.locked)>1.f || fabsf(a.rpm)>2.f) {
+        if(fabsf(a.rpm)>2.f) {
             dwell.color=0;raw_stage="WAIT POSE";return 0;
         }
         if(!stable_cap(&v)) {raw_stage="STABLE 100";return 0;}
@@ -374,7 +372,7 @@ static int rack_step(uint32_t now,const moto_info_t *gm) {
         if(!dwell.armed) {raw_stage="WAIT CHANGE";return 0;}
         dwell.armed=0;rack.state=R_LOCK;raw_stage="PICK";return 1;
     }
-    if(dwell.following && (v.color!=dwell.following || v.capture-dwell.last>RAW_FRAME_GAP_MS)) {
+    if(dwell.following && v.color!=dwell.following) {
         rack_stop_track(now,gm);dwell.following=dwell.color=0;rack.started=0;
         raw_stage="CAL RETRY";return 0;
     }
@@ -387,10 +385,10 @@ static int rack_step(uint32_t now,const moto_info_t *gm) {
         dwell.last=v.capture;dwell.seq=v.seq;dwell.have_frame=1;
     }
     /* Pixel centring is only for the initial calibration of this batch. */
-    if(abs(v.dx)>4 || abs(v.dy)>6) {
+    if(abs(v.dx)>RAW_ALIGN_PX || abs(v.dy)>RAW_ALIGN_PX) {
         /* One sample drives both axes. Hold each independently inside its
          * deadband. The 10 ms control loop can reuse a still-current frame. */
-        if(abs(v.dx)>4) {
+        if(abs(v.dx)>RAW_ALIGN_PX) {
             const float lead=48.f*360.f/8192.f;
             actual=gm->rotor_angle*(360.f/8192.f);
             rate=fmaxf(-30.f,fminf(30.f,-10.f*360.f/8192.f*v.dx));
@@ -398,7 +396,7 @@ static int rack_step(uint32_t now,const moto_info_t *gm) {
             if(rack.yaw<=0.f || rack.yaw>=360.f) return -0x81038;
             gimbal_track_angle(rack.yaw);rack.turning=1;
         } else if(rack.turning) rack_hold_x(gm);
-        if(abs(v.dy)>6) {
+        if(abs(v.dy)>RAW_ALIGN_PX) {
             float rpm=fminf(RACK_MAX_RPM,fabsf((float)v.dy));
             float brake=fmaxf(rpm,fabsf(a.rpm));
             if(!rack.running) rack.drive_since=now;

@@ -1675,7 +1675,9 @@ int16_t competition_arm_poll(uint32_t now) {
             } else if(ast==A_RACK_RETURN || ast==A_RESTORE_RAW) arm_finish(0,1);
             else {
                 need_align=0;align_finished=align_released=1;
-                phase(A_LOWER,now);
+                /* Issue ID5 once on the qualifying frame, retaining the yaw target. */
+                phase(A_LOWER,now);entered=1;
+                move_lift(ap->contact_lift_deg,now);
             }
         }
         return gimbal_update(gm.rotor_angle,gm.rotor_speed);

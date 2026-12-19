@@ -299,7 +299,7 @@ static void gap_tests(void) {
     start_stop_test();assert(sample_stop(1296,1,25)==1);
     start_stop_test();assert(!sample_stop(1263,1,25));assert(sample_stop(1264,1,25)==1);
     start_stop_test();assert(sample_stop(1464,1,35)==1);
-    start_stop_test();assert(!sample_stop(1465,1,25) && dwell.first==1465);
+    start_stop_test();assert(sample_stop(1465,1,25)==1);
     start_stop_test();
     assert(!sample_stop(1296,0,0) && !sample_stop(1396,0,0));
     assert(sample_stop(1446,1,25)==1);
@@ -317,7 +317,7 @@ static void gap_tests(void) {
     assert(!sample_stop(1296,1,25) && !dwell.armed);
     raw_aim=(raw_aim_t){0};memset(&dwell,0,sizeof(dwell));
     memset((void *)feedback,0,sizeof(feedback));
-    puts("PASS 132 ms capture, 100 ms stability, 150/151 ms empty grace, 300/301 ms spacing, drift and rearm");
+    puts("PASS 132 ms capture, 100 ms stability, 150/151 ms empty grace, 301 ms spacing accepted, drift and rearm");
 }
 static void rack_fault_tests(void) {
     moto_info_t gm={0};
@@ -372,7 +372,7 @@ static void rack_fault_tests(void) {
     test_clock=4000;
     rack.running=0;rack_watch(3990);rack.zero=0;rack.yaw=210;
     feedback[1]=(axis_feedback_t){.pos_seen=1,.vel_seen=1,.vel_tick=4000,.pos_tick=4000,.pos=-12,.rpm=24};
-    raw_aim=(raw_aim_t){aq.id,3999,30,-8,1,1,1,0};
+    raw_aim=(raw_aim_t){aq.id,3999,30,-11,1,1,1,0};
     gm.rotor_angle=4778;
     assert(rack_step(4000,&gm)==-0x81039 && !rack_speed);
     raw_aim.valid=0;rack.running=1;
@@ -532,12 +532,12 @@ int main(void) {
                 assert(rack.turning && rack.running && last_dir && last_rpm==20);
                 rack_pos=-113.5f;raw_aim.valid=0;step();
                 assert(!rack.running && !rack.turning && rack_stops==2);
-                see(1,20,10,1);assert(rack.running && rack.turning);
-                see(1,0,0,1);assert(!rack.running && !rack.turning && !rack.calibrated);
+                see(1,11,11,1);assert(rack.running && rack.turning);
+                see(1,-10,10,1);assert(!rack.running && !rack.turning && !rack.calibrated);
                 step();assert(!rack.calibrated && dwell.following==1);
                 see(1,0,0,1);assert(!rack.calibrated);
                 reached=1;step();assert(!rack.calibrated);
-                see(1,0,0,1);assert(rack.calibrated && !dwell.armed && ast==A_ALIGN);
+                see(1,10,-10,1);assert(rack.calibrated && !dwell.armed && ast==A_ALIGN);
                 puts("PASS first frame parallel XY, 10 ms C6, independent stops, loss and fresh centre");
                 assert(rack.locked==-113.5f);
                 see(1,0,0,10);assert(ast==A_ALIGN);
@@ -549,9 +549,10 @@ int main(void) {
                 step();assert(ast==A_ALIGN && dwell.in_gap && !strcmp(raw_stage,"EMPTY HOLD"));
                 for(int k=0;k<5;k++) step();
                 assert(ast==A_ALIGN && dwell.in_gap && dwell.armed);
-                see(1,25,9,1);assert(ast==A_LOWER);
+                unsigned prior=lift_moves;
+                see(1,25,9,1);assert(ast==A_LOWER && entered && lift_moves==prior+1);
                 assert(rack_moves==1 && !need_align);
-                puts("PASS calibration resumes, skips first target, rejects gaps, flicker and duplicate frames");
+                puts("PASS calibration resumes, skips first target, tolerates brief gaps, rejects flicker and duplicate frames");
             } else {
                 step();align_finished=2;step();
                 assert(need_align && align_released==2 && ast==A_ALIGN);
@@ -561,7 +562,7 @@ int main(void) {
         }
         if(arm_box.action==PICK_RAW) {
             unsigned before=closes,moves=lift_moves,prior_stops=stops;
-            step();assert(ast==A_LOWER && lift_moves==moves+1);
+            step();assert(ast==A_LOWER && lift_moves==moves);
             float bottom=raw_lift;
             raw_lift=bottom+5.0f;
             for(int i=0;i<15;i++) step();
@@ -571,9 +572,9 @@ int main(void) {
             assert(ast==A_LOWER && closes==before);
             step();assert(ast==A_GRIP && entered && closes==before+1 && grip==settings.grip_close_deg);
             for(int i=0;i<24;i++) step();
-            assert(ast==A_GRIP && lift_moves==moves+1);
+            assert(ast==A_GRIP && lift_moves==moves);
             step();assert(ast==A_RAISE && closes==before+1 && stops==prior_stops);
-            step();assert(lift_moves==moves+2 && raw_lift>bottom && !need_align);
+            step();assert(lift_moves==moves+1 && raw_lift>bottom && !need_align);
             puts("PASS raw pick without vision: settled ID5, close once, hold 500 ms, raise once");
         }
         for(int i=0;i<240 && arm_result.id!=arm_box.id;i++) {
@@ -601,10 +602,11 @@ int main(void) {
             see(5,25,9,6);assert(dwell.armed);
             /* Both extremes are near the first frame, but span 11 pixels. */
             see(2,25,9,1);see(2,20,9,4);see(2,31,9,1);assert(ast==A_ALIGN);
-            see(2,31,4,4);see(2,31,15,1);assert(ast==A_ALIGN);
-            reached=0;see(2,25,9,6);assert(ast==A_ALIGN);
-            reached=1;see(2,25,9,1);see(2,30,4,4);assert(ast==A_ALIGN);
+            see(2,31,4,4);see(2,31,20,1);assert(ast==A_ALIGN);
+            reached=0;rack_pos=rack.locked+2.f;
+            see(2,25,9,1);see(2,30,4,4);assert(ast==A_ALIGN);
             see(2,20,14,1);
+            reached=1;
             assert(ast==A_LOWER && rack_speed==speeds && rack_moves==positions && angle==yaw);
             puts("PASS fixed pickup: off-centre witness and target, per-axis 10 px span, no XY commands");
             for(int k=0;k<260 && arm_result.id!=arm_box.id;k++) step();
