@@ -386,11 +386,14 @@ static void rack_fault_tests(void) {
     feedback[1].pos=rack.goal+20.f;
     assert(!rack_bad(1200) && rack.goal==rack.zero-RACK_OBSERVE_DEG);
     feedback[1].pos=rack.goal-20.f;
-    assert(!rack_bad(1200) && R_LOCK_DRIFT==0x81047);
+    assert(!rack_bad(1200) && R_STATUS_LOST==0x81048 && R_UNSTABLE==0x81049);
     rack_flags=0x109;assert(rack_bad(1200)==R_STALL);
     rack_flags=0x101;feedback[1].pos=0;
     rack.state=R_LOCK;rack.locked=4;
-    assert(rack_bad(1200)==R_LOCK_DRIFT);
+    assert(!rack_bad(1200)); /* -4 degrees from the remembered position. */
+    feedback[1].pos=8.f;assert(!rack_bad(1200));
+    rack_flags=0x109;assert(rack_bad(1200)==R_STALL);
+    rack_flags=0x101;feedback[1].pos=0;
     clears=reenables=0;
     rack.state=R_CHECK;rack.since=1200;rack_flags=0;
     assert(rack_step(1700,&gm)==-R_STATUS_LOST);
@@ -593,6 +596,8 @@ int main(void) {
         }
         if(arm_box.action==PICK_RAW) {
             unsigned before=closes,moves=lift_moves,prior_stops=stops;
+            assert(rack.state==R_LOCK);
+            rack_pos=rack.locked+4.f;
             step();assert(ast==A_LOWER && lift_moves==moves);
             float bottom=raw_lift;
             raw_lift=bottom+5.0f;
@@ -602,11 +607,12 @@ int main(void) {
             for(int i=0;i<10;i++) step();
             assert(ast==A_LOWER && closes==before);
             step();assert(ast==A_GRIP && entered && closes==before+1 && grip==settings.grip_close_deg);
+            rack_pos=rack.locked-4.f;
             for(int i=0;i<24;i++) step();
             assert(ast==A_GRIP && lift_moves==moves);
             step();assert(ast==A_RAISE && closes==before+1 && stops==prior_stops);
             step();assert(lift_moves==moves+1 && raw_lift>bottom && !need_align);
-            puts("PASS raw pick without vision: settled ID5, close once, hold 500 ms, raise once");
+            puts("PASS raw pick without vision at +/-4 deg ID6 offset: settled ID5, close once, hold 500 ms, raise once");
         }
         for(int i=0;i<240 && arm_result.id!=arm_box.id;i++) {
             step();
