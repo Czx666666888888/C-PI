@@ -40,6 +40,7 @@ static void rack_status_rx(uint16_t v,uint32_t now);
 static volatile uint16_t rack_fd_reply; /* bit8 seen, bit9 rejected, low byte driver status */
 static volatile uint8_t rack_fd_wait;
 /* Raw OLED snapshot: Task04 publishes, display task only reads. */
+#include "competition_recovery.h"
 /* The nearest unambiguous cap, regardless of colour, while OPS holds R. */
 typedef struct { uint32_t request,capture; int16_t dx,dy; uint8_t valid,color;uint16_t seq; uint8_t empty; } raw_aim_t;
 static volatile raw_aim_t raw_aim;
@@ -502,7 +503,9 @@ static uint8_t terminal(void) { return (uint8_t)(g_mission.state==M_FAILED || g_
 static void stop_all(void) {
     arm_cancel=1U;(void)ops_nav_stop();visual_xy_runtime_cancel();
 }
+static uint8_t retry_station(mission_error_t error,uint32_t code,uint32_t now);
 static void fault(mission_error_t e,uint32_t raw,uint32_t now) {
+    if(g_mission.state==M_RUNNING && retry_station(e,raw,now)) return;
     if(!g_competition_fault.latched && g_mission.state!=M_COMPLETE) {
         pi_task_info_t p;pi_link_get_task_info(&p);
         g_competition_fault.tick=now;g_competition_fault.request_id=g_mission.request.id;
@@ -727,6 +730,7 @@ static uint8_t action_window(const mission_request_t *q) {
     return 0;
 }
 void competition_init(uint32_t now) {
+    memset((void *)&recovery,0,sizeof(recovery));
     memset(&view_ops,0,sizeof(view_ops));
     startup_view.pos_age=startup_view.vel_age=UINT32_MAX;
     startup_view.seen=startup_view.ok=startup_view.stable_ms=startup_view.frames=0;
@@ -1247,6 +1251,7 @@ static inline uint8_t arm_window(const mission_request_t *q,uint32_t now,uint32_
     if(action_window(q)) return 1;
     fault(ME_NAV,error,now);return 0;
 }
+#include "station_recovery.inc"
 void competition_poll(uint32_t now,uint8_t chassis_ready) {
     mission_request_t q;mission_result_t r;pi_task_info_t info;uint8_t ready;
     task04_tick=now;
@@ -1292,12 +1297,17 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
             expected_generation=info.generation;pi_bound=1;
         }
     }
+    if(recovery.align_request || recovery.nav.code) {
+        if(recovery_service(now)) return;
+    }
     if(!view_service(now)) return;
     if(work_hold && (g_ops_goal.request_id!=work_hold ||
        (g_ops_nav.ack_id==work_hold && g_ops_nav.state!=OPS_NAV_RUNNING && g_ops_nav.state!=OPS_NAV_HOLDING))) {
         fault(ME_NAV,0x73006,now);return;
     }
-    if(!dispatched && mission_next(&g_mission,now,&q)) {
+    if(recovery.arm.code && !recovery.skip_color) return;
+    if(recovery.reissue || (!dispatched && mission_next(&g_mission,now,&q))) {
+        if(recovery.reissue) {q=g_mission.request;recovery.reissue=0;}
         dispatched=1;nav_id=0;xy_started=0;
         waiting_for_raw=0;request_watch_at=now;
         if(q.kind==MC_ARM && q.action==PICK_RAW) {
@@ -1412,6 +1422,10 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
 }
 uint8_t competition_drive_permitted(uint32_t now) {
     if(g_mission.state!=M_RUNNING || peer_late(now,task06_tick) || !pi_link_heartbeat_online()) return 0;
+    if(recovery.arm.code || recovery.align_request) return 0;
+    if(recovery.nav.code) return recovery.safe && recovery.moving &&
+        g_ops_goal.request_id==recovery.goal && g_ops_nav.ack_id==recovery.goal &&
+        g_ops_nav.state==OPS_NAV_RUNNING;
     if(view_ops.stop) return 0;
     if(view_ops.id) return (uint8_t)(g_ops_pose.valid && g_ops_goal.request_id==view_ops.id &&
         g_ops_nav.ack_id==view_ops.id && (g_ops_nav.state==OPS_NAV_RUNNING || g_ops_nav.state==OPS_NAV_HOLDING));
@@ -1657,9 +1671,62 @@ int16_t competition_arm_poll(uint32_t now) {
     if(arm_fault) return 0;
     if(rack.active) {
         int code=rack_bad(now);
+        if(code==R_STALL || recovery.arm.code==R_STALL) {
+            code=stall_recovery(code,now);
+            if(!code && recovery.arm.code==R_STALL) {
+                /* Maintain the GM service while Task04 holds the chassis at zero. */
+                if(ast==A_ALIGN && aq.action!=PICK_RAW && !align_finished && !recovery.nav.code) {
+                    uint8_t status=visual_y_chassis_hold(&voltage);
+                    if(status>=2U) {arm_finish(0x81020U+status,0);return 0;}
+                    return voltage;
+                }
+                return initialized?gimbal_update(gm.rotor_angle,gm.rotor_speed):0;
+            }
+        }
         if(code) {
             rack_snapshot((uint32_t)code);
             arm_fault=(uint32_t)code;arm_stop();ast=A_IDLE;return 0;
+        }
+    }
+    /* Never advance a transfer or replay a gripper command during recovery. */
+    if(recovery.nav.code || recovery.align_request) {
+        uint8_t clear=initialized && valid && lift_ref.valid &&
+            (fabsf(id6_relative_deg(&lift_ref,lift.pos)-cfg()->clearance_lift_deg)<=2.f ||
+             (ast==A_IDLE && g_mission.arm_stowed && idle_pose &&
+              fabsf(id6_relative_deg(&lift_ref,lift.pos)-idle_lift)<=2.f)) &&
+            fabsf(lift.rpm)<=2.f && !rack_stall.pending && rack.state==R_PARK &&
+            ((ast==A_IDLE && idle_pose &&
+              fabsf(remainderf(gm.rotor_angle*(360.f/8192.f)-idle_angle,360.f))<=CPI_COMP_GM_ARRIVAL_DEG) ||
+             ast==A_ALIGN || ast==A_ROTATE || ast==A_BACK_WORK || ast==A_RAISE ||
+             ast==A_CLEAR || (ast==A_LOWER && !entered));
+        if((ast==A_LOWER && entered) || ast==A_GRIP) {
+            /* A previously posted descent cannot be paused by suppressing new writes. */
+            recovery.safe=0;arm_stop();ast=A_IDLE;idle_pose=0;
+            return 0;
+        }
+        recovery.safe=clear;
+        if(recovery.nav.code && ast==A_ALIGN && aq.action!=PICK_RAW)
+            phase_started=now;
+        return initialized?gimbal_update(gm.rotor_angle,gm.rotor_speed):0;
+    }
+    if(initialized && idle_pose && ast==A_IDLE && valid) {
+        float dz=id6_relative_deg(&lift_ref,lift.pos)-idle_lift;
+        float da=remainderf(gm.rotor_angle*(360.f/8192.f)-idle_angle,360.f);
+        if(fabsf(dz)>2.f || fabsf(da)>CPI_COMP_GM_ARRIVAL_DEG || recovery.arm.code==0x81013U) {
+            if(idle_lift!=cfg()->clearance_lift_deg || fabsf(dz)>10.f || fabsf(da)>8.f ||
+               !arm_retry(0x81013U,now,2000U)) {
+                arm_fault=0x81013;arm_stop();idle_pose=0;return 0;
+            }
+            if(fabsf(dz)>2.f && !recovery.sent && fabsf(lift.rpm)<=2.f) {
+                recovery.sent=1;move_lift(idle_lift,now);
+                if(arm_fault || arm_result.raw_error) {arm_fault=0x81018U;return 0;}
+            }
+            if(fabsf(dz)<=2.f && fabsf(lift.rpm)<=2.f &&
+               fabsf(da)<=CPI_COMP_GM_ARRIVAL_DEG && gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed)) {
+                if(!recovery.good) recovery.good=now;
+                if(now-recovery.good>=200U) retry_done(&recovery.arm,now);
+            } else recovery.good=0;
+            return gimbal_update(gm.rotor_angle,gm.rotor_speed);
         }
     }
     taskENTER_CRITICAL();box=arm_box;taskEXIT_CRITICAL();
@@ -1700,10 +1767,6 @@ int16_t competition_arm_poll(uint32_t now) {
     }
     if(ast==A_IDLE) {
         if(idle_pose && initialized) {
-            if(fabsf(id6_relative_deg(&lift_ref,lift.pos)-idle_lift)>2.0f ||
-               fabsf(remainderf((float)gm.rotor_angle*360.0f/8192.0f-idle_angle,360.0f))>CPI_COMP_GM_ARRIVAL_DEG) {
-                arm_fault=0x81013;arm_stop();idle_pose=0;return 0;
-            }
             return gimbal_update(gm.rotor_angle,gm.rotor_speed);
         }
         return 0;
@@ -1788,6 +1851,9 @@ int16_t competition_arm_poll(uint32_t now) {
         result=rack.state==R_PARK?1:rack_step(now,&gm);
         (void)xTaskResumeAll();
         if(drops!=g_chassis_can_tx_drop_count) result=-0x81035;
+        if((result==-0x81039 || result==-0x81025) && rack.state==R_TRACK &&
+           aq.action==PICK_RAW && !rack.calibrated && raw_retry((uint32_t)-result,now,&gm))
+            return gimbal_update(gm.rotor_angle,gm.rotor_speed);
         if(!result && (ast==A_HOME_RACK || rack.state==R_MOVE)) rack_snapshot(0);
         if(result<0) {arm_finish((uint32_t)-result,0);return 0;}
         if(result>0) {
@@ -1807,9 +1873,16 @@ int16_t competition_arm_poll(uint32_t now) {
     }
     if(ast==A_ALIGN) {
         /* 81023 belongs exclusively to GM hold preparation status 3. */
-        if(now-phase_started>=cfg()->raw_wait_ms) {arm_finish(0x81025,0);return 0;}
+        if(!align_finished && now-phase_started>=cfg()->raw_wait_ms) {
+            recovery.align_request=0x81025U;
+            return gimbal_update(gm.rotor_angle,gm.rotor_speed);
+        }
         if(!align_finished) {
             uint8_t status=visual_y_chassis_hold(&voltage);
+            if(status==3U) {
+                visual_y_align_release();gimbal_goto_angle(COMP_WORK_DEG);
+                recovery.align_request=0x81023U;return 0;
+            }
             if(status>=2U) {arm_finish(0x81020U+status,0);return 0;}
             return voltage;
         }
@@ -1894,7 +1967,12 @@ int16_t competition_arm_poll(uint32_t now) {
         if(aq.action==PICK_RAW) {
             int32_t wait=(int32_t)cfg()->grip_settle_ms;
             if((int32_t)(lift.pos_tick-phase_started)<wait || (int32_t)(lift.vel_tick-phase_started)<wait) return voltage;
-            if(!axis_at_goal(lift.pos-target_axis,&lift,phase_started)) {arm_finish(0x81013,0);return 0;}
+            if(!axis_at_goal(lift.pos-target_axis,&lift,phase_started)) {
+                /* At contact wait for settling only. Never push deeper. */
+                if(fabsf(lift.pos-target_axis)<=10.f && arm_retry(0x81013U,now,500U)) return voltage;
+                arm_finish(0x81013,0);return 0;
+            }
+            if(recovery.arm.code==0x81013U) retry_done(&recovery.arm,now);
         }
         phase(A_RAISE,now);
     }
@@ -1913,6 +1991,7 @@ int16_t competition_arm_poll(uint32_t now) {
 }
 uint8_t competition_format_oled(char rows[8][22]) {
     rack_diag_t diag;
+    if(g_mission.state==M_RUNNING && recovery_oled(rows,HAL_GetTick())) return 1;
     taskENTER_CRITICAL();diag=rack_diag;taskEXIT_CRITICAL();
     if(g_mission.state==M_RUNNING && slot_active() && rack.active && !arm_fault) {
         axis_feedback_t a;

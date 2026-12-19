@@ -65,7 +65,17 @@ static void rack_status_rx(uint16_t v,uint32_t now) {
         rack_flags=v|(rack_flags&(R_STALL_BIT|R_PROTECT_BIT));
         return;
     }
-    if(rack_drive(rack_flags)) return;
+    if(rack_drive(rack_flags)) {
+        /* Keep the ordinary warning latched until Task06 verifies recovery.
+         * Protection and loss of enable must still supersede it immediately. */
+        if(parked && rack_stall.span>=R_PARK_STALL_MS && (rack_flags&13U)==5U) {
+            if(now-rack_status_at>=R_STATUS_MS) return;
+            rack_last_flags=v;rack_status_at=now;
+            if((v&9U)!=1U) rack_flags=v&~R_STALL_BIT;
+            if(v&12U) recovery.good=0;
+        }
+        return;
+    }
     if(parked && (v&(1U|R_STALL_BIT|R_PROTECT_BIT))==(1U|R_STALL_BIT)) {
         if(!rack_stall.pending || now-rack_status_at>=R_STATUS_MS) rack_stall.since=now;
         rack_stall.pending=1;
@@ -215,6 +225,32 @@ static int rack_bad(uint32_t now) {
     raw_reach10=(int)roundf((rack.zero-a.pos)*10.f);
     return 0;
 }
+/* No drive reset or enable command during a match. Only release the local
+ * warning after clean status samples span 100 ms and motion has settled. */
+static int stall_recovery(int code,uint32_t now) {
+    axis_feedback_t a;
+    if(code!=R_STALL || !rack_station_park() || rack_stall.span<R_PARK_STALL_MS ||
+       (rack_flags&13U)!=5U) return code;
+    if(!fresh_axis(&a,1,&now)) return rack_loss(&a,now);
+    if(a.epoch!=rack.epoch) return R_GAP;
+    if((int32_t)(now-rack_status_at)>=R_STATUS_MS) return R_STATUS_LOST;
+    if(!arm_retry(R_STALL,now,2000U)) return R_STALL;
+    taskENTER_CRITICAL();
+    if((rack_flags&13U)!=5U) code=rack_drive(rack_flags);
+    else {
+        code=0;
+        if((rack_last_flags&13U)!=1U || fabsf(a.rpm)>2.f ||
+           (int32_t)(rack_status_at-recovery.arm.since)<=0) recovery.good=0;
+        else if(!recovery.good) recovery.good=rack_status_at;
+        else if(rack_status_at-recovery.good>=100U &&
+                (int32_t)(a.pos_tick-recovery.good)>0 && (int32_t)(a.vel_tick-recovery.good)>0) {
+            rack_flags=rack_last_flags;rack_stall.span=0;
+            retry_done(&recovery.arm,now);
+        }
+    }
+    taskEXIT_CRITICAL();
+    return code;
+}
 /* Every FD position command has two CAN fragments. Do not replay a
  * command on missing driver ACK: the drive may already be moving. */
 static uint8_t rack_position(float goal) {
@@ -295,6 +331,14 @@ static uint8_t stable_cap(const raw_aim_t *v) {
         if(v->dy>dwell.max_y) dwell.max_y=v->dy;
     }
     return v->capture-dwell.first>=RAW_STABLE_MS;
+}
+static uint8_t raw_retry(uint32_t code,uint32_t now,const moto_info_t *gm) {
+    uint32_t before=g_chassis_can_tx_drop_count;
+    rack_stop_track(now,gm);
+    if(before!=g_chassis_can_tx_drop_count || !dwell.following || !arm_retry(code,now,30000U)) return 0;
+    recovery.skip_color=dwell.following;
+    rack_watch(now);raw_stage="WAIT NEXT";
+    return 1;
 }
 static int rack_step(uint32_t now,const moto_info_t *gm) {
     uint16_t flags;
@@ -402,6 +446,12 @@ static int rack_step(uint32_t now,const moto_info_t *gm) {
      * stale link, a tie or a lost OPS hold. Never drive or pick on a gap. */
     uint8_t current=(v.request==aq.id && now-v.capture<=350U &&
                      (!dwell.have_frame || (int32_t)(v.capture-dwell.last)>=0));
+    if(recovery.skip_color) {
+        if(now-recovery.arm.since>=30000U) return -(int)recovery.arm.code;
+        if(!current || !v.valid || v.empty || v.color==recovery.skip_color ||
+           (int32_t)(v.capture-rack.after)<=0) return 0;
+        recovery.skip_color=0;retry_done(&recovery.arm,now);
+    }
     if(rack.calibrated && current && v.empty && dwell.color &&
        (int32_t)(v.capture-dwell.last)>0 && !dwell.in_gap) {
         dwell.in_gap=1;dwell.empty_at=now;dwell.empty_capture=v.capture;
