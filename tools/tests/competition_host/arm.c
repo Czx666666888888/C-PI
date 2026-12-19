@@ -327,6 +327,25 @@ static void gap_tests(void) {
     assert(sample_stop(6200,1,30)==1 && dwell.armed);
     rack_watch(6300);assert(!dwell.armed);
     assert(!sample_stop(6400,1,20) && !sample_stop(6500,1,20));
+    for(unsigned batch=0;batch<2;batch++) {
+        aq.batch=rack.batch=batch;
+        aq.item=0;rack_watch(7000);
+        assert(!sample_stop(7100,1,25) && !sample_stop(7200,1,25));
+        assert(!strcmp(raw_stage,"WAIT CHANGE") && !dwell.armed);
+        assert(!sample_stop(7300,5,25) && dwell.armed);
+        assert(!sample_stop(7400,1,25) && sample_stop(7500,1,25)==1);
+        for(unsigned item=1;item<=2;item++) {
+            aq.item=item;rack_watch(8000);
+            assert(!dwell.armed && !strcmp(raw_stage,"WAIT TARGET"));
+            assert(!sample_stop(7999,1,25) && !dwell.color);
+            assert(!sample_stop(8100,1,25) && !strcmp(raw_stage,"STABLE 100"));
+            assert(!sample_stop(8200,1,36) && dwell.first==8200);
+            assert(!sample_stop(8299,1,26));
+            assert(sample_stop(8300,1,26)==1 && !dwell.armed);
+        }
+    }
+    aq.item=aq.batch=rack.batch=0;
+    puts("PASS both batches: only first pick requires change, target alone on second and third");
     puts("PASS single other colour, 4.5s empty, 99/100 ms target, latch through descent and new request reset");
     raw_aim=(raw_aim_t){0};memset(&dwell,0,sizeof(dwell));
     memset((void *)feedback,0,sizeof(feedback));
@@ -606,11 +625,9 @@ int main(void) {
             need_align=align_finished=align_released=0;step();
             unsigned speeds=rack_speed;
             unsigned positions=rack_moves;
-            see(2,25,9,10);assert(!dwell.armed && ast==A_ALIGN);
-            see(4,35,-20,6);assert(dwell.armed);
+            assert(!dwell.armed && ast==A_ALIGN);
             for(int k=0;k<80;k++) see(2,40+(k%8)*3,30,1);
-            assert(dwell.armed && ast==A_ALIGN && angle==yaw && rack_speed==speeds);
-            see(5,25,9,1);assert(dwell.armed);
+            assert(!dwell.armed && ast==A_ALIGN && angle==yaw && rack_speed==speeds);
             /* Both extremes are near the first frame, but span 11 pixels. */
             see(2,25,9,1);see(2,20,9,4);see(2,31,9,1);assert(ast==A_ALIGN);
             see(2,31,4,4);see(2,31,20,1);assert(ast==A_ALIGN);
@@ -619,7 +636,7 @@ int main(void) {
             see(2,20,14,1);
             reached=1;
             assert(ast==A_LOWER && rack_speed==speeds && rack_moves==positions && angle==yaw);
-            puts("PASS fixed pickup: off-centre witness and target, per-axis 10 px span, no XY commands");
+            puts("PASS fixed pickup: off-centre target alone, per-axis 10 px span, no XY commands");
             for(int k=0;k<260 && arm_result.id!=arm_box.id;k++) step();
             assert(arm_result.id==arm_box.id && rack.state==R_PARK);
             n=0;arm_box.id++;arm_box.action=STOW;arm_box.slot=0;arm_box.item=2;

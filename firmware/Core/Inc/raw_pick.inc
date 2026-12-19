@@ -208,7 +208,8 @@ static uint8_t restore_raw(void) {
 static void rack_watch(uint32_t now) {
     memset(&dwell,0,sizeof(dwell));
     rack.state=R_TRACK;rack.last=rack.after=now;rack.started=0;
-    raw_stage=rack.calibrated?"WAIT CHANGE":"WAIT BLOCK";
+    /* Only item zero can still be looking at the calibration block. */
+    raw_stage=!rack.calibrated?"WAIT BLOCK":aq.item==0U?"WAIT CHANGE":"WAIT TARGET";
 }
 /* One fresh non-target proves a change for this pick. It can never
  * contribute time or coordinates to the target stability window. */
@@ -367,7 +368,7 @@ static int rack_step(uint32_t now,const moto_info_t *gm) {
         if(!fresh) return 0;
         dwell.seq=v.seq;dwell.last=v.capture;dwell.have_frame=1;
         if(v.color!=aq.color) {raw_changed();return 0;}
-        if(!dwell.armed) {raw_stage="WAIT CHANGE";return 0;}
+        if(aq.item==0U && !dwell.armed) {raw_stage="WAIT CHANGE";return 0;}
         if(fabsf(a.rpm)>2.f) {
             dwell.color=0;raw_stage="WAIT POSE";return 0;
         }
