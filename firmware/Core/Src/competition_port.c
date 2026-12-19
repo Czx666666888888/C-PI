@@ -36,6 +36,8 @@ static volatile uint16_t enable_reply,move_reply;
 static volatile uint16_t id5_rejected;
 static volatile uint16_t rack_cfg,rack_ack,rack_home,rack_flags,rack_last_flags;
 static volatile uint32_t rack_status_at;
+static volatile uint16_t rack_fd_reply; /* bit8 seen, bit9 rejected, low byte driver status */
+static volatile uint8_t rack_fd_wait;
 /* Raw OLED snapshot: Task04 publishes, display task only reads. */
 /* The nearest unambiguous cap, regardless of colour, while OPS holds R. */
 typedef struct { uint32_t request,capture; int16_t dx,dy; uint8_t valid,color;uint16_t seq; } raw_aim_t;
@@ -200,6 +202,13 @@ void competition_can_feedback(CAN_HandleTypeDef *can,const CAN_RxHeaderTypeDef *
     if(h->ExtId==0x600U && h->DLC==3U && d[2]==0x6BU) {
         uint16_t v=0x100U|d[1];
         switch(d[0]) {
+        case 0xFD:
+            if(rack_fd_wait) {
+                if(d[1]!=0x02U && d[1]!=0x9FU) rack_fd_reply=v|0x200U;
+                else if(!rack_fd_reply) rack_fd_reply=v;
+                return;
+            }
+            break;
         case 0x4C: rack_cfg=v;return;
         case 0x9A: rack_ack=v;return;
         case 0x3B: /* Retain busy and failure even across two ISR arrivals. */
@@ -1403,6 +1412,7 @@ static uint8_t stop_lift(void) {
     (void)xTaskResumeAll();
     return ok;
 }
+static void arm_stop(void);
 #include "raw_pick.inc"
 static void arm_stop(void) {
     rack_abort();
@@ -1421,7 +1431,7 @@ static void arm_finish(uint32_t error,uint8_t raised) {
         idle_lift=raised?ap->carry_lift_deg:ap->contact_lift_deg;
         idle_angle=(aq.action==PICK_RAW || ast==A_RESTORE_RAW)?rack.yaw:COMP_WORK_DEG;
     }
-    if(error && rack.active && error>=0x81030U && error<=R_UNSTABLE) rack_snapshot(error);
+    if(error && rack.active && error>=0x81030U && error<=R_NOT_REACHED) rack_snapshot(error);
     if(error) arm_stop();
     taskENTER_CRITICAL();arm_result=r;taskEXIT_CRITICAL();ast=A_IDLE;
 }
@@ -1474,6 +1484,7 @@ void competition_arm_init(void) {
     lift_ref.valid=0U;
     poll_rpm=id5_written=0;last_poll=HAL_GetTick()-10U;
     ast=A_IDLE;aq.id=0;task06_tick=HAL_GetTick();arm_ready=0;initialized=idle_pose=0;arm_fault=0;
+    rack_fd_wait=0;rack_fd_reply=0;
     memset((void *)&rack_diag,0,sizeof(rack_diag));
     memset(&rack,0,sizeof(rack));raw_stage=NULL;raw_reach10=0;
     visual_y_align_init();
@@ -1547,9 +1558,8 @@ int16_t competition_arm_poll(uint32_t now) {
             phase(A_PREP_RAW,now);
             move_lift(cfg()->clearance_lift_deg,now);
             if(ast==A_IDLE) return 0;
-            vTaskSuspendAll();
-            rack_position(rack.zero-RACK_OBSERVE_DEG,now);
-            (void)xTaskResumeAll();
+            /* Count from the end of the ID5 write. Keep polling safety and GM. */
+            rack.prep_at=HAL_GetTick();rack.pending=1;
         } else if(aq.action==PICK_RAW) {
             if(!rack.active || rack.state!=R_PARK || rack.batch!=aq.batch ||
                rack.calibrated!=(aq.item!=0U) ||
@@ -1635,11 +1645,19 @@ int16_t competition_arm_poll(uint32_t now) {
        (aq.action==PICK_RAW && (ast==A_ALIGN || ast==A_RACK_RETURN))) {
         int result;
         uint32_t drops=g_chassis_can_tx_drop_count;
+        if(ast==A_PREP_RAW && rack.pending) {
+            if(HAL_GetTick()-rack.prep_at>=R_TX_GAP_MS) {
+                rack.pending=0;
+                if(!rack_position(rack.zero-RACK_OBSERVE_DEG)) return 0;
+                rack_snapshot(0);
+            }
+            return gimbal_update(gm.rotor_angle,gm.rotor_speed);
+        }
         vTaskSuspendAll();
         result=rack.state==R_PARK?1:rack_step(now,&gm);
         (void)xTaskResumeAll();
         if(drops!=g_chassis_can_tx_drop_count) result=-0x81035;
-        if(ast==A_HOME_RACK && !result) rack_snapshot(0);
+        if(!result && (ast==A_HOME_RACK || rack.state==R_MOVE)) rack_snapshot(0);
         if(result<0) {arm_finish((uint32_t)-result,0);return 0;}
         if(result>0) {
             if(ast==A_HOME_RACK) {home_view.stage=0;arm_finish(0,0);}
@@ -1713,9 +1731,8 @@ int16_t competition_arm_poll(uint32_t now) {
         if(restore_raw()) {
             /* Rotate at the observation extension before restoring the saved reach. */
             phase(A_RESTORE_RAW,now);
-            vTaskSuspendAll();
-            rack_position(rack.locked,now);
-            (void)xTaskResumeAll();
+            if(!rack_position(rack.locked)) return 0;
+            rack_snapshot(0);
         } else arm_finish(0,1);
     }
     else if(ast==A_ROTATE && (aq.action==PICK_RAW ?
@@ -1751,9 +1768,8 @@ int16_t competition_arm_poll(uint32_t now) {
     else if(ast==A_RAISE && settled(lift_reached(now),now)) {
         if(aq.action==PICK_RAW) {
             phase(A_RACK_RETURN,now);
-            vTaskSuspendAll();
-            rack_position(rack.zero-RACK_OBSERVE_DEG,now);
-            (void)xTaskResumeAll();
+            if(!rack_position(rack.zero-RACK_OBSERVE_DEG)) return 0;
+            rack_snapshot(0);
         } else if(car_action()) phase(A_BACK_WORK,now);
         else arm_finish(0,1);
     }
@@ -1766,7 +1782,8 @@ uint8_t competition_format_oled(char rows[8][22]) {
     rack_diag_t diag;
     taskENTER_CRITICAL();diag=rack_diag;taskEXIT_CRITICAL();
     if((diag.code && g_mission.state==M_FAILED && g_mission.raw_error==diag.code) ||
-       (diag.state && !diag.code && ast==A_HOME_RACK && g_mission.state==M_RUNNING)) {
+       (diag.state && !diag.code && g_mission.state==M_RUNNING &&
+        (ast==A_HOME_RACK || (diag.state==R_MOVE && rack.state==R_MOVE)))) {
         rack_display(rows,&diag);return 1;
     }
     uint8_t failed_ring=(uint8_t)(g_mission.state==M_FAILED && numbered_ring(&g_mission.request) &&

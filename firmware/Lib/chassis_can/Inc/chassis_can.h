@@ -24,13 +24,13 @@ typedef struct
 
 extern chassis_motor_info_t g_chassis_motors[CHASSIS_CAN_MOTOR_NUM];
 extern uint32_t g_chassis_can_tx_drop_count;
-/* Task06 owns ID5. Counts are per CAN frame, not drive acknowledgements. */
+/* Task06 owns the lift and rack. Counts are per CAN frame, not drive acknowledgements. */
 typedef struct {
     uint32_t ok, arbitration, error, unknown, timeout;
     uint32_t last_failed_id;
     uint8_t last_failed_cmd;
 } id5_tx_stats_t;
-extern volatile id5_tx_stats_t g_id5_tx;
+extern volatile id5_tx_stats_t g_id5_tx, g_id6_tx;
 extern volatile uint32_t g_id5_service_tick;
 extern volatile uint32_t g_can_rx1_count;      /* FIFO1 收到的总帧数(诊断) */
 extern volatile uint16_t g_can_rx1_hi_stdid;   /* FIFO1 里见到的最大标准帧 ID(诊断) */

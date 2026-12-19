@@ -40,7 +40,8 @@ int HAL_CAN_AddTxMessage(CAN_HandleTypeDef *h,CAN_TxHeaderTypeDef *r,uint8_t *b,
  (void)h;assert(host_primask && !r->TransmitGlobalTime);
  *m=host_box;
  if(r->IDE==CAN_ID_EXT && (b[0]==0xFD || b[0]==0xF3 || b[0]==0xFE)) {
-   unsigned part=r->ExtId-0x500U, result=3U;
+   unsigned part=r->ExtId&255U, result=3U;
+   assert((r->ExtId>>8)==5 || ((r->ExtId>>8)==6 && b[0]==0xFD));
    assert(part<2 && (b[0]!=0xFD || r->DLC==8));
    id5_count[part]++;
    if(part==fault_fragment) {
@@ -98,7 +99,18 @@ int main(int argc,char **argv) {
      }
    }
    assert(g_id5_tx.ok==12 && g_id5_tx.arbitration==6 && !g_chassis_can_tx_drop_count);
+   move[0]=6;
+   for(fault_fragment=0;fault_fragment<2;fault_fragment++) {
+     id5_count[0]=id5_count[1]=0;losses=1;
+     can_SendCmd(move,sizeof move);
+     assert(id5_count[fault_fragment]==2 && id5_count[1-fault_fragment]==1);
+   }
+   assert(g_id6_tx.ok==4 && g_id6_tx.arbitration==2 && g_id5_tx.ok==12);
    fault_fragment=1;tx_error=1;id5_count[0]=id5_count[1]=0;
+   can_SendCmd(move,sizeof move);
+   assert(id5_count[0]==1 && id5_count[1]==1 && g_id6_tx.last_failed_id==0x601);
+   assert(g_id6_tx.error==1 && g_id5_tx.error==0 && g_chassis_can_tx_drop_count==1);
+   move[0]=5;id5_count[0]=id5_count[1]=0;
    can_SendCmd(move,sizeof move);
    assert(id5_count[0]==1 && id5_count[1]==1 && g_id5_tx.error==1 && g_id5_tx.last_failed_id==0x501);
    fault_fragment=0;tx_error=0;unknown=1;
@@ -112,7 +124,7 @@ int main(int argc,char **argv) {
    assert(aborted==1 && g_id5_tx.timeout==1 && g_id5_tx.last_failed_cmd==0xfe);
    stuck=0;age=2;
    can_SendCmd(move,sizeof move);
-   assert(id5_count[1]==1 && g_id5_tx.timeout==2 && g_chassis_can_tx_drop_count==5);
+   assert(id5_count[1]==1 && g_id5_tx.timeout==2 && g_chassis_can_tx_drop_count==6);
  } else if(!strcmp(mode,"shared")) {
    unsigned i;
    for(i=0;i<3;i++) {

@@ -18,7 +18,7 @@
 chassis_motor_info_t g_chassis_motors[CHASSIS_CAN_MOTOR_NUM] = {0};
 
 uint32_t g_chassis_can_tx_drop_count = 0U;
-volatile id5_tx_stats_t g_id5_tx;
+volatile id5_tx_stats_t g_id5_tx, g_id6_tx;
 volatile uint32_t g_id5_service_tick;
 #ifndef READ_CAN_TX_STATUS
 #define READ_CAN_TX_STATUS(h) ((h)->Instance->TSR)
@@ -148,10 +148,10 @@ void chassis_can_send_currents(int16_t current1, int16_t current2, int16_t curre
 #define CPI_ID5_CHECKED_TX (CPI_COMPETITION_ENABLE || CPI_ID5_POSITION_TEST)
 #endif
 #if CPI_ID5_CHECKED_TX
-/* Task06 serializes a whole ID5 write with the scheduler suspended (or
+/* Task06 serializes a checked axis write with the scheduler suspended (or
  * exclusive axis test). CAN RX and the HAL timebase remain enabled.
  * Both fragments share one budget. Never replay a completed fragment. */
-static bool id5_send_frame(CAN_TxHeaderTypeDef *h, uint8_t data[8], uint32_t start)
+static bool axis_send_frame(CAN_TxHeaderTypeDef *h, uint8_t data[8], uint32_t start, volatile id5_tx_stats_t *stats)
 {
     uint32_t box,tsr,status;
     unsigned attempts=0;
@@ -167,19 +167,19 @@ static bool id5_send_frame(CAN_TxHeaderTypeDef *h, uint8_t data[8], uint32_t sta
                 __disable_irq();
                 (void)HAL_CAN_AbortTxRequest(&hcan1,box);
                 __set_PRIMASK(mask);
-                ++g_id5_tx.timeout;
+                ++stats->timeout;
                 return false;
             }
         }
         status=tsr >> (box==1U?0U:box==2U?8U:16U);
-        if (!(status & CAN_TSR_RQCP0)) { ++g_id5_tx.unknown; return false; }
-        if (status & CAN_TSR_TXOK0) { ++g_id5_tx.ok; return true; }
-        if (status & CAN_TSR_TERR0) { ++g_id5_tx.error; return false; }
-        if (!(status & CAN_TSR_ALST0)) { ++g_id5_tx.unknown; return false; }
-        ++g_id5_tx.arbitration;
+        if (!(status & CAN_TSR_RQCP0)) { ++stats->unknown; return false; }
+        if (status & CAN_TSR_TXOK0) { ++stats->ok; return true; }
+        if (status & CAN_TSR_TERR0) { ++stats->error; return false; }
+        if (!(status & CAN_TSR_ALST0)) { ++stats->unknown; return false; }
+        ++stats->arbitration;
         if (attempts>=6U) return false;
     }
-    ++g_id5_tx.timeout;
+    ++stats->timeout;
     return false;
 }
 #endif
@@ -197,8 +197,10 @@ void can_SendCmd(__IO uint8_t *cmd, uint8_t len)
 
     if (!cmd || len<3U) return;
 #if CPI_ID5_CHECKED_TX
-    const bool checked=cmd[0]==5U && (cmd[1]==0xF3U || cmd[1]==0xFDU || cmd[1]==0xFEU);
-    const uint32_t start=cmd[0]==5U?HAL_GetTick():0U;
+    const bool checked=(cmd[0]==5U && (cmd[1]==0xF3U || cmd[1]==0xFDU || cmd[1]==0xFEU)) ||
+                       (cmd[0]==6U && cmd[1]==0xFDU);
+    volatile id5_tx_stats_t *stats=cmd[0]==6U?&g_id6_tx:&g_id5_tx;
+    const uint32_t start=(checked || cmd[0]==5U)?HAL_GetTick():0U;
     if (cmd[0]==5U) g_id5_service_tick=start;
 #endif
 	j = (uint8_t)(len - 2U);
@@ -232,9 +234,9 @@ void can_SendCmd(__IO uint8_t *cmd, uint8_t len)
 
 #if CPI_ID5_CHECKED_TX
         if (checked) {
-            if (!id5_send_frame(&tx_header,tx_data,start)) {
-                g_id5_tx.last_failed_id=tx_header.ExtId;
-                g_id5_tx.last_failed_cmd=cmd[1];
+            if (!axis_send_frame(&tx_header,tx_data,start,stats)) {
+                stats->last_failed_id=tx_header.ExtId;
+                stats->last_failed_cmd=cmd[1];
                 ++g_chassis_can_tx_drop_count;
                 return;
             }

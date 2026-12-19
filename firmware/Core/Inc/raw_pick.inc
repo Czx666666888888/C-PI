@@ -14,12 +14,19 @@ static struct {
     uint32_t stable_at,pos_at,vel_at,stable_epoch;
     float anchor;
     uint8_t samples;
+    uint32_t prep_at;
+    float origin;
+    uint8_t pending,tx,moved;
 } rack;
 
 enum {
     R_REPLY=0x81040, R_POS_LOST, R_VEL_LOST, R_GAP, R_STALL, R_DISABLED,
-    R_PARK_DRIFT, R_LOCK_DRIFT, R_STATUS_LOST, R_UNSTABLE
+    R_PARK_DRIFT, R_LOCK_DRIFT, R_STATUS_LOST, R_UNSTABLE,
+    R_TX_FAIL=0x81050, R_NO_ACK, R_REJECTED, R_NO_START, R_NOT_REACHED
 };
+#define R_TX_GAP_MS 10U
+#define R_ACK_MS 300U
+#define R_START_MS 500U
 #define R_ZERO_MS 100U
 #define R_ZERO_SPAN 0.5f
 #define R_STATUS_MS 300U
@@ -34,8 +41,9 @@ static int rack_drive(uint16_t flags) {
 typedef struct {
     uint32_t code,pos_age,vel_age,ms;
     int pos10,rpm10,err10;
-    uint16_t flags;
-    uint8_t state,samples,clear,en;
+    uint16_t flags,reply;
+    int goal10;
+    uint8_t state,samples,clear,en,tx,moved;
 } rack_diag_t;
 static volatile rack_diag_t rack_diag;
 static void rack_snapshot(uint32_t code) {
@@ -43,6 +51,7 @@ static void rack_snapshot(uint32_t code) {
     axis_feedback_t a;
     uint32_t now;
     taskENTER_CRITICAL();
+    v.reply=rack_fd_reply;
     a=feedback[1];v.flags=rack_flags?rack_flags:rack_last_flags;
     now=HAL_GetTick();
     taskEXIT_CRITICAL();
@@ -51,6 +60,8 @@ static void rack_snapshot(uint32_t code) {
     v.pos_age=a.pos_seen?now-a.pos_tick:9999U;
     v.vel_age=a.vel_seen?now-a.vel_tick:9999U;
     v.ms=rack.samples>1U?rack.pos_at-rack.stable_at:0;
+    v.tx=rack.tx;v.moved=rack.moved;
+    v.goal10=(int)roundf(rack.goal*10.f);
     v.pos10=(int)roundf(a.pos*10.f);v.rpm10=(int)roundf(a.rpm*10.f);
     v.err10=(int)roundf((a.pos-(rack.state==R_LOCK?rack.locked:
                          rack.state>=R_MOVE?rack.goal:rack.anchor))*10.f);
@@ -61,6 +72,24 @@ static void rack_display(char rows[8][22],const rack_diag_t *v) {
         "CHECK","ZERO","MOVE","TRACK","LOCK","PARK"};
     static const char *const causes[]={"CAN REPLY","POS TIMEOUT","VEL TIMEOUT","CAN GAP",
         "STALL","DISABLED","PARK DRIFT","LOCK DRIFT","NO STATUS","UNSTABLE"};
+    if(v->state==R_MOVE) {
+        static const char *const errors[]={"TX FAILED","NO ACK","FD REJECT","NO START","NOT AT GOAL"};
+        const char *why=v->code>=R_TX_FAIL && v->code<=R_NOT_REACHED?errors[v->code-R_TX_FAIL]:
+            v->code>=R_REPLY && v->code<=R_UNSTABLE?causes[v->code-R_REPLY]:
+            v->code?"CHECK RAW":!v->reply?"WAIT ACK":v->moved?"MOVING":"WAIT START";
+        snprintf(rows[0],22,"ID6 MOVE %s",v->code?"FAULT":"RUN");
+        if(v->code) snprintf(rows[1],22,"ERR:8 RAW:%08lX",(unsigned long)v->code);
+        else snprintf(rows[1],22,"ABS ANGLE x0.1 DEG");
+        snprintf(rows[2],22,"WHY:%s",why);
+        if(v->reply) snprintf(rows[3],22,"TX:%u/2 ACK:%02X",(unsigned)v->tx,(unsigned)(v->reply&255U));
+        else snprintf(rows[3],22,"TX:%u/2 ACK:--",(unsigned)v->tx);
+        snprintf(rows[4],22,"GOALx10:%d",v->goal10);
+        snprintf(rows[5],22,"POSx10:%d",v->pos10);
+        snprintf(rows[6],22,"RPMx10:%d D:%d",v->rpm10,v->err10);
+        snprintf(rows[7],22,"START:%u P:%lu V:%lu",(unsigned)v->moved,
+            (unsigned long)(v->pos_age>999?999:v->pos_age),(unsigned long)(v->vel_age>999?999:v->vel_age));
+        return;
+    }
     snprintf(rows[0],22,"ID6 %s %s",stages[v->state],v->code?"FAULT":"INIT");
     if(v->code) snprintf(rows[1],22,"ERR:8 RAW:%08lX",(unsigned long)v->code);
     else snprintf(rows[1],22,"HOME - DRIVE OFF");
@@ -78,7 +107,7 @@ static void rack_abort(void) {
     if(!rack.active) return;
     if(rack.state==R_HOME) X_V2_Origin_Interrupt(6U);
     X_V2_Stop_Now(6U,false);
-    rack.active=0;
+    rack.active=0;rack_fd_wait=0;rack.pending=0;
     raw_stage="STOP";
 }
 static void rack_begin(uint32_t now) {
@@ -107,6 +136,7 @@ static void rack_query(uint32_t now) {
 static int rack_bad(uint32_t now) {
     axis_feedback_t a;
     int fault;
+    if(rack.state==R_MOVE && (rack_fd_reply&0x200U)) return R_REJECTED;
     if(feedback[1].errors!=rack.errors) return R_REPLY;
     if(rack.state<R_MOVE) return 0;
     fault=rack_drive(rack_flags);
@@ -119,12 +149,28 @@ static int rack_bad(uint32_t now) {
     if(rack.state==R_PARK && fabsf(a.pos-rack.goal)>3.f) return R_PARK_DRIFT;
     return 0;
 }
-static void rack_position(float goal,uint32_t now) {
-    rack.goal=goal;
-    rack.since=now;rack.state=R_MOVE;
+/* Every FD position command has two CAN fragments. Do not replay a
+ * command on missing driver ACK: the drive may already be moving. */
+static uint8_t rack_position(float goal) {
+    uint32_t before=g_id6_tx.ok;
+    rack.goal=goal;rack.state=R_MOVE;rack.moved=0;
     raw_stage=ast==A_RESTORE_RAW?"RESTORE":"OBSERVE";
+    vTaskSuspendAll();
+    taskENTER_CRITICAL();
+    rack.origin=feedback[1].pos;rack.since=HAL_GetTick();
+    rack_fd_reply=0;rack_fd_wait=1;
+    taskEXIT_CRITICAL();
     X_V2_Traj_Pos_Control(6U,rack.goal<=0.f?0U:1U,RACK_ACC,RACK_ACC,
                          30.f,fabsf(rack.goal),1U,false);
+    rack.tx=(uint8_t)(g_id6_tx.ok-before);
+    if(rack.tx!=2U) {
+        rack_fd_wait=0;
+        rack_snapshot(R_TX_FAIL);
+        arm_fault=R_TX_FAIL;
+    }
+    (void)xTaskResumeAll();
+    if(rack.tx!=2U) {arm_stop();ast=A_IDLE;return 0;}
+    return 1;
 }
 static void rack_stop_track(uint32_t now,const moto_info_t *gm) {
     if(rack.running) X_V2_Stop_Now(6U,false);
@@ -171,7 +217,7 @@ static int rack_step(uint32_t now,const moto_info_t *gm) {
     axis_feedback_t a;
     raw_aim_t v;
     float dt,rate,actual;
-    if(rack.state!=R_TRACK && now-rack.since>=RACK_TIMEOUT) return -0x81031;
+    if(rack.state!=R_TRACK && rack.state!=R_MOVE && now-rack.since>=RACK_TIMEOUT) return -0x81031;
     switch(rack.state) {
     case R_MODE:
         X_V2_Modify_Ctrl_Mode(6U,false,true);
@@ -248,11 +294,21 @@ static int rack_step(uint32_t now,const moto_info_t *gm) {
         /* Initialisation only establishes zero. Stay retracted through QR. */
         rack.goal=a.pos;rack.state=R_PARK;raw_stage="ZERO";return 1;
     }
-    case R_MOVE:
+    case R_MOVE: {
+        uint8_t updated;
+        uint16_t reply=rack_fd_reply;
+        if(reply&0x200U) return -R_REJECTED;
         if(!fresh_axis(&a,1,&now)) return -rack_loss(&a,now);
-        if((int32_t)(a.pos_tick-rack.since)<=0 || (int32_t)(a.vel_tick-rack.since)<=0 ||
-           fabsf(a.pos-rack.goal)>1.f || fabsf(a.rpm)>2.f) return 0;
-        rack.state=R_PARK;raw_stage="PARK";return 1;
+        updated=(uint8_t)((int32_t)(a.pos_tick-rack.since)>0 && (int32_t)(a.vel_tick-rack.since)>0);
+        if(updated && fabsf(a.pos-rack.origin)>=0.5f) rack.moved=1;
+        if(!reply) return now-rack.since>=R_ACK_MS?-R_NO_ACK:0;
+        if(updated && fabsf(a.pos-rack.goal)<=1.f && fabsf(a.rpm)<=2.f) {
+            rack_fd_wait=0;rack.state=R_PARK;raw_stage="PARK";return 1;
+        }
+        if(!rack.moved && fabsf(rack.goal-rack.origin)>1.f && now-rack.since>=R_START_MS)
+            return -R_NO_START;
+        return now-rack.since>=RACK_TIMEOUT?-R_NOT_REACHED:0;
+    }
     case R_TRACK: break;
     default:return -0x81037;
     }

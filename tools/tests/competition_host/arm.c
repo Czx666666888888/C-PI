@@ -23,6 +23,8 @@ enum { CAN1=1, CAN_ID_EXT=4, CAN_RTR_DATA=0 };
 #define xTaskResumeAll() 0
 static unsigned stops,closes,opens,enables,rack_stops,rack_moves,rack_speed;
 static unsigned clears,reenables;
+static struct {uint32_t ok;} g_id6_tx;
+static unsigned fd_parts=2;
 static float rack_pos=12.0f;
 #define X_V2_Modify_Ctrl_Mode(addr,save,mode) assert((addr)==6 && !(save) && (mode))
 #define X_V2_Modify_FOC_mA(addr,save,ma) assert((addr)==6 && !(save) && (ma)==6000)
@@ -56,7 +58,7 @@ static void move_fake(unsigned addr,unsigned dir,float deg) {
 }
 #define X_V2_Traj_Pos_Control(addr,dir,acc,dec,rpm,deg,ref,sync) do { if((addr)==6U) { \
     assert((ref)==1U && (acc)==300U && (rpm)==30.f && !(dir)); \
-    rack_pos=-(deg);rack_moves++; } else { assert((rpm)==CPI_ID5_TEST_RPM); move_fake(addr,dir,deg); } } while(0)
+    g_id6_tx.ok+=fd_parts;rack_pos=-(deg);rack_moves++; } else { assert((rpm)==CPI_ID5_TEST_RPM); move_fake(addr,dir,deg); } } while(0)
 #define visual_y_align_init()
 #define visual_y_align_release()
 #define visual_y_chassis_hold(v) (*(v)=42,1)
@@ -116,6 +118,12 @@ static void step(void) {
             uint8_t d[8]={0x3a,1,0x6b};
             competition_can_feedback(&bus,&h,d);
         }
+    }
+    if(rack_fd_wait && !rack_fd_reply) {
+        CAN_HandleTypeDef bus={CAN1};
+        CAN_RxHeaderTypeDef h={CAN_ID_EXT,CAN_RTR_DATA,0x600U,3};
+        uint8_t d[8]={0xfd,2,0x6b};
+        competition_can_feedback(&bus,&h,d);
     }
     arm_state_t previous=ast;
     int v=competition_arm_poll(task04_tick);
@@ -231,6 +239,43 @@ static void polling_test(void) {
     memset((void*)feedback,0,sizeof(feedback));reads=0;
     puts("PASS ID5 alternating polls, no burst, ISR tick race, RPM loss at 100ms");
 }
+static void fd_tests(void) {
+    CAN_HandleTypeDef bus={CAN1};
+    CAN_RxHeaderTypeDef h={CAN_ID_EXT,CAN_RTR_DATA,0x600U,3};
+    uint8_t d[8]={0xfd,2,0x6b};
+    moto_info_t gm={0};
+    char rows[8][22];
+    test_clock=100;competition_arm_init();rack.active=1;
+    feedback[1]=(axis_feedback_t){.pos_seen=1,.vel_seen=1};
+    competition_can_feedback(&bus,&h,d);
+    assert(rack_position(-116.5f) && !rack_fd_reply && rack.tx==2);
+    d[2]=0;competition_can_feedback(&bus,&h,d);assert(!rack_fd_reply);
+    d[2]=0x6b;h.ExtId=0x500;competition_can_feedback(&bus,&h,d);assert(!rack_fd_reply);
+    h.ExtId=0x600;
+    test_clock=400;feedback[1].vel_tick=feedback[1].pos_tick=test_clock;
+    assert(rack_step(test_clock,&gm)==-R_NO_ACK);
+    assert(rack_position(-116.5f));d[1]=0;competition_can_feedback(&bus,&h,d);
+    d[1]=2;competition_can_feedback(&bus,&h,d);
+    assert(rack_bad(test_clock)==R_REJECTED);
+    assert(rack_position(-116.5f));competition_can_feedback(&bus,&h,d);
+    test_clock=900;feedback[1].vel_tick=feedback[1].pos_tick=test_clock;
+    assert(rack_step(test_clock,&gm)==-R_NO_START);
+    rack_snapshot(R_NO_START);
+    g_mission.state=M_FAILED;g_mission.raw_error=R_NO_START;
+    assert(competition_format_oled(rows) && strstr(rows[1],"00081053") && strstr(rows[3],"TX:2/2 ACK:02"));
+    assert(strstr(rows[4],"-1165") && strstr(rows[5],"POSx10:0"));
+    assert(rack_position(-116.5f));d[1]=0x9f;competition_can_feedback(&bus,&h,d);
+    test_clock+=8000;feedback[1].vel_tick=feedback[1].pos_tick=test_clock;
+    feedback[1].pos=-32.f;assert(rack_step(test_clock,&gm)==-R_NOT_REACHED);
+    assert(rack_position(-32.f));competition_can_feedback(&bus,&h,d);
+    test_clock+=20;feedback[1].vel_tick=feedback[1].pos_tick=test_clock;
+    assert(rack_step(test_clock,&gm)==1 && !rack_fd_wait);
+    fd_parts=1;assert(!rack_position(-116.5f) && arm_fault==R_TX_FAIL && !rack.active);
+    assert(rack_diag.tx==1 && rack_diag.code==R_TX_FAIL && !rack_fd_wait);
+    fd_parts=2;rack_pos=12.f;rack_moves=rack_stops=0;
+    memset((void *)feedback,0,sizeof(feedback));
+    puts("PASS ID6 partial TX, absent/rejected ACK, no start, stalled travel, same goal, OLED");
+}
 static void rack_fault_tests(void) {
     moto_info_t gm={0};
     unsigned before=rack_stops;
@@ -280,6 +325,7 @@ static void rack_fault_tests(void) {
     puts("PASS ID6 home timeout, home failure, stale speed and abort");
 }
 int main(void) {
+    fd_tests();
     rack_fault_tests();
     startup_oled_test();
     settings=g_competition_config;polling_test();
@@ -361,7 +407,11 @@ int main(void) {
     assert(fabsf(raw_lift-lift_ref.zero)<.01f);
     puts("PASS ID5 remains at HOME zero without motion or grip commands for 32s");
     arm_box.id++;arm_box.kind=MC_NAV;arm_box.action=ARM_VIEW;arm_box.phase=P_RAW;arm_box.slot=CP_R;
-    step();assert(ast==A_PREP_RAW && lift_moves==1 && rack_moves==1 && !need_align);
+    step();assert(ast==A_PREP_RAW && lift_moves==1 && !rack_moves && rack.pending);
+    test_clock=task04_tick+9;competition_arm_poll(test_clock);
+    assert(!rack_moves && !arm_result.raw_error);
+    test_clock=task04_tick+10;competition_arm_poll(test_clock);
+    assert(rack_moves==1 && !rack.pending && !need_align && rack_fd_wait && !rack_fd_reply);
     assert(rack_pos==-104.5f && !rack.calibrated);
     for(int i=0;i<40 && arm_result.id!=arm_box.id;i++) step();
     assert(ast==A_IDLE && arm_result.id==arm_box.id && rack.state==R_PARK);
