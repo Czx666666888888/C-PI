@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>六色物块调试 · C-PI</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b111a;color:#e5eef7;font:14px "Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1520px,96%);margin:20px auto}header,.bar,.actions,.label{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.bar{justify-content:space-between}h1{font-size:22px;margin:0;letter-spacing:1px}h2{font-weight:600;font-size:15px;margin:0}
+small,.muted,footer{font-size:13px;color:#9aafc6}button,input{font:inherit;color:inherit}button{background:#1a2739;border:1px solid #32445c;padding:8px 14px;border-radius:8px;cursor:pointer}
+button:hover,button:focus-visible{border-color:#71e0cb}button:disabled{opacity:.55;cursor:default}
+#status{color:#68dcc1}#status.bad{color:#ffbc78}.primary{background:#73e0c3;color:#08261e;font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) minmax(310px,.84fr);gap:14px;margin:14px 0}
+article{border:1px solid #283648;border-radius:12px;background:#111b28;overflow:hidden;min-width:0}
+.bar,.pad{padding:14px 16px}.bar{min-height:49px}.bar button{font-size:12px;padding:5px 9px}
+canvas{display:block;width:100%;height:auto;aspect-ratio:4/3;background:#060a10;cursor:crosshair}
+#tabs{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-top:20px}
+#tabs button{display:flex;align-items:center;gap:9px;min-width:0;padding:12px;background:#131e2c}
+#tabs button[aria-pressed=true]{border-color:var(--ink);box-shadow:inset 0 -2px var(--ink);background:#1c2b3e}
+.dot{display:inline-block;width:13px;height:13px;vertical-align:middle;background:var(--ink);border:1px solid #ffffff60;border-radius:50%}
+.count{margin-left:auto;font:14px Consolas,monospace;color:#d4e2ee}
+.read{font:14px Consolas,monospace;color:#b7e7e1}.probe{padding:13px 15px;line-height:1.9}
+#sample{width:23px;height:23px;display:inline-block;vertical-align:middle;border-radius:6px;margin-right:6px;border:1px solid #ffffff40}
+#bands{display:flex;gap:5px}#bands button[aria-pressed=true]{color:#69e6cb;background:#163934}
+#sliders{padding:0 16px}.channel{padding:10px 0 16px;border-bottom:1px solid #283648}
+.label{gap:6px}.label strong{flex:1;font-size:14px}.label input{width:58px;border-radius:6px;padding:6px 3px;background:#09131f;text-align:center;border:1px solid #3a4c60}
+.track{height:8px;margin:20px 9px 6px;position:relative;border-radius:6px;background:#3b4958}
+.track i{position:absolute;inset:0;border-radius:5px}
+input[type=range]{position:absolute;width:calc(100% + 18px);left:-9px;top:-7px;height:22px;background:none;margin:0;appearance:none;pointer-events:none}
+input[type=range]::-webkit-slider-thumb{appearance:none;pointer-events:auto;width:17px;height:17px;cursor:ew-resize;background:#ecf7ff;border:2px solid #203346;border-radius:50%;box-shadow:0 0 0 1px #b8c9d5}
+input[type=range]::-moz-range-thumb{pointer-events:auto;cursor:ew-resize}
+.track input:focus{z-index:2}table{width:100%;border-collapse:collapse;text-align:right}th,td{padding:10px 18px;border-top:1px solid #253449}
+th{font-size:12px;color:#9db0c8;font-weight:400}td:first-child,th:first-child{text-align:left}td .dot{margin-right:9px}
+footer{line-height:1.9;margin:14px 0}#notes{color:#fbd294}#result{overflow:auto}
+@media(max-width:1100px){.grid{grid-template-columns:1fr 1fr}#controls{grid-column:span 2}#sliders{display:grid;grid-template-columns:repeat(3,1fr);gap:22px}}
+@media(max-width:740px){#tabs{grid-template-columns:repeat(3,1fr)}.grid,#sliders{display:block}article{margin-bottom:12px}.actions{gap:6px}button{padding:8px}th,td{padding:9px}}
+</style>
+<main>
+<header><div class="label"><h1>六色物块调试</h1>　<span id="status">正在连接</span></div>
+<div class="actions"><button id="freeze" disabled>暂停画面</button><button id="reset">恢复全部</button><button id="export" class="primary">导出 HSV</button></div></header>
+<nav id="tabs" aria-label="选择调试颜色"></nav>
+<section class="grid">
+<article><div class="bar"><h2>全部物块</h2><small id="fps"></small></div>
+<canvas id="image" width="640" height="480"></canvas>
+<div class="probe"><span id="sample"></span><span id="point" class="read">等待取样</span><br><small>点击原图或掩膜取样，黄色十字标记夹爪中心</small></div></article>
+<article><div class="bar"><h2 id="maskName">黑色掩膜</h2><span class="read" id="coverage"></span></div>
+<canvas id="mask" width="640" height="480"></canvas>
+<div class="probe" id="tip">白色区域通过所选颜色的阈值和去噪处理。<br><small>轮廓、面积和形状检查通过后才会出现检测框。</small></div></article>
+<article id="controls"><div class="bar"><h2 id="title">HSV</h2><div id="bands"></div></div><div id="sliders"></div>
+<div class="bar"><small>左端下限，右端上限</small><button id="one">恢复当前颜色</button></div></article>
+</section>
+<article id="result"><div class="bar"><h2>检测坐标　<span id="total" class="read"></span></h2><small>单位 px　·　相对夹爪 (290, 260)　·　右为 +DX，上为 +DY</small></div>
+<table><thead><tr><th>颜色</th><th>中心 X</th><th>中心 Y</th><th>DX</th><th>DY</th><th>宽 × 高</th></tr></thead><tbody id="rows"></tbody></table></article>
+<footer>树莓派相机　/　本机预览　·　调整仅保留在当前页面，不下发到车辆。暂停后可在同一帧调参。　<span id="notes"></span></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id), names={'Red':'红色','Yellow':'黄色','Blue':'蓝色','Green':'绿色','Black':'黑色','Light Blue':'浅蓝色'};
+const inks=['#ff615c','#ffcd33','#538aff','#4fd898','#080b11','#69e4ff'];
+const clone=a=>JSON.parse(JSON.stringify(a));
+let config,hsv,color='Black',band=0,point=[290,260],frozen=null,last=null,revision=0,painted=-1;
+let start=performance.now(),frames=0;
+function tabs(){
+ $('tabs').replaceChildren();
+ for(const [name,id] of Object.entries(config.colors)){
+  const btn=document.createElement('button');
+  btn.style.setProperty('--ink',inks[id-1]);btn.setAttribute('aria-pressed',name===color);
+  btn.innerHTML='<i class="dot"></i>'+names[name]+'<span class="count" id="n'+id+'">–</span>';
+  btn.onclick=()=>{color=name;band=0;render()};$('tabs').append(btn)
+ }
+}
+function render(){
+ revision++;tabs();$('maskName').textContent=names[color]+'掩膜';$('title').textContent=names[color]+' HSV';
+ $('bands').replaceChildren();
+ if(hsv[color].length>1)hsv[color].forEach((_,i)=>{
+  let b=document.createElement('button');b.textContent='区间 '+(i+1);b.setAttribute('aria-pressed',i===band);
+  b.onclick=()=>{band=i;render()};$('bands').append(b)
+ });
+ const limits=hsv[color][band];$('sliders').replaceChildren();
+ ['H　色相','S　饱和度','V　亮度'].forEach((name,i)=>{
+  const max=i?255:179,group=document.createElement('div');group.className='channel';
+  group.innerHTML='<div class="label"><strong>'+name+'</strong><input type="number"> ~ <input type="number"></div><div class="track"><i></i><input type="range"><input type="range"></div>';
+  const inputs=[...group.querySelectorAll('input')],bar=group.querySelector('i');
+  const hue=(limits[0][0]+limits[1][0]);
+  bar.style.background=i===0?'linear-gradient(90deg,red,yellow,lime,cyan,blue,magenta,red)':i===1?'linear-gradient(90deg,#ccc,hsl('+hue+' 90% 50%))':'linear-gradient(90deg,#000,#fff)';
+  function sync(){
+   inputs.forEach((a,j)=>a.value=limits[j%2][i]);
+   let l=100*limits[0][i]/max,r=100*limits[1][i]/max;
+   bar.style.clipPath='inset(0 '+(100-r)+'% 0 '+l+'%)';
+   inputs[2].style.zIndex=r===100&&l===r?3:'';
+  }
+  inputs.forEach((a,j)=>{
+   const side=j%2;a.min=0;a.max=max;a.setAttribute('aria-label',name+(side?'上限':'下限')+(j>1?'滑块':''));
+   function change(){
+    const n=Math.round(a.valueAsNumber);
+    if(Number.isFinite(n)) limits[side][i]=Math.max(side?limits[0][i]:0,Math.min(side?max:limits[1][i],n));
+    sync();revision++
+   }
+   if(j>1)a.oninput=change;else {a.onchange=change;a.onkeydown=e=>{if(e.key==='Enter')a.blur()}}
+  });
+  sync();$('sliders').append(group)
+ })
+}
+function toggle(){
+ frozen=frozen?null:last;revision++;$('freeze').textContent=frozen?'恢复实时':'暂停画面';
+}
+$('freeze').onclick=toggle;
+$('one').onclick=()=>{hsv[color]=clone(config.hsv[color]);render()};
+$('reset').onclick=()=>{hsv=clone(config.hsv);render()};
+$('export').onclick=()=>{
+ let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({hsv},null,2)],{type:'application/json'}));
+ a.download='cpi-hsv.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
+};
+for(const id of ['image','mask'])$(id).onclick=e=>{
+ const b=e.target.getBoundingClientRect();
+ point=[Math.floor((e.clientX-b.left)*640/b.width),Math.floor((e.clientY-b.top)*480/b.height)];revision++
+};
+async function img(data,type){let a=new Image();a.src='data:image/'+type+';base64,'+data;await a.decode();return a}
+function signed(v){return v>0?'+'+v:v}
+function draw(d,raw,mask){
+ const ctx=$('image').getContext('2d'),m=$('mask').getContext('2d');
+ ctx.drawImage(raw,0,0);m.drawImage(mask,0,0);
+ const swatch=ctx.getImageData(...d.point,1,1).data;
+ const [gx,gy]=config.reference;
+ ctx.strokeStyle='#ffdc43';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(gx-14,gy);ctx.lineTo(gx+14,gy);ctx.moveTo(gx,gy-14);ctx.lineTo(gx,gy+14);ctx.stroke();
+ let rows='',counts=Array(7).fill(0);
+ for(let b of d.blocks){
+  const id=config.colors[b.color],ink=id===5?'#e1ffef':inks[id-1];
+  const [x,y,w,h]=b.box,[cx,cy]=b.center.map(Math.round);
+  counts[id]++;ctx.strokeStyle=ink;ctx.lineWidth=b.color===color?3:2;ctx.strokeRect(x,y,w,h);
+  ctx.fillStyle='#0b1421';ctx.fillRect(x,Math.max(0,y-23),67,23);ctx.fillStyle=ink;ctx.font='bold 16px Microsoft YaHei';ctx.fillText(names[b.color],x+5,Math.max(17,y-6));
+  ctx.beginPath();ctx.arc(cx,cy,4,0,7);ctx.fill();
+  rows+='<tr><td><i class="dot" style="--ink:'+inks[id-1]+'"></i>'+names[b.color]+'</td>'+[cx,cy,signed(cx-gx),signed(gy-cy),w+' × '+h].map(v=>'<td>'+v+'</td>').join('')+'</tr>'
+ }
+ for(let i=1;i<=6;i++)$('n'+i).textContent=counts[i];
+ $('rows').innerHTML=rows||'<tr><td colspan="6" class="muted">当前帧未检出物块</td></tr>';
+ $('total').textContent=d.blocks.length+' 件';$('coverage').textContent='占比 '+d.coverage+'%';
+ const [px,py]=d.point;
+ if(px!==gx||py!==gy)for(const c of [ctx,m]){c.strokeStyle='#ff9a40';c.lineWidth=2;c.beginPath();c.arc(px,py,6,0,7);c.stroke()}
+ $('point').textContent='('+px+', '+py+')　HSV  '+d.pixel.join(' / ');
+ $('sample').style.background='rgb('+[...swatch].slice(0,3).join(',')+')';
+ $('status').className='';$('status').textContent=frozen?'Ⅱ 已暂停':'● 实时';
+ $('notes').textContent=JSON.stringify(hsv)===JSON.stringify(config.hsv)?'当前使用项目默认值':'已有调整，可导出保存';
+ if(last!==d.id)frames++;last=d.id;$('freeze').disabled=false;
+ let now=performance.now();if(now-start>1000){$('fps').textContent=Math.round(frames*1000/(now-start))+' FPS';start=now;frames=0}
+}
+async function loop(){
+ const rev=revision;
+ try{
+  if(frozen && painted===rev)return;
+  let res=await fetch('/frame',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({hsv,color,point,freeze:frozen}),signal:AbortSignal.timeout(3500)});
+  if(!res.ok)throw Error();
+  let d=await res.json(),images=await Promise.all([img(d.image,'jpeg'),img(d.mask,'png')]);
+  if(rev===revision){draw(d,...images);painted=rev}
+ }catch(e){
+  $('status').className='bad';$('status').textContent=frozen?'暂停帧过期，请恢复实时':'相机离线，正在重连';
+  $('fps').textContent='';$('rows').innerHTML='';$('total').textContent='';$('coverage').textContent='';
+  for(let i=1;i<=6;i++)$('n'+i).textContent='–';
+  for(const id of ['image','mask'])$(id).getContext('2d').clearRect(0,0,640,480);
+  $('point').textContent='无图像';$('freeze').disabled=!frozen;
+  await new Promise(ok=>setTimeout(ok,550))
+ }finally{setTimeout(loop,50)}
+}
+fetch('/config').then(r=>r.json()).then(c=>{config=c;hsv=clone(c.hsv);render();loop()})
+</script></html>
