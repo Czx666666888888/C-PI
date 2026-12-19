@@ -1264,7 +1264,7 @@ uint8_t competition_drive_permitted(uint32_t now) {
  * feedback queries are polling only. Only the lift (ID5) is active. Reach stays mechanically fixed.
  * Only empty-hand pickups and ALIGN_SLOT can request XY. */
 typedef enum { A_IDLE,A_CLEAR=2,A_ROTATE,A_ALIGN=5,A_LOWER,
-               A_GRIP=8,A_RAISE,A_STOWED=12,A_OUT_ZERO,A_BACK_ZERO,A_BACK_WORK,
+               A_GRIP=8,A_RAISE,A_STOWED=12,A_BACK_WORK=15,
                A_HOME_OPEN=18,A_HOME_ZERO } arm_state_t; /* Retain OLED IDs after removing retreat states. */
 static arm_state_t ast;
 /* Task06 freezes the clearance move before STOP can alter feedback. */
@@ -1356,7 +1356,7 @@ static void arm_finish(uint32_t error,uint8_t raised) {
     taskENTER_CRITICAL();arm_result=r;taskEXIT_CRITICAL();ast=A_IDLE;
 }
 static uint32_t arm_phase_timeout(arm_state_t state) {
-    if(state==A_ROTATE || state==A_OUT_ZERO || state==A_BACK_ZERO || state==A_BACK_WORK)
+    if(state==A_ROTATE || state==A_BACK_WORK)
         return CPI_COMP_GM_ROTATE_TIMEOUT_MS;
     return cfg()->action_timeout_ms;
 }
@@ -1497,11 +1497,8 @@ int16_t competition_arm_poll(uint32_t now) {
         arm_finish(0x81016,0);return 0;
     }
     if(ast==A_HOME_OPEN) {
-        float deg=(float)gm.rotor_angle*360.0f/8192.0f;
         if(now-phase_started<cfg()->grip_settle_ms) return 0;
-        /* Preserve the decreasing B/C return via zero at boot too. */
-        phase(deg>2.0f && deg<=competition_car_path(2U).slot_deg+2.0f?
-              A_OUT_ZERO:A_ROTATE,now);
+        phase(A_ROTATE,now);
         return 0;
     }
     if(ast==A_HOME_ZERO) {
@@ -1555,14 +1552,21 @@ int16_t competition_arm_poll(uint32_t now) {
         entered=1;
         switch(ast) {
         case A_CLEAR:move_lift(cfg()->clearance_lift_deg,now);break;
-        /* Both legs use the original shortest-path PID. 60 -> 0 -> 210
-         * gives -60 then -150, never the direct +150 shortcut. */
-        case A_OUT_ZERO:case A_BACK_ZERO:gimbal_goto_zero();break;
         case A_ROTATE:
-            if(car_action()) gimbal_goto_angle(car_path.slot_deg);
-            else if(aq.action==ARM_HOME) gimbal_goto_angle(COMP_WORK_DEG);
+            if(car_action()) {
+                if(car_path.via_zero) gimbal_goto_via_zero(car_path.slot_deg,1U);
+                else gimbal_goto_angle(car_path.slot_deg);
+            } else if(aq.action==ARM_HOME) {
+                float deg=(float)gm.rotor_angle*360.0f/8192.0f;
+                if(deg<=competition_car_path(2U).slot_deg+CPI_COMP_GM_ARRIVAL_DEG)
+                    gimbal_goto_via_zero(COMP_WORK_DEG,0U);
+                else gimbal_goto_angle(COMP_WORK_DEG);
+            }
             break;
-        case A_BACK_WORK:gimbal_goto_angle(COMP_WORK_DEG);break;
+        case A_BACK_WORK:
+            if(car_path.via_zero) gimbal_goto_via_zero(COMP_WORK_DEG,0U);
+            else gimbal_goto_angle(COMP_WORK_DEG);
+            break;
         case A_LOWER:move_lift(ap->contact_lift_deg,now);break;
         case A_GRIP:SG90_SetAngle(picking()?cfg()->grip_close_deg:cfg()->grip_open_deg);phase_started=now;break;
         case A_RAISE:move_lift(ap->carry_lift_deg,now);break;
@@ -1576,12 +1580,9 @@ int16_t competition_arm_poll(uint32_t now) {
     voltage=gimbal_update(gm.rotor_angle,gm.rotor_speed);
     if(aq.action==ARM_HOME) home_cmd=voltage;
     if(ast==A_CLEAR && settled(lift_reached(now),now))
-        phase(car_action() && car_path.via_zero?A_OUT_ZERO:A_ROTATE,now);
-    else if((ast==A_OUT_ZERO || ast==A_BACK_ZERO || ast==A_BACK_WORK) &&
-            settled(gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed),now)) {
-        if(ast==A_BACK_WORK) arm_finish(0,1);
-        else phase(ast==A_OUT_ZERO?A_ROTATE:A_BACK_WORK,now);
-    }
+        phase(A_ROTATE,now);
+    else if(ast==A_BACK_WORK && settled(gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed),now))
+        arm_finish(0,1);
     else if(ast==A_ROTATE && settled(gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed),now)) {
         if(aq.action==ARM_HOME) {
             /* Carry the completed 210 degree settling interval into ZERO. */
@@ -1611,7 +1612,7 @@ int16_t competition_arm_poll(uint32_t now) {
         phase(A_RAISE,now);
     }
     else if(ast==A_RAISE && settled(lift_reached(now),now)) {
-        if(car_action()) phase(car_path.via_zero?A_BACK_ZERO:A_BACK_WORK,now);
+        if(car_action()) phase(A_BACK_WORK,now);
         else arm_finish(0,1);
     }
     else if(ast==A_STOWED && now-phase_started>=cfg()->grip_settle_ms) {
@@ -1676,13 +1677,12 @@ uint8_t competition_format_oled(char rows[8][22]) {
         home_view_t v;
         const char *stage;
         taskENTER_CRITICAL();v=home_view;taskEXIT_CRITICAL();
-        stage=v.stage==A_HOME_OPEN?"OPEN":v.stage==A_HOME_ZERO?"ID5 ZERO":
-              v.stage==A_OUT_ZERO?"GM TO 0":"GM TO 210";
+        stage=v.stage==A_HOME_OPEN?"OPEN":v.stage==A_HOME_ZERO?"ID5 ZERO":"GM TO 210";
         snprintf(rows[0],22,"HOME %s",stage);
         if(g_mission.state==M_FAILED) snprintf(rows[1],22,"ERR:8 RAW:00081012");
         else snprintf(rows[1],22,"INIT - DRIVE OFF");
         snprintf(rows[2],22,"STEP:%u %lums",(unsigned)v.stage,(unsigned long)v.elapsed);
-        if(v.stage==A_ROTATE || v.stage==A_OUT_ZERO) {
+        if(v.stage==A_ROTATE) {
             gm_tx_stats_t tx;
             uint32_t drops;
             taskENTER_CRITICAL();
@@ -1696,7 +1696,7 @@ uint8_t competition_format_oled(char rows[8][22]) {
         if(v.stage==A_HOME_OPEN) {
             snprintf(rows[5],22,"GM %u.%u -> --",v.angle10/10U,v.angle10%10U);
         } else {
-            unsigned target10=v.stage==A_OUT_ZERO?0U:(unsigned)(COMP_WORK_DEG*10.0f+0.5f);
+            unsigned target10=(unsigned)(COMP_WORK_DEG*10.0f+0.5f);
             snprintf(rows[5],22,"GM %u.%u -> %u.%u",v.angle10/10U,v.angle10%10U,target10/10U,target10%10U);
         }
         snprintf(rows[6],22,"CMD:%d MAX:%u",(int)v.cmd,(unsigned)v.peak);

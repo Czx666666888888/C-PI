@@ -89,7 +89,7 @@ typedef enum
 
 static float gimbal_target_cnt = 0.0f; /* 当前目标，单位：有符号 encoder count */
 static gimbal_dir_mode_t gimbal_dir_mode = GIMBAL_DIR_AUTO;
-static uint8_t gimbal_goal_armed;
+static uint8_t gimbal_goal_armed, gimbal_car_route;
 static uint32_t gimbal_feedback_epoch;
 
 static float wrap_encoder_err(float err)
@@ -105,6 +105,12 @@ static float calc_directed_err(float target_cnt, float fdb_cnt)
   float short_err = wrap_encoder_err(raw_err);
   float abs_short_err = (short_err >= 0.0f) ? short_err : -short_err;
 
+  /* On the final quarter turn the short path already agrees with travel.
+   * Latch AUTO so overshoot cannot trigger another revolution. */
+  if (gimbal_car_route && abs_short_err <= DEG_TO_CNT(90.0f)) {
+    gimbal_dir_mode = GIMBAL_DIR_AUTO;
+    gimbal_car_route = 0U;
+  }
   /* Near target, always use shortest-path error to brake and settle. */
   if (abs_short_err <= DIR_SWITCH_CNT)
   {
@@ -145,8 +151,15 @@ void gimbal_stop(void) {
 }
 void gimbal_goto_angle(float deg){
   gimbal_target_cnt = DEG_TO_CNT(deg); gimbal_dir_mode = GIMBAL_DIR_AUTO;
+  gimbal_car_route = 0U;
   pid_reset(&gimbal_yaw_speed_pid); pid_reset(&gimbal_yaw_angle_pid);
   gimbal_goal_armed = gm6020_get_feedback(0, &gimbal_feedback_epoch);
+}
+void gimbal_goto_via_zero(float deg, uint8_t increasing)
+{
+  gimbal_goto_angle(deg);
+  gimbal_dir_mode = increasing ? GIMBAL_DIR_FORCE_POS : GIMBAL_DIR_FORCE_NEG;
+  gimbal_car_route = 1U;
 }
 void gimbal_goto_zero(void)      { gimbal_goto_angle(0.0f); }
 void gimbal_goto_30deg(void)     { gimbal_goto_angle(30.0f); }

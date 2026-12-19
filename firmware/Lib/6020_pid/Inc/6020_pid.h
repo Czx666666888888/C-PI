@@ -39,6 +39,8 @@ void    gimbal_goto_zero(void);
  * the target. Fresh data alone cannot rearm it; submit a new target after recovery. */
 void    gimbal_stop(void); /* Owner only: disarm/reset, no CAN send. */
 void    gimbal_goto_angle(float deg);    /* 通用: 转到任意角度(°) */
+/* Car slots only: increasing from 210 to 30/60, decreasing on return. */
+void    gimbal_goto_via_zero(float deg, uint8_t increasing);
 void    gimbal_goto_30deg(void);
 void    gimbal_goto_60deg(void);
 void    gimbal_goto_neg150deg(void);

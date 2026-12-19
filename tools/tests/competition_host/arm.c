@@ -56,8 +56,11 @@ static gm_tx_stats_t g_gm_tx={723,13,2,1};
 static uint16_t g_6020_tx_drop_count=3;
 static int n, grip, reached=1;
 static void gimbal_stop(void) {angle=-1;}
-static void gimbal_goto_angle(float a) {assert(n<8);commands[n++]=angle=a;}
-static void gimbal_goto_zero(void) {gimbal_goto_angle(0);}
+static int directions[8];
+static void gimbal_goto_angle(float a) {assert(n<8);directions[n]=0;commands[n++]=angle=a;}
+static void gimbal_goto_via_zero(float a,uint8_t increasing) {
+    gimbal_goto_angle(a);directions[n-1]=increasing?1:-1;
+}
 static int gm6020_get_feedback(moto_info_t *m,uint32_t *e) {
     m->rotor_angle=(uint16_t)(angle*8192/360);m->rotor_speed=0;*e=1;return 1;
 }
@@ -215,8 +218,8 @@ int main(void) {
         assert(arm_result.mechanical && angle==210 && lift_ref.valid && !lift_moves);
         assert(enables==1 && opens==1 && !closes && grip==settings.grip_open_deg);
         assert(fabsf(lift_ref.zero+242.3f)<0.01f);
-        if(starts[j]==30 || starts[j]==60) assert(n==2 && commands[0]==0 && commands[1]==210);
-        else assert(n==1 && commands[0]==210);
+        assert(n==1 && commands[0]==210);
+        if(starts[j]==30 || starts[j]==60) assert(directions[0]==-1);
     }
     puts("PASS ARM_HOME open once, dwell, 210 hold before ID5 zero, 60 via 0, PWM failure");
     /* Leave the completed HOME request in the mailbox through a long QR search. */
@@ -234,16 +237,10 @@ int main(void) {
         for(int i=0;i<15 && arm_result.id!=arm_box.id;i++) step();
         assert(arm_result.id==arm_box.id && !arm_result.material && arm_result.mechanical);
         assert(grip==(take?settings.grip_close_deg:settings.grip_open_deg) && angle==210 && ast==A_IDLE);
-        assert(n==(slot?4:2) && commands[0]==0 && commands[n-1]==210);
-        if(slot) assert(commands[1]==slot*30 && commands[2]==0);
-        float travel=0;
-        for(int i=n/2;i<n;i++) {
-            float delta=remainderf(commands[i]-commands[i-1],360);
-            assert(delta<0);travel+=delta;
-        }
-        assert(travel==-150-slot*30);
+        assert(n==2 && commands[0]==slot*30 && commands[1]==210);
+        assert(directions[0]==(slot?1:0) && directions[1]==(slot?-1:0));
         assert(fabsf(raw_lift+242.3f-720)<0.01f);
-        step();assert(angle==210 && n==(slot?4:2));
+        step();assert(angle==210 && n==2);
     }
     n=0;arm_box.id++;arm_box.action=ARM_VIEW;
     for(int i=0;i<100 && arm_result.id!=arm_box.id;i++) step();
@@ -365,7 +362,7 @@ int main(void) {
         reads=opens=enables=n=0;angle=j==1?60:145;reached=(j==0);
         arm_box.id++;arm_box.action=ARM_HOME;arm_result=(mission_result_t){0};
         g_mission.state=M_RUNNING;competition_arm_init();
-        assert(arm_phase_timeout(A_BACK_ZERO)==20000U && arm_phase_timeout(A_BACK_WORK)==20000U);
+        assert(arm_phase_timeout(A_ROTATE)==20000U && arm_phase_timeout(A_BACK_WORK)==20000U);
         assert(arm_phase_timeout(A_LOWER)==10000U && arm_phase_timeout(A_RAISE)==10000U);
         for(int i=0;i<1100 && !arm_result.done;i++) {
             task04_tick+=20;test_clock=task04_tick;
@@ -380,12 +377,12 @@ int main(void) {
         assert(test_clock-phase_started==(j?20000U:10000U));
         g_mission.state=M_FAILED;g_mission.raw_error=arm_result.raw_error;
         assert(competition_format_oled(rows) && strstr(rows[1],"00081012"));
-        assert(strstr(rows[0],j==0?"ID5 ZERO":j==1?"GM TO 0":"GM TO 210"));
-        assert(strstr(rows[5],j==0?"GM 210.0 -> 210.0":j==1?"GM 90.0 -> 0.0":"GM 90.0 -> 210.0"));
+        assert(strstr(rows[0],j==0?"ID5 ZERO":"GM TO 210"));
+        assert(strstr(rows[5],j==0?"GM 210.0 -> 210.0":"GM 90.0 -> 210.0"));
         assert(strstr(rows[6],"MAX:42"));
         if(j) assert(strstr(rows[3],"T723 A13 E2 D4"));
         if(!j) assert(strstr(rows[3],"35") && !enables && n==1 && commands[0]==210);
         for(int k=0;k<8;k++) assert(strlen(rows[k])<=21);
     }
-    puts("PASS latched 81012 OLED: ID5 speed, GM zero waypoint and GM 210");
+    puts("PASS latched 81012 OLED: ID5 speed, GM 210 from slot or idle");
 }
