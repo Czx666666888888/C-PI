@@ -322,13 +322,14 @@ int main(void) {
     const pi_ring_t ambiguous[]={{-90,-20},{30,-20}},far[]={{100,-20}},partial[]={{90,-20},{-30,-20}};
     assert(pi_link_partial_ring(ambiguous,2)==2 && pi_link_partial_ring(far,1)==1);
     assert(pi_link_partial_ring(partial,2)==1);
-    begin(OBS_ROW,P_C_PLACE,0,1,100);
+    begin(OBS_ROW,P_T_PLACE,0,1,100);
     frame.valid=1;frame.ring_count=3;
     frame.rings[0].dx=100;frame.rings[1].dx=-100;
     frame.age_ms=100;poll(150);assert(!sample.mask);
     frame.age_ms=0;poll(200);observe_poll(&g_mission.request,430);
     assert(dispatched && !survey.mask);poll(450);
     assert(!dispatched && survey.mask==7 && survey.point[0].dx==100 && survey.point[2].dx==-100);
+    survey.mask=0; /* no W reference */
     begin(OBS_SLOT,P_C_PLACE,0,2,500);
     target=(pi_target_t){.task=PI_TASK_RING,.valid=1,.task_generation=4,.dx=-100};
     poll(550);poll(800);assert(dispatched); /* neighbour instead of slot 3 */
@@ -343,7 +344,7 @@ int main(void) {
     alignment_poll(860);assert(xy_started && xy_id && !align_finished);
     xy_started=need_align=0;
     puts("PASS same C ring frame starts XY without observation or arming dwell");
-    begin(OBS_ROW,P_C_PLACE,1,1,1200);
+    begin(OBS_ROW,P_T_PLACE,0,1,1200);
     frame.ring_count=0;poll(1300);poll(2500);assert(dispatched && !survey.mask);
     frame.ring_count=1;frame.rings[0].dx=0;poll(2600);poll(2850);
     assert(!dispatched && survey.mask==2);
@@ -381,7 +382,7 @@ int main(void) {
     begin(OBS_SLOT,P_T_PLACE,1,0,6800);g_mission.request.color=1;
     target.valid=1;target.dx=-140;poll(6900);poll(7200);assert(dispatched);
     target.dx=-30;poll(7300);poll(7600);assert(!dispatched);
-    begin(OBS_ROW,P_C_PLACE,1,1,7800);frame.block_count=0;poll(17800);
+    begin(OBS_ROW,P_T_PLACE,0,1,7800);frame.block_count=0;poll(17800);
     assert(g_mission.state==M_FAILED && g_mission.raw_error==0x75002);
-    puts("PASS empty-hand survey: fresh frames, partial row, C/T projection, conflicting bases, zero-ring timeout");
+    puts("PASS empty-hand survey: fresh frames, partial row, direct C lock, T projection, conflicting bases, zero-ring timeout");
 }

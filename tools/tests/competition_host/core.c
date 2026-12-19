@@ -139,7 +139,10 @@ static void whole(const char *code) {
                     assert(m.program[m.pc+1].kind==MC_NAV && m.program[m.pc+1].slot==CP_RW);
                     assert(m.program[m.pc+1].cross_zone && m.program[m.pc+2].kind==MC_NAV);
                     assert(m.program[m.pc+2].slot==CP_W && m.program[m.pc+3].kind==MC_TURN);
-                } else assert(m.program[m.pc+2].action==OBS_ROW);
+                } else {
+                    assert(q.slot==CP_W && m.program[m.pc+1].kind==MC_NAV);
+                    assert(m.program[m.pc+1].slot==CP_C1+m.cslots[q.batch][0]);
+                }
             }
             if(q.phase==P_C_PLACE || q.phase==P_T_PLACE) {
                 assert(remainderf(q.yaw_deg-yaw,360.f)==90);
@@ -168,13 +171,10 @@ static void whole(const char *code) {
         if(q.kind==MC_OBSERVE) {
             assert(m.at_view && !m.arm_stowed && m.hand.known && !m.hand.color && x==q.x && y==q.y);
             assert(m.pc>=2 && m.program[m.pc-1].action==ARM_VIEW);
-            if(q.phase==P_C_PLACE && q.action==OBS_ROW && cfg()->raw_yaw_deg!=cfg()->c_yaw_deg) {
-                assert(m.pc>=3 && m.program[m.pc-2].kind==MC_TURN);
-                assert(m.program[m.pc-3].kind==MC_NAV && m.program[m.pc-3].slot==CP_W);
-            } else assert(m.program[m.pc-2].kind==MC_NAV);
+            assert(m.program[m.pc-2].kind==MC_NAV);
             if(q.action==OBS_ROW) {
-                assert(m.program[m.pc-2].slot==(q.phase==P_C_PLACE?CP_W:CP_N));
-                assert(surveys==2*q.batch+(q.phase==P_T_PLACE?1U:0U));surveys++;
+                assert(q.phase==P_T_PLACE && m.program[m.pc-2].slot==CP_N);
+                assert(surveys==q.batch);surveys++;
             } else {
                 assert(q.action==OBS_SLOT && m.program[m.pc+1].action==ALIGN_SLOT);
                 assert(m.program[m.pc+1].slot==q.slot && m.program[m.pc+2].action==TAKE);
@@ -185,7 +185,7 @@ static void whole(const char *code) {
                     assert(m.program[m.pc+2].slot==2U-q.item);
                     assert(fabsf(q.y-(1.10f-.15f*slot))<.0001f);
                 }
-                assert(checks/3+1==surveys);checks++;
+                assert(surveys==(unsigned)q.batch+(q.phase==P_T_PLACE));checks++;
             }
         }
         if(q.kind==MC_ARM) {
@@ -193,13 +193,13 @@ static void whole(const char *code) {
             if(q.action==STOW || q.action==TAKE) {
                 unsigned index=q.phase==P_RAW?raw-1U:q.phase==P_C_PICK?ck[q.batch]-1U:
                                q.phase==P_C_PLACE?cp[q.batch]:q.batch?stack:flat;
-                unsigned slot=q.action==STOW?2U-index%3U:index%3U;
+                unsigned slot=(q.action==STOW || q.phase==P_C_PLACE)?2U-index%3U:index%3U;
                 assert(q.slot==slot && q.item==2U-slot);
                 assert(competition_car_path(q.slot).slot_deg==30.0f*slot);
                 assert(q.color==code[q.batch*8+q.item]-'0');
                 if(q.action==TAKE) assert(m.car[slot].color==q.color);
             }
-            if(q.action==PLACE_C) {assert(q.slot==(unsigned)(code[q.batch*8+4+q.item]-'1'));cp[q.batch]++;}
+            if(q.action==PLACE_C) {assert(q.item==cp[q.batch]);assert(q.slot==(unsigned)(code[q.batch*8+4+q.item]-'1'));cp[q.batch]++;}
             if(q.action==PICK_C) {assert(cp[q.batch]==3 && q.item==ck[q.batch]);ck[q.batch]++;}
             if(q.action==PLACE_T) {assert(ck[0]==3 && q.slot==code[4+q.item]-'1');flat++;assert(!m.store_slot_by_color[q.color]);}
             if(q.action==STACK_T) {
@@ -218,7 +218,7 @@ static void whole(const char *code) {
     }
     fclose(f);
     assert(whole_vehicle_home() && g_ops_pose.x_m==1.25f && g_ops_pose.y_m==-.75f && g_ops_pose.yaw_deg==137);
-    assert(first_approach==2 && surveys==4 && checks==12);
+    assert(first_approach==2 && surveys==2 && checks==12);
     assert(m.state==M_COMPLETE && qr==1 && raw==6 && flat==3 && stack==3 && cp[0]==3 && cp[1]==3 && ck[0]==3 && ck[1]==3);
     assert(m.picks==12 && m.places==12 && x==0 && y==0 && m.arm_stowed);
     for(unsigned i=0;i<3;i++) assert(m.bottom[i].known && m.top[i].known && m.bottom[i].color==m.top[i].color && !m.car[i].color && !m.c[i].color);
@@ -259,6 +259,6 @@ int main(void) {
     r=(mission_result_t){.id=q.id,.received=1,.done=1,.mechanical=1};
     mission_accept(&m,&r,++tick);
     assert(m.state==M_FAILED && m.error==ME_TARGET && m.car[0].color==6 && m.car[1].color==5 && m.car[2].color==1 && m.hand.known && !m.hand.color);
-    puts("unconfirmed survey cannot start TAKE PASS");
+    puts("unconfirmed slot cannot start TAKE PASS");
     puts("hardware UNVERIFIED; simulated motion and vision, no material confirmations");return 0;
 }

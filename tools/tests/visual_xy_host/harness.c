@@ -245,13 +245,19 @@ int main(int argc,char **argv) {
   pi_link_select_ring(&s,2,4);ring_frames(-30,0,0,1,-30);
   s.enabled=PI_SELECT_C_RING;
   for(unsigned slot=0;slot<3;slot++) {
-   uint8_t p[]={0,0,0,3,80,0,0,0,226,255,0,0,116,255,0,0};
+   uint8_t p[]={0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0};
+   for(int j=0;j<3;j++) {
+    uint16_t dx=(uint16_t)(-30+110*((int)slot-j));
+    p[4+4*j]=(uint8_t)dx;p[5+4*j]=(uint8_t)(dx>>8);
+   }
    pi_target_t t;
    pi_link_select_ring(&s,slot,7);
    tick+=60;hb();send_frame(7,p,sizeof(p),0);pi_link_get_control_target(&t);
-   assert(t.valid && t.dx==80-110*(int)slot && g_pi_filter_info.support==1 && pi_link_c_ring_locked());
+   assert(t.valid && t.dx==-30 && g_pi_filter_info.support==1 && pi_link_c_ring_locked());
   }
   pi_link_select_ring(&s,0,3);ring_frames(-30,80,0,2,999);
+  pi_link_select_ring(&s,0,7);ring_frames(-140,-30,80,3,999);
+  pi_link_select_ring(&s,1,7);ring_frames(-60,0,110,3,999);
   pi_link_select_ring(&s,0,3);ring_frames(-140,-30,0,2,-30);
   ring_frames(-140,0,0,1,999);assert(!pi_link_c_ring_locked());
   s.enabled=PI_SELECT_T_RING;

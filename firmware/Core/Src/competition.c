@@ -77,7 +77,7 @@ static void observe(mission_t *m,uint8_t batch,uint8_t item,uint8_t phase,
     if(action==OBS_ROW) arm(m,batch,item,phase,ARM_STOW,0,0);
     else arm(m,batch,item,phase,ALIGN_SLOT,slot,color);
 }
-/* Keep item as the QR index. Load slots C/B/A and unload A/B/C. */
+/* Keep item as the QR index. Load C/B/A, unload in QR order at C and A/B/C at T. */
 static uint8_t car_slot(uint8_t item) { return (uint8_t)(2U-item); }
 static void build_batches(mission_t *m) {
     uint8_t b,i,c,s;
@@ -96,9 +96,7 @@ static void build_batches(mission_t *m) {
         nav(m,b,0,P_C_PLACE,CP_RW,1);
         nav(m,b,0,P_C_PLACE,CP_W,1);
         turn_at(m,b,P_C_PLACE,CP_W,g_competition_config.c_yaw_deg);
-        observe(m,b,0,P_C_PLACE,OBS_ROW,1,0);
-        for(i=3U;i>0U;) {
-            --i;
+        for(i=0;i<3U;i++) {
             c=m->colors[b][i];s=m->cslots[b][i];
             nav(m,b,i,P_C_PLACE,(uint8_t)(CP_C1+s),0);
             observe(m,b,i,P_C_PLACE,OBS_SLOT,s,c);

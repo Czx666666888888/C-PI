@@ -744,7 +744,16 @@ static uint8_t station_ring(pi_target_t *t) {
         if(row[0].dx==row[1].dx) return 0;
         if(row[0].dx>row[1].dx) {pi_ring_t p=row[0];row[0]=row[1];row[1]=p;}
     }
-    if((s->enabled==PI_SELECT_AUTO || s->enabled==PI_SELECT_C_RING || s->enabled==PI_SELECT_T_RING) && n<3U && !competition_locked) {
+    if(s->enabled==PI_SELECT_C_RING && !competition_locked && n==3U) {
+        /* The taught slot must be uniquely nearest to the gripper.
+         * Stay strictly inside half the horizontal pitch on both sides. */
+        uint32_t d=pi_grip_distance_sq(row[ring_slot].dx,row[ring_slot].dy);
+        if(!close_single(d)) return 0;
+        for(i=0;i<n;i++) if(i!=ring_slot) {
+            uint32_t pitch=distance(row[i].dx,row[ring_slot].dx);
+            if(d>=pi_grip_distance_sq(row[i].dx,row[i].dy) || 4U*d>=pitch*pitch) return 0;
+        }
+    } else if((s->enabled==PI_SELECT_AUTO || s->enabled==PI_SELECT_C_RING || s->enabled==PI_SELECT_T_RING) && n<3U && !competition_locked) {
         candidate=pi_link_partial_ring(row,n);
         if(candidate>=n) return 0;
     }

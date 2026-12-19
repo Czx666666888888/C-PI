@@ -693,7 +693,7 @@ static uint8_t collect_row(const mission_request_t *q,const pi_localization_t *l
         for(i=0;i<3;i++) v->point[i]=row[2U-i];
         v->mask=7;return 1;
     }
-    /* Only a uniquely centred observation at W/N can anchor slot 2. */
+    /* Only a uniquely centred observation at N can anchor slot 2. */
     i=pi_link_partial_ring(l->rings,l->ring_count);
     if(i>=l->ring_count) return 0;
     v->mask=2;v->point[1]=l->rings[i];
@@ -705,11 +705,18 @@ static uint8_t collect_row(const mission_request_t *q,const pi_localization_t *l
     }
     return 1;
 }
-static uint8_t survey_consistent(const mission_request_t *q,const row_view_t *v) {
-    uint8_t a=0,b=2,t=(uint8_t)(q->phase==P_T_PLACE);
-    const competition_point_t *p=&cfg()->points[t?CP_T1:CP_C1];
+static uint8_t slot_consistent(const mission_request_t *q,const row_view_t *v) {
+    uint8_t a=0,b=2;
+    const competition_point_t *p=&cfg()->points[CP_T1];
     float span,pitch,dx,dy,k;
-    if(!survey.mask || survey.mask>7U || survey.batch!=q->batch || survey.phase!=q->phase ||
+    /* C has no W survey. The selector checks slot order and half-pitch.
+     * Bound the initial offset again before handing the same lock to XY. */
+    if(q->phase==P_C_PLACE) {
+        uint32_t limit=2U*CPI_PI_LOC_CLUSTER_RADIUS_PX;
+        return (uint8_t)(q->slot<3U && pi_grip_distance_sq(v->point[q->slot].dx,
+            v->point[q->slot].dy)<=limit*limit);
+    }
+    if(q->phase!=P_T_PLACE || !survey.mask || survey.mask>7U || survey.batch!=q->batch || survey.phase!=q->phase ||
        fabsf(remainderf(v->yaw-survey.yaw,360.0f))>cfg()->start_yaw_tolerance_deg) return 0;
     while(!(survey.mask&(1U<<a))) ++a;
     while(!(survey.mask&(1U<<b))) --b;
@@ -725,10 +732,10 @@ static uint8_t survey_consistent(const mission_request_t *q,const row_view_t *v)
             v->point[q->slot].dy)<=limit*limit);
         return (uint8_t)((uint32_t)(ex*ex+ey*ey)<=limit*limit);
     }
-    span=t?p[a].x-p[b].x:p[a].y-p[b].y;
+    span=p[a].x-p[b].x;
     if(span<=0) return 0;
     pitch=fabsf((float)(survey.point[b].dx-survey.point[a].dx))/(b-a);
-    k=((t?p[a].x-p[q->slot].x:p[a].y-p[q->slot].y)-(v->axis-survey.axis))/span;
+    k=((p[a].x-p[q->slot].x)-(v->axis-survey.axis))/span;
     dx=survey.point[a].dx+k*(survey.point[b].dx-survey.point[a].dx);
     dy=survey.point[a].dy+k*(survey.point[b].dy-survey.point[a].dy);
     /* A conservative identity check, not a pixel-to-motor correction. */
@@ -764,7 +771,7 @@ static void observe_poll(const mission_request_t *q,uint32_t now) {
     if(!pi_bound || !task_active(task)) return;
     g_mission.child_received=1;
     memset(&v,0,sizeof(v));v.batch=q->batch;v.phase=q->phase;
-    v.axis=q->phase==P_T_PLACE?-x:-y;v.yaw=field_heading();
+    v.axis=-x;v.yaw=field_heading();
     if(q->action==OBS_ROW) {
         static pi_localization_t l; /* Task04 only; keep full frame off the RTOS stack. */
         pi_link_get_localization(&l);
@@ -782,10 +789,10 @@ static void observe_poll(const mission_request_t *q,uint32_t now) {
             return;
         }
         v.mask=(uint8_t)(1U<<q->slot);v.point[q->slot].dx=target.dx;v.point[q->slot].dy=target.dy;
-        if(!survey_consistent(q,&v)) {sample.mask=0;return;}
+        if(!slot_consistent(q,&v)) {sample.mask=0;return;}
         seq=target.seq;
     }
-    /* C slot identity is checked above. Keep the W/N reference dwell. */
+    /* C slot identity is checked above. Keep the N reference dwell. */
     if(!(q->phase==P_C_PLACE && q->action==OBS_SLOT) && !stable_view(&v,seq,now)) return;
     if(q->action==OBS_ROW) {
         /* Give a complete triple priority over a fleeting partial view. */
@@ -1013,9 +1020,9 @@ static void alignment_poll(uint32_t now) {
         if(q->action==ALIGN_SLOT) {
             row_view_t v;float x,y;
             memset(&v,0,sizeof(v));field_pose(&x,&y);
-            v.axis=q->phase==P_T_PLACE?-x:-y;v.yaw=field_heading();
+            v.axis=-x;v.yaw=field_heading();
             v.point[q->slot].dx=target.dx;v.point[q->slot].dy=target.dy;
-            if(!survey_consistent(q,&v)) {source_stable=0;return;}
+            if(!slot_consistent(q,&v)) {source_stable=0;return;}
         }
         if(raw) {
             source_stable=0;
