@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 import unittest
 
 import cv2
@@ -14,6 +16,23 @@ def locate(frame, **settings):
 
 
 class LocalizationTests(unittest.TestCase):
+    def test_dim_blue_cap_over_dark_wall_keeps_neighbor_black(self):
+        path = Path(__file__).resolve().parents[1] / 'config/default.json'
+        settings = json.loads(path.read_text(encoding='utf-8'))['color_detection']
+        hsv = np.full((480, 640, 3), (0, 0, 190), np.uint8)
+        cv2.circle(hsv, (340, 250), 29, (40, 85, 55), -1)
+        cv2.circle(hsv, (346, 250), 21, (93, 61, 81), -1)
+        cv2.circle(hsv, (362, 240), 4, (40, 85, 55), -1)
+        cv2.circle(hsv, (255, 250), 24, (0, 0, 60), -1)
+        frame = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
+        loc = Localization(frame.shape, printed_only=True)
+        detect(frame, settings=settings, localization=loc, scan_printed=False,
+               use_localized_blocks=True)
+        self.assertCountEqual([b['color'] for b in loc.blocks], ['Blue', 'Black'])
+        centers = {b['color']: b['center'] for b in loc.blocks}
+        np.testing.assert_allclose(centers['Blue'], (346, 250), atol=2)
+        np.testing.assert_allclose(centers['Black'], (255, 250), atol=2)
+
     def test_black_face_both_sides_with_saturation_above_100(self):
         def bgr(v):
             return tuple(map(int, cv2.cvtColor(np.uint8([[[45, 108, v]]]), cv2.COLOR_HSV2BGR)[0, 0]))

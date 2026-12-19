@@ -57,6 +57,18 @@ def contour_jobs(mask, color, origin, frame_center):
         yield outer, holes, area, mask.shape, color, origin, frame_center
 
 
+def find_blue_face(gray, contour, box):
+    """Bridge small gaps at the rim of a dim blue cap without fitting the side wall."""
+    hull = cv2.convexHull(contour)
+    if cv2.contourArea(contour) < .88 * cv2.contourArea(hull):
+        return None
+    if len(hull) < 10 or not ellipse_like(hull):
+        return None
+    ellipse = cv2.fitEllipse(hull)
+    a, b = ellipse[1]
+    return ellipse if min(a, b) >= .75 * max(a, b) else None
+
+
 def fit_contour(job, gray):
     outer, holes, area, shape, color, origin, frame_center = job
     h, w = shape
@@ -73,7 +85,8 @@ def fit_contour(job, gray):
     inner_box = None
     arc_degrees = None
     face_ellipse = None
-    cap_fit = {'Black': find_black_face, 'Light Blue': find_light_blue_face}.get(color)
+    cap_fit = {'Black': find_black_face, 'Light Blue': find_light_blue_face,
+               'Blue': find_blue_face}.get(color)
     if hole_ratio >= .08:
         if not closed_ellipse or hole_ratio > .87 or not ellipse_like(inner):
             return None
@@ -244,12 +257,15 @@ class Localization:
         blocks = ((area, block) for area, block in self.candidates['block']
                   if not any(self.fills_hole(block, ring) for _, ring in rings)
                   and not any(self.belongs_to_printed_ring(block, ring) for ring in self.printed_rings))
-        # Prefer a classified color to a coincident white highlight on the same face.
         ranked = sorted(blocks, key=lambda found: (found[1]['color'] != 'White', found[0]), reverse=True)
+        # A dim blue cap can also pass the dark filter on its wider side wall.
+        blue_caps = [b for _, b in ranked if b['color'] == 'Blue']
         distinct = []
         for area, block in ranked:
             # Both serial and parallel contour fitting finish before this point.
             if block['color'] == 'Black' and accept_black is not None and not accept_black(block):
+                continue
+            if block['color'] == 'Black' and any(self.same_block(block, b) for b in blue_caps):
                 continue
             if not any(self.same_block(block, existing) for _, existing in distinct):
                 distinct.append((area, block))
