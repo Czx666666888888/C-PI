@@ -4,6 +4,8 @@
 enum { R_MODE=1,R_CURRENT,R_CONFIG,R_START,R_HOME,R_CHECK,R_ZERO,R_MOVE,R_TRACK,R_LOCK,R_PARK };
 #define RACK_OBSERVE_DEG 116.5f  /* 11 teeth, 34-tooth pinion */
 #define RACK_ACC 300U
+#define RACK_UPDATE_MS 10U
+#define RACK_MAX_RPM 24.f
 #define RACK_TIMEOUT 8000U
 static struct {
     uint8_t active,state,busy,cleared,enabled,running,turning,query;
@@ -106,7 +108,9 @@ static void rack_display(char rows[8][22],const rack_diag_t *v) {
 static void rack_abort(void) {
     if(!rack.active) return;
     if(rack.state==R_HOME) X_V2_Origin_Interrupt(6U);
+    vTaskSuspendAll();
     X_V2_Stop_Now(6U,false);
+    (void)xTaskResumeAll();
     rack.active=0;rack_fd_wait=0;rack.pending=0;
     raw_stage="STOP";
 }
@@ -171,14 +175,16 @@ static uint8_t rack_position(float goal) {
     if(rack.tx!=2U) {arm_stop();ast=A_IDLE;return 0;}
     return 1;
 }
+static void rack_hold_x(const moto_info_t *gm) {
+    rack.yaw=gm->rotor_angle*(360.f/8192.f);
+    gimbal_track_angle(rack.yaw);
+    rack.turning=0;
+}
 static void rack_stop_track(uint32_t now,const moto_info_t *gm) {
     if(rack.running) X_V2_Stop_Now(6U,false);
-    if(rack.turning) {
-        rack.yaw=gm->rotor_angle*(360.f/8192.f);
-        gimbal_track_angle(rack.yaw);
-    }
     if(rack.running || rack.turning) rack.after=now;
-    rack.turning=rack.running=0;
+    if(rack.turning) rack_hold_x(gm);
+    rack.running=0;
 }
 /* Task06 consumes capture times, never the count of scheduler polls.
  * Empty/ambiguous frames interrupt stability and cannot prove a new dwell. */
@@ -200,7 +206,7 @@ static uint8_t restore_raw(void) {
 static void rack_watch(uint32_t now) {
     memset(&dwell,0,sizeof(dwell));
     rack.state=R_TRACK;rack.last=rack.after=now;rack.started=0;
-    raw_stage=rack.calibrated?"WAIT CHANGE":"CAL STABLE";
+    raw_stage=rack.calibrated?"WAIT CHANGE":"WAIT BLOCK";
 }
 static uint8_t stable_cap(const raw_aim_t *v) {
     if(!dwell.color || dwell.color!=v->color || v->capture-dwell.last>RAW_FRAME_GAP_MS ||
@@ -314,12 +320,15 @@ static int rack_step(uint32_t now,const moto_info_t *gm) {
     taskENTER_CRITICAL();v=raw_aim;taskEXIT_CRITICAL();
     dt=fminf(.04f,(now-rack.last)*.001f);rack.last=now;
     if(dwell.armed && now-dwell.other>RAW_CHANGE_MS) dwell.armed=0;
-    if(!v.valid || v.request!=aq.id || now-v.capture>350U || (int32_t)(v.capture-rack.after)<=0 ||
+    if(!v.valid || v.request!=aq.id || now-v.capture>350U ||
        (dwell.have_frame && (int32_t)(v.capture-dwell.last)<0)) {
         rack_stop_track(now,gm);
         dwell.color=dwell.following=0;rack.started=0;raw_stage="WAIT BLOCK";return 0;
     }
     if(!fresh_axis(&a,1,&now)) return -rack_loss(&a,now);
+    /* Do not re-use a pre-stop image or restart acquisition while waiting
+     * for the first image after BOTH axes have stopped. */
+    if((int32_t)(v.capture-rack.after)<=0) return 0;
     uint8_t fresh=!dwell.have_frame || (v.seq!=dwell.seq && (int32_t)(v.capture-dwell.last)>0);
     uint8_t centered=abs(v.dx)<=4 && abs(v.dy)<=6;
     if(rack.calibrated) {
@@ -341,47 +350,53 @@ static int rack_step(uint32_t now,const moto_info_t *gm) {
         raw_stage="CAL RETRY";return 0;
     }
     if(!dwell.following) {
-        if(!fresh || !stable_cap(&v)) {raw_stage="CAL STABLE";return 0;}
+        if(!fresh) return 0;
         dwell.following=v.color;rack.started=now;
-    } else if(fresh && !centered) {
-        dwell.last=v.capture;dwell.seq=v.seq;dwell.color=0;
     }
     if(now-rack.started>=RACK_TIMEOUT) return -0x81025;
-    if(abs(v.dx)>4) {
-        if(rack.running) {rack_stop_track(now,gm);return 0;}
-        actual=gm->rotor_angle*(360.f/8192.f);
-        rate=fmaxf(-30.f,fminf(30.f,-10.f*360.f/8192.f*v.dx));
-        const float lead=48.f*360.f/8192.f;
-        rack.yaw=fmaxf(actual-lead,fminf(actual+lead,rack.yaw+rate*dt));
-        if(rack.yaw<=0.f || rack.yaw>=360.f) return -0x81038;
-        gimbal_track_angle(rack.yaw);rack.turning=1;raw_stage="GM X";return 0;
+    if(fresh) {
+        dwell.last=v.capture;dwell.seq=v.seq;dwell.have_frame=1;
     }
-    if(rack.turning) {rack_stop_track(now,gm);return 0;}
-    if(!gimbal_is_target_reached(gm->rotor_angle,gm->rotor_speed)) {
-        rack_stop_track(now,gm);return 0;
-    }
-    if(abs(v.dy)>6) {
-        float rpm=fminf(24.f,fabsf((float)v.dy));
-        if(!rack.running) rack.drive_since=now;
-        if(now-rack.drive_since>=RACK_TIMEOUT) return -0x81031;
-        /* Allow for 100 ms of feedback latency and braking at RACK_ACC. */
-        if(v.dy<0 && rack.zero-a.pos<=rpm*.6f+3.f*rpm*rpm/RACK_ACC) return -0x81039;
-        if(!rack.running || now-rack.write_at>=30U) {
-            X_V2_Vel_LC_Control(6U,v.dy>0?0U:1U,RACK_ACC,rpm,false,6000U);
-            rack.write_at=now;rack.running=1;
+    if(!centered) {
+        /* One sample drives both axes. Hold each independently inside its
+         * deadband. The 10 ms control loop can reuse a still-current frame. */
+        if(abs(v.dx)>4) {
+            const float lead=48.f*360.f/8192.f;
+            actual=gm->rotor_angle*(360.f/8192.f);
+            rate=fmaxf(-30.f,fminf(30.f,-10.f*360.f/8192.f*v.dx));
+            rack.yaw=fmaxf(actual-lead,fminf(actual+lead,rack.yaw+rate*dt));
+            if(rack.yaw<=0.f || rack.yaw>=360.f) return -0x81038;
+            gimbal_track_angle(rack.yaw);rack.turning=1;
+        } else if(rack.turning) rack_hold_x(gm);
+        if(abs(v.dy)>6) {
+            float rpm=fminf(RACK_MAX_RPM,fabsf((float)v.dy));
+            float brake=fmaxf(rpm,fabsf(a.rpm));
+            if(!rack.running) rack.drive_since=now;
+            if(now-rack.drive_since>=RACK_TIMEOUT) return -0x81031;
+            /* Keep the inward guard active even while X is moving. */
+            if(v.dy<0 && rack.zero-a.pos<=brake*.6f+3.f*brake*brake/RACK_ACC) return -0x81039;
+            if(!rack.running || now-rack.write_at>=RACK_UPDATE_MS) {
+                X_V2_Vel_LC_Control(6U,v.dy>0?0U:1U,RACK_ACC,rpm,false,6000U);
+                rack.write_at=now;rack.running=1;
+            }
+        } else if(rack.running) {
+            X_V2_Stop_Now(6U,false);rack.running=0;
         }
-        raw_stage="ID6 Y";return 0;
+        raw_stage=rack.turning?(rack.running?"GM X + ID6 Y":"GM X"):"ID6 Y";
+        return 0;
     }
-    if(rack.running) {rack_stop_track(now,gm);return 0;}
-    if((int32_t)(a.vel_tick-rack.after)<=0 || (int32_t)(a.pos_tick-rack.after)<=0 ||
+    raw_stage="CAL CHECK";
+    if(rack.turning || rack.running) {rack_stop_track(now,gm);return 0;}
+    if(!fresh || !gimbal_is_target_reached(gm->rotor_angle,gm->rotor_speed) ||
+       (int32_t)(a.vel_tick-rack.after)<=0 || (int32_t)(a.pos_tick-rack.after)<=0 ||
        fabsf(a.rpm)>2.f) return 0;
-    if(!fresh || !stable_cap(&v)) {raw_stage="CAL CHECK";return 0;}
     rack.yaw=gm->rotor_angle*(360.f/8192.f);
     gimbal_track_angle(rack.yaw);
     rack.locked=a.pos;rack.calibrated=1;
-    /* A non-target already centred at calibration is valid evidence.
-     * A target used for calibration is never picked during that dwell. */
-    dwell.armed=(v.color!=aq.color);dwell.other=v.capture;
-    raw_stage=dwell.armed?"WAIT TARGET":"WAIT CHANGE";
+    /* Remember the pose immediately. A single cap cannot prove a new
+     * dwell. Start the existing witness timer only for a non-target. */
+    dwell.armed=0;dwell.color=0;
+    if(v.color!=aq.color) (void)stable_cap(&v);
+    raw_stage="WAIT CHANGE";
     return 0;
 }

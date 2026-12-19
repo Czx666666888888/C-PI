@@ -198,7 +198,7 @@ void can_SendCmd(__IO uint8_t *cmd, uint8_t len)
     if (!cmd || len<3U) return;
 #if CPI_ID5_CHECKED_TX
     const bool checked=(cmd[0]==5U && (cmd[1]==0xF3U || cmd[1]==0xFDU || cmd[1]==0xFEU)) ||
-                       (cmd[0]==6U && cmd[1]==0xFDU);
+                       (cmd[0]==6U && (cmd[1]==0xFDU || cmd[1]==0xC6U || cmd[1]==0xFEU));
     volatile id5_tx_stats_t *stats=cmd[0]==6U?&g_id6_tx:&g_id5_tx;
     const uint32_t start=(checked || cmd[0]==5U)?HAL_GetTick():0U;
     if (cmd[0]==5U) g_id5_service_tick=start;

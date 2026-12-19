@@ -39,9 +39,9 @@ uint32_t HAL_CAN_GetTxMailboxesFreeLevel(CAN_HandleTypeDef *h) {
 int HAL_CAN_AddTxMessage(CAN_HandleTypeDef *h,CAN_TxHeaderTypeDef *r,uint8_t *b,uint32_t *m) {
  (void)h;assert(host_primask && !r->TransmitGlobalTime);
  *m=host_box;
- if(r->IDE==CAN_ID_EXT && (b[0]==0xFD || b[0]==0xF3 || b[0]==0xFE)) {
+ if(r->IDE==CAN_ID_EXT && (b[0]==0xFD || b[0]==0xC6 || b[0]==0xF3 || b[0]==0xFE)) {
    unsigned part=r->ExtId&255U, result=3U;
-   assert((r->ExtId>>8)==5 || ((r->ExtId>>8)==6 && b[0]==0xFD));
+   assert((r->ExtId>>8)==5 || ((r->ExtId>>8)==6 && (b[0]==0xFD || b[0]==0xC6 || b[0]==0xFE)));
    assert(part<2 && (b[0]!=0xFD || r->DLC==8));
    id5_count[part]++;
    if(part==fault_fragment) {
@@ -110,6 +110,21 @@ int main(int argc,char **argv) {
    can_SendCmd(move,sizeof move);
    assert(id5_count[0]==1 && id5_count[1]==1 && g_id6_tx.last_failed_id==0x601);
    assert(g_id6_tx.error==1 && g_id5_tx.error==0 && g_chassis_can_tx_drop_count==1);
+   /* 100 Hz C6 writes: two fragments, then a checked single-frame stop. */
+   {
+     uint8_t vel[]={6,0xc6,0,1,44,0,240,0,0x17,0x70,0x6b};
+     uint8_t halt[]={6,0xfe,0x98,0,0x6b};
+     unsigned ok=g_id6_tx.ok;
+     tx_error=0;id5_count[0]=id5_count[1]=0;
+     for(unsigned i=0;i<100;i++) {
+       tick+=10;losses=(i==50);
+       can_SendCmd(vel,sizeof vel);
+     }
+     assert(id5_count[0]==100 && id5_count[1]==101 && g_id6_tx.ok-ok==200);
+     fault_fragment=0;losses=1;can_SendCmd(halt,sizeof halt);
+     assert(id5_count[0]==102 && g_id6_tx.ok-ok==201 && g_chassis_can_tx_drop_count==1);
+     fault_fragment=1;tx_error=1;
+   }
    move[0]=5;id5_count[0]=id5_count[1]=0;
    can_SendCmd(move,sizeof move);
    assert(id5_count[0]==1 && id5_count[1]==1 && g_id5_tx.error==1 && g_id5_tx.last_failed_id==0x501);

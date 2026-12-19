@@ -25,6 +25,8 @@ static unsigned stops,closes,opens,enables,rack_stops,rack_moves,rack_speed;
 static unsigned clears,reenables;
 static struct {uint32_t ok;} g_id6_tx;
 static unsigned fd_parts=2;
+static float last_rpm;
+static unsigned last_dir;
 static float rack_pos=12.0f;
 #define X_V2_Modify_Ctrl_Mode(addr,save,mode) assert((addr)==6 && !(save) && (mode))
 #define X_V2_Modify_FOC_mA(addr,save,ma) assert((addr)==6 && !(save) && (ma)==6000)
@@ -32,7 +34,7 @@ static float rack_pos=12.0f;
 #define X_V2_Reset_Clog_Pro(addr) do {assert((addr)==6);clears++;} while(0)
 #define X_V2_Origin_Modify_Params(addr,sv,mode,dir,rpm,ms,sl,ma,t,pot) assert((addr)==6 && (mode)==2 && !(dir) && (ma)==800)
 #define X_V2_Origin_Trigger_Return(addr,mode,sync) assert((addr)==6 && (mode)==2)
-#define X_V2_Vel_LC_Control(addr,dir,acc,rpm,sync,ma) do {assert((addr)==6 && (rpm)<=24 && (ma)==6000);rack_speed++;} while(0)
+#define X_V2_Vel_LC_Control(addr,dir,acc,rpm,sync,ma) do {assert((addr)==6 && (rpm)<=24 && (ma)==6000);last_rpm=(rpm);last_dir=(dir);rack_speed++;} while(0)
 #define gimbal_track_angle(a) (angle=(a))
 
 static int pwm_ok=1;
@@ -325,7 +327,14 @@ static void rack_fault_tests(void) {
     rack_flags=0x100;assert(rack_step(2720,&gm)==-R_DISABLED && reenables==1);
     rack_flags=0x101;assert(!rack_step(2730,&gm));
     assert(rack_step(3730,&gm)==-R_UNSTABLE);
-    rack.state=R_TRACK;
+    /* A simultaneous X request must not bypass the inward brake check. */
+    test_clock=4000;
+    rack.running=0;rack_watch(3990);rack.zero=0;rack.yaw=210;
+    feedback[1]=(axis_feedback_t){.pos_seen=1,.vel_seen=1,.vel_tick=4000,.pos_tick=4000,.pos=-12,.rpm=24};
+    raw_aim=(raw_aim_t){aq.id,3999,30,-8,1,1,1};
+    gm.rotor_angle=4778;
+    assert(rack_step(4000,&gm)==-0x81039 && !rack_speed);
+    raw_aim.valid=0;rack.running=1;
     rack_abort();assert(rack_stops==before+1 && !rack.active);
     rack_stops=0;
     memset((void *)feedback,0,sizeof(feedback));
@@ -465,11 +474,29 @@ int main(void) {
                 puts("PASS raw wait 160s, same request, no lift/grip");
             }
             if(arm_box.action==PICK_RAW) {
-                see(3,30,20,5);assert(angle==210.f && !rack_speed);
-                see(3,30,20,1);assert(angle<210.f && !rack_speed);
-                see(3,0,20,1);see(3,0,20,6);assert(rack_speed && !rack.calibrated);
-                rack_pos=-113.5f;raw_aim.valid=0;step();assert(rack_stops==1);
-                see(1,0,0,6);assert(rack.calibrated && !dwell.armed && ast==A_ALIGN);
+                reached=0;
+                see(3,30,60,1);
+                assert(angle<210.f && rack_speed==1 && last_rpm==24 && !last_dir);
+                assert(rack.turning && rack.running && !strcmp(raw_stage,"GM X + ID6 Y"));
+                test_clock=task04_tick+9;competition_arm_poll(test_clock);
+                assert(rack_speed==1);
+                test_clock=task04_tick+10;competition_arm_poll(test_clock);
+                assert(rack_speed==2);
+                see(3,0,20,1);
+                assert(!rack.turning && rack.running && rack_speed==3 && !rack_stops);
+                see(3,30,0,1);
+                assert(rack.turning && !rack.running && rack_stops==1);
+                see(3,30,-20,1);
+                assert(rack.turning && rack.running && last_dir && last_rpm==20);
+                rack_pos=-113.5f;raw_aim.valid=0;step();
+                assert(!rack.running && !rack.turning && rack_stops==2);
+                see(1,20,10,1);assert(rack.running && rack.turning);
+                see(1,0,0,1);assert(!rack.running && !rack.turning && !rack.calibrated);
+                step();assert(!rack.calibrated && dwell.following==1);
+                see(1,0,0,1);assert(!rack.calibrated);
+                reached=1;step();assert(!rack.calibrated);
+                see(1,0,0,1);assert(rack.calibrated && !dwell.armed && ast==A_ALIGN);
+                puts("PASS first frame parallel XY, 10 ms C6, independent stops, loss and fresh centre");
                 assert(rack.locked==-113.5f);
                 see(1,0,0,10);assert(ast==A_ALIGN);
                 raw_aim.valid=0;step();see(1,0,0,7);assert(ast==A_ALIGN);
