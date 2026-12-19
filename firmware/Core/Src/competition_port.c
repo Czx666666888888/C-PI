@@ -1435,6 +1435,7 @@ static void arm_finish(uint32_t error,uint8_t raised) {
     r.received=1;
     if(!error) {
 
+        if(aq.action==PICK_RAW) dwell.armed=0;
         idle_pose=1;
         idle_lift=raised?ap->carry_lift_deg:ap->contact_lift_deg;
         idle_angle=(aq.action==PICK_RAW || ast==A_RESTORE_RAW)?rack.yaw:COMP_WORK_DEG;
@@ -1547,6 +1548,7 @@ int16_t competition_arm_poll(uint32_t now) {
     taskENTER_CRITICAL();box=arm_box;taskEXIT_CRITICAL();
     if(ast==A_IDLE && box.id && box.id!=aq.id) {
         if(!valid) return 0; /* bounded globally by ready/action deadline */
+        dwell.armed=0; /* Never reuse a change from another arm request. */
         aq=box;ap=&cfg()->poses[pose_index()];arm_started=now;
         if(car_action()) {
             if(aq.slot>=3U) {arm_finish(0x81014,0);return 0;}

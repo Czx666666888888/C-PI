@@ -291,7 +291,7 @@ static int sample_stop(uint32_t t,unsigned color,int dx) {
 static void start_stop_test(void) {
     rack.calibrated=1;rack.locked=0;aq.color=1;reached=1;
     rack_watch(800);
-    assert(!sample_stop(900,2,21) && !dwell.armed);
+    assert(!sample_stop(900,2,21) && dwell.armed);
     assert(!sample_stop(1032,2,21) && dwell.armed);
     assert(!sample_stop(1164,1,25));
 }
@@ -311,10 +311,19 @@ static void gap_tests(void) {
     start_stop_test();assert(!sample_stop(1296,0,0));
     assert(!sample_stop(1447,0,0) && !dwell.color && !dwell.in_gap);
     start_stop_test();assert(!sample_stop(1296,0,0));
-    assert(!sample_stop(1428,2,25) && dwell.color==2 && dwell.first==1428);
+    assert(!sample_stop(1428,2,25) && dwell.armed && !dwell.color && dwell.last==1428);
     rack_watch(800);assert(!sample_stop(900,1,25));
     assert(!sample_stop(1032,0,0) && !sample_stop(1164,1,25) && !dwell.armed);
     assert(!sample_stop(1296,1,25) && !dwell.armed);
+    assert(!sample_stop(1296,5,21) && !dwell.armed); /* replayed timestamp */
+    assert(!sample_stop(1200,5,21) && !dwell.armed); /* older capture */
+    assert(!sample_stop(1400,5,21) && dwell.armed && !strcmp(raw_stage,"WAIT TARGET"));
+    for(unsigned t=1500;t<=6000;t+=100) assert(!sample_stop(t,0,0) && dwell.armed);
+    assert(!sample_stop(6100,1,20) && !sample_stop(6199,1,30));
+    assert(sample_stop(6200,1,30)==1 && dwell.armed);
+    rack_watch(6300);assert(!dwell.armed);
+    assert(!sample_stop(6400,1,20) && !sample_stop(6500,1,20));
+    puts("PASS single other colour, 4.5s empty, 99/100 ms target, latch through descent and new request reset");
     raw_aim=(raw_aim_t){0};memset(&dwell,0,sizeof(dwell));
     memset((void *)feedback,0,sizeof(feedback));
     puts("PASS 132 ms capture, 100 ms stability, 150/151 ms empty grace, 301 ms spacing accepted, drift and rearm");
@@ -542,17 +551,16 @@ int main(void) {
                 assert(rack.locked==-113.5f);
                 see(1,0,0,10);assert(ast==A_ALIGN);
                 raw_aim.valid=0;step();see(1,0,0,7);assert(ast==A_ALIGN);
-                see(2,0,0,1);see(1,0,0,7);assert(ast==A_ALIGN);
-                see(2,0,0,6);assert(dwell.armed);
+                see(5,0,0,1);assert(dwell.armed && ast==A_ALIGN);
                 see(1,25,9,1);for(int k=0;k<6;k++) step();assert(ast==A_ALIGN);
                 raw_aim=(raw_aim_t){.request=aq.id,.capture=test_clock+1,.empty=1,.seq=88};
                 step();assert(ast==A_ALIGN && dwell.in_gap && !strcmp(raw_stage,"EMPTY HOLD"));
                 for(int k=0;k<5;k++) step();
                 assert(ast==A_ALIGN && dwell.in_gap && dwell.armed);
                 unsigned prior=lift_moves;
-                see(1,25,9,1);assert(ast==A_LOWER && entered && lift_moves==prior+1);
+                see(1,25,9,1);assert(ast==A_LOWER && entered && lift_moves==prior+1 && dwell.armed);
                 assert(rack_moves==1 && !need_align);
-                puts("PASS calibration resumes, skips first target, tolerates brief gaps, rejects flicker and duplicate frames");
+                puts("PASS calibration resumes, skips first target, tolerates brief gaps and rejects duplicate frames");
             } else {
                 step();align_finished=2;step();
                 assert(need_align && align_released==2 && ast==A_ALIGN);
@@ -583,7 +591,7 @@ int main(void) {
             if(ast==A_GRIP) assert(fabsf(raw_lift+242.3f-settings.poses[p].contact_lift_deg)<0.01f);
         }
         if(arm_box.action==PICK_RAW) {
-            assert(rack_moves==2 && rack.state==R_PARK && rack_pos==-104.5f);
+            assert(!dwell.armed && rack_moves==2 && rack.state==R_PARK && rack_pos==-104.5f);
             n=0;arm_box.id++;arm_box.action=STOW;arm_box.slot=2;
             float yaw=rack.yaw;
             for(int k=0;k<260 && arm_result.id!=arm_box.id;k++) step();
@@ -597,9 +605,8 @@ int main(void) {
             see(2,25,9,10);assert(!dwell.armed && ast==A_ALIGN);
             see(4,35,-20,6);assert(dwell.armed);
             for(int k=0;k<80;k++) see(2,40+(k%8)*3,30,1);
-            assert(!dwell.armed && ast==A_ALIGN && angle==yaw && rack_speed==speeds);
-            see(2,25,9,7);assert(ast==A_ALIGN);
-            see(5,25,9,6);assert(dwell.armed);
+            assert(dwell.armed && ast==A_ALIGN && angle==yaw && rack_speed==speeds);
+            see(5,25,9,1);assert(dwell.armed);
             /* Both extremes are near the first frame, but span 11 pixels. */
             see(2,25,9,1);see(2,20,9,4);see(2,31,9,1);assert(ast==A_ALIGN);
             see(2,31,4,4);see(2,31,20,1);assert(ast==A_ALIGN);

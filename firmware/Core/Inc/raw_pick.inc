@@ -192,11 +192,10 @@ static void rack_stop_track(uint32_t now,const moto_info_t *gm) {
 #define RAW_DRIFT_PX 10
 #define RAW_ALIGN_PX 10
 #define RAW_EMPTY_MS 150U
-#define RAW_CHANGE_MS 1500U
 static struct {
     uint8_t color,following,armed,have_frame;
     uint16_t seq;
-    uint32_t first,last,other;
+    uint32_t first,last;
     uint32_t empty_at,empty_capture;
     uint8_t in_gap;
     int16_t min_x,max_x,min_y,max_y;
@@ -210,6 +209,12 @@ static void rack_watch(uint32_t now) {
     memset(&dwell,0,sizeof(dwell));
     rack.state=R_TRACK;rack.last=rack.after=now;rack.started=0;
     raw_stage=rack.calibrated?"WAIT CHANGE":"WAIT BLOCK";
+}
+/* One fresh non-target proves a change for this pick. It can never
+ * contribute time or coordinates to the target stability window. */
+static void raw_changed(void) {
+    dwell.armed=1;dwell.color=0;
+    raw_stage="WAIT TARGET";
 }
 static uint8_t stable_cap(const raw_aim_t *v) {
     /* The stability duration and maximum spacing of valid samples are independent. */
@@ -225,7 +230,6 @@ static uint8_t stable_cap(const raw_aim_t *v) {
         if(v->dy<dwell.min_y) dwell.min_y=v->dy;
         if(v->dy>dwell.max_y) dwell.max_y=v->dy;
     }
-    dwell.seq=v->seq;dwell.last=v->capture;dwell.have_frame=1;
     return v->capture-dwell.first>=RAW_STABLE_MS;
 }
 static int rack_step(uint32_t now,const moto_info_t *gm) {
@@ -330,7 +334,6 @@ static int rack_step(uint32_t now,const moto_info_t *gm) {
     }
     taskENTER_CRITICAL();v=raw_aim;taskEXIT_CRITICAL();
     dt=fminf(.04f,(now-rack.last)*.001f);rack.last=now;
-    if(dwell.armed && now-dwell.other>RAW_CHANGE_MS) dwell.armed=0;
     /* A zero-count localization from the active task is distinct from a
      * stale link, a tie or a lost OPS hold. Never drive or pick on a gap. */
     uint8_t current=(v.request==aq.id && now-v.capture<=350U &&
@@ -362,15 +365,14 @@ static int rack_step(uint32_t now,const moto_info_t *gm) {
     if(rack.calibrated) {
         /* No more image-driven motor commands until the next batch. */
         if(!fresh) return 0;
+        dwell.seq=v.seq;dwell.last=v.capture;dwell.have_frame=1;
+        if(v.color!=aq.color) {raw_changed();return 0;}
+        if(!dwell.armed) {raw_stage="WAIT CHANGE";return 0;}
         if(fabsf(a.rpm)>2.f) {
             dwell.color=0;raw_stage="WAIT POSE";return 0;
         }
         if(!stable_cap(&v)) {raw_stage="STABLE 100";return 0;}
-        if(v.color!=aq.color) {
-            dwell.armed=1;dwell.other=v.capture;raw_stage="WAIT TARGET";return 0;
-        }
-        if(!dwell.armed) {raw_stage="WAIT CHANGE";return 0;}
-        dwell.armed=0;rack.state=R_LOCK;raw_stage="PICK";return 1;
+        rack.state=R_LOCK;raw_stage="PICK";return 1;
     }
     if(dwell.following && v.color!=dwell.following) {
         rack_stop_track(now,gm);dwell.following=dwell.color=0;rack.started=0;
@@ -421,10 +423,8 @@ static int rack_step(uint32_t now,const moto_info_t *gm) {
     rack.yaw=gm->rotor_angle*(360.f/8192.f);
     gimbal_track_angle(rack.yaw);
     rack.locked=a.pos;rack.calibrated=1;
-    /* Remember the pose immediately. A single cap cannot prove a new
-     * dwell. Start the existing witness timer only for a non-target. */
-    dwell.armed=0;dwell.color=0;
-    if(v.color!=aq.color) (void)stable_cap(&v);
-    raw_stage="WAIT CHANGE";
+    /* Calibration itself may supply the one non-target observation. */
+    if(v.color!=aq.color) raw_changed();
+    else raw_stage="WAIT CHANGE";
     return 0;
 }
