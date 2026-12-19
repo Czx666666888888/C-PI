@@ -5,6 +5,7 @@
 #include "id6_relative.h"
 #include "competition_config.h"
 #include <assert.h>
+#include <stdbool.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,13 +21,24 @@ enum { CAN1=1, CAN_ID_EXT=4, CAN_RTR_DATA=0 };
 #define taskEXIT_CRITICAL()
 #define vTaskSuspendAll()
 #define xTaskResumeAll() 0
-static unsigned stops,closes,opens,enables;
+static unsigned stops,closes,opens,enables,rack_stops,rack_moves,rack_speed;
+static float rack_pos=12.0f;
+#define X_V2_Modify_Ctrl_Mode(addr,save,mode) assert((addr)==6 && !(save) && (mode))
+#define X_V2_Modify_FOC_mA(addr,save,ma) assert((addr)==6 && !(save) && (ma)==6000)
+#define X_V2_Origin_Interrupt(addr) ((void)0)
+#define X_V2_Reset_Clog_Pro(addr) ((void)0)
+#define X_V2_Origin_Modify_Params(addr,sv,mode,dir,rpm,ms,sl,ma,t,pot) assert((addr)==6 && (mode)==2 && !(dir) && (ma)==800)
+#define X_V2_Origin_Trigger_Return(addr,mode,sync) assert((addr)==6 && (mode)==2)
+#define X_V2_Vel_LC_Control(addr,dir,acc,rpm,sync,ma) do {assert((addr)==6 && (rpm)<=24 && (ma)==6000);rack_speed++;} while(0)
+#define gimbal_track_angle(a) (angle=(a))
+
 static int pwm_ok=1;
-#define X_V2_Stop_Now(addr,...) do {assert((addr)==5U);stops++;} while(0)
-#define X_V2_En_Control(addr,...) do {assert((addr)==5U);enables++;} while(0)
-enum { S_CPOS=0x36, S_VEL=0x35 };
+#define X_V2_Stop_Now(addr,...) do {if((addr)==6U) rack_stops++;else stops++;} while(0)
+#define X_V2_En_Control(addr,...) do {if((addr)==5U) enables++;} while(0)
+enum { S_FLAG=0x3a, S_OFLAG=0x3b, S_CPOS=0x36, S_VEL=0x35 };
 static unsigned reads;
 static void X_V2_Read_Sys_Params(unsigned addr,unsigned query) {
+    if(addr==6U) return;
     assert(addr==5U && query==(reads%2?S_VEL:S_CPOS));
     reads++;
 }
@@ -41,7 +53,9 @@ static void move_fake(unsigned addr,unsigned dir,float deg) {
     }
     raw_lift+=dir?-deg:deg;
 }
-#define X_V2_Traj_Pos_Control(addr,dir,acc,dec,rpm,deg,ref,sync) do { assert((rpm)==CPI_ID5_TEST_RPM); move_fake(addr,dir,deg); } while(0)
+#define X_V2_Traj_Pos_Control(addr,dir,acc,dec,rpm,deg,ref,sync) do { if((addr)==6U) { \
+    assert((ref)==1U && (acc)==300U && (rpm)==30.f && !(dir)); \
+    rack_pos=-(deg);rack_moves++; } else { assert((rpm)==CPI_ID5_TEST_RPM); move_fake(addr,dir,deg); } } while(0)
 #define visual_y_align_init()
 #define visual_y_align_release()
 #define visual_y_chassis_hold(v) (*(v)=42,1)
@@ -94,6 +108,7 @@ static void step(void) {
         axis_feedback_t a={0};a.pos_seen=a.vel_seen=1;a.frames=a.vel_tick=a.pos_tick=task04_tick;
         a.pos=raw_lift;
         feedback[0]=a;
+        a.pos=rack_pos;feedback[1]=a;
     }
     arm_state_t previous=ast;
     int v=competition_arm_poll(task04_tick);
@@ -162,11 +177,11 @@ static void startup_oled_test(void) {
     assert(!competition_format_oled(rows) && strstr(rows[0],"WAIT TASK CODE"));
     ast=A_ALIGN;g_mission.request.action=PICK_RAW;g_mission.request.id=12;
     raw_view=(raw_view_t){.request=12,.want=6,.seen=6,.match_ok=1,.dx=-6,.dy=4,
-                          .stable_ms=141,.stage="STABILITY"};
+                          .stage="GM X"};
     assert(competition_format_oled(rows) && strstr(rows[0],"ARM:5"));
     assert(strstr(rows[1],"LIGHT BLUE") && strstr(rows[2],"LIGHT BLUE"));
     assert(strstr(rows[3],"DX:-6 DY:4") && strstr(rows[4],"MATCH:YES"));
-    assert(strstr(rows[5],"STABILITY") && strstr(rows[6],"141/150ms"));
+    assert(strstr(rows[5],"GM X") && strstr(rows[6],"M6:"));
     for(int i=0;i<8;i++) assert(strlen(rows[i])<=21);
     raw_view.last="FILTER";
     assert(competition_format_oled(rows) && strstr(rows[4],"LAST:FILTER"));
@@ -203,7 +218,25 @@ static void polling_test(void) {
     memset((void*)feedback,0,sizeof(feedback));reads=0;
     puts("PASS ID5 alternating polls, no burst, ISR tick race, RPM loss at 100ms");
 }
+static void rack_fault_tests(void) {
+    moto_info_t gm={0};
+    unsigned before=rack_stops;
+    test_clock=1200;competition_arm_init();
+    rack_begin(1200);
+    rack.state=R_HOME;rack.rx=1200;
+    assert(rack_step(1700,&gm)==-0x81033);
+    rack_home=0x108;
+    assert(rack_step(1701,&gm)==-0x81032);
+    rack.state=R_TRACK;rack.running=1;
+    feedback[1]=(axis_feedback_t){.pos_seen=1,.vel_seen=1,.vel_tick=1100,.pos_tick=1200};
+    assert(rack_bad(1200));
+    rack_abort();assert(rack_stops==before+1 && !rack.active);
+    rack_stops=0;
+    memset((void *)feedback,0,sizeof(feedback));
+    puts("PASS ID6 home timeout, home failure, stale speed and abort");
+}
 int main(void) {
+    rack_fault_tests();
     startup_oled_test();
     settings=g_competition_config;polling_test();
     assert(settings.poses[AP_CAR].extend_deg==0);
@@ -264,6 +297,10 @@ int main(void) {
         for(int i=0;i<15;i++) {step();assert(arm_result.id!=arm_box.id);}
         reached=1;
         for(int i=0;i<15 && arm_result.id!=arm_box.id;i++) step();
+        if(arm_box.action==PICK_RAW) {
+            assert(rack_moves==2 && rack.state==R_PARK && rack_pos==-104.5f);
+            rack.active=0;angle=210;gimbal_goto_angle(210);
+        }
         assert(arm_result.id==arm_box.id && !arm_result.material && arm_result.mechanical);
         assert(grip==(take?settings.grip_close_deg:settings.grip_open_deg) && angle==210 && ast==A_IDLE);
         assert(n==2 && commands[0]==slot*30 && commands[1]==210);
@@ -287,6 +324,20 @@ int main(void) {
             assert(need_align && ast==A_ALIGN && angle==210 && fabsf(raw_lift+242.3f-720)<0.01f);
             if(arm_box.action==PICK_RAW) {
                 int saved_closes=closes,saved_moves=lift_moves;
+                CAN_HandleTypeDef bus={CAN1};
+                CAN_RxHeaderTypeDef h={CAN_ID_EXT,CAN_RTR_DATA,0x600U,3};
+                uint8_t d[8]={0x4c,2,0};
+                step();step();step();assert(rack.state==R_START);
+                competition_can_feedback(&bus,&h,d);assert(!rack_cfg);
+                d[2]=0x6b;competition_can_feedback(&bus,&h,d);step();
+                assert(rack.state==R_HOME);
+                d[0]=0x3b;d[1]=3;competition_can_feedback(&bus,&h,d);step();
+                assert(!rack_moves && rack.state==R_HOME);
+                d[1]=7;competition_can_feedback(&bus,&h,d);
+                d[1]=3;competition_can_feedback(&bus,&h,d);step();
+                d[0]=0x3a;d[1]=1;competition_can_feedback(&bus,&h,d);step();
+                step();assert(rack_moves==1 && rack_pos==-104.5f);
+                step();assert(rack.state==R_TRACK);
                 waiting_for_raw=1;
                 for(int i=0;i<8000;i++) step();
                 waiting_for_raw=0;
@@ -294,10 +345,21 @@ int main(void) {
                 assert(saved_closes==closes && saved_moves==lift_moves);
                 puts("PASS raw wait 160s, same request, no lift/grip");
             }
-            step();align_finished=2;step();
-            assert(need_align && align_released==2 && ast==A_ALIGN);
-            align_released=0;align_finished=1;step();
-            assert(align_released==1 && !need_align);
+            if(arm_box.action==PICK_RAW) {
+                raw_aim=(raw_aim_t){aq.id,test_clock,30,20,1};step();
+                assert(angle<210.f && !rack_speed && ast==A_ALIGN);
+                raw_aim.dx=0;step();raw_aim.capture=test_clock+1;step();
+                assert(rack_speed==1 && ast==A_ALIGN);
+                raw_aim.valid=0;step();assert(rack_stops==1 && ast==A_ALIGN);
+                raw_aim.valid=1;raw_aim.dy=0;step();assert(ast==A_ALIGN);
+                raw_aim.capture=test_clock+1;step();assert(ast==A_LOWER);
+                assert(rack_moves==1 && !need_align);
+            } else {
+                step();align_finished=2;step();
+                assert(need_align && align_released==2 && ast==A_ALIGN);
+                align_released=0;align_finished=1;step();
+                assert(align_released==1 && !need_align);
+            }
         }
         if(arm_box.action==PICK_RAW) {
             unsigned before=closes,moves=lift_moves,prior_stops=stops;
@@ -321,6 +383,10 @@ int main(void) {
             assert(!need_align);
             if(ast==A_GRIP) assert(fabsf(raw_lift+242.3f-settings.poses[p].contact_lift_deg)<0.01f);
         }
+        if(arm_box.action==PICK_RAW) {
+            assert(rack_moves==2 && rack.state==R_PARK && rack_pos==-104.5f);
+            rack.active=0;angle=210;gimbal_goto_angle(210);
+        }
         assert(arm_result.id==arm_box.id && !arm_result.material && arm_result.mechanical);
     }
     n=0;arm_box.id++;arm_box.action=ARM_STOW;
@@ -328,7 +394,7 @@ int main(void) {
     assert(arm_result.id==arm_box.id && arm_result.mechanical && lift_moves);
     step();assert(fabsf(raw_lift+242.3f)<0.01f && fabsf(lift_ref.zero+242.3f)<0.01f);
     puts("PASS Task06 ID5 nonzero boot, five relative heights and return to original mark");
-    puts("PASS Task06 fixed reach without ID6, loss/reacquire, empty-hand XY at +720, placement without camera (synthetic)");
+    puts("PASS Task06 raw rack home/track/return, loss/reacquire, empty-hand XY at +720, placement without camera (synthetic)");
     puts("PASS Task06 STOW/TAKE A/B/C; decreasing returns -150/-180/-210 and idle hold (synthetic)");
     for(int j=0;j<3;j++) {
         CAN_HandleTypeDef bus={CAN1};

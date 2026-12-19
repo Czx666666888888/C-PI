@@ -45,7 +45,12 @@ int main(void) {
     gimbal_goto_angle(60.0f);
     assert(gimbal_is_target_reached(1433,0));
     assert(!gimbal_is_target_reached(1434,0));
+    gimbal_goto_angle(210.f);
+    gimbal_track_angle(208.f);
+    assert(gimbal_update(encoder(210),0)<0);
     gimbal_stop();
+    gimbal_track_angle(60.f);
+    assert(!gimbal_update(encoder(210),0));
     assert(!gimbal_is_target_reached(1365,0));
     puts("PASS competition GM6020 arrival +/-3 deg, wrap, speed and disarm");
     return 0;

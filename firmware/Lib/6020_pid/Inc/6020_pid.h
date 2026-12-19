@@ -38,6 +38,7 @@ void    gimbal_goto_zero(void);
 /* Explicit one-shot target. Requires fresh CAN feedback; a feedback gap cancels
  * the target. Fresh data alone cannot rearm it; submit a new target after recovery. */
 void    gimbal_stop(void); /* Owner only: disarm/reset, no CAN send. */
+void    gimbal_track_angle(float deg); /* Active goal only; preserve PID and feedback epoch. */
 void    gimbal_goto_angle(float deg);    /* 通用: 转到任意角度(°) */
 /* Car slots only: increasing from 210 to 30/60, decreasing on return. */
 void    gimbal_goto_via_zero(float deg, uint8_t increasing);

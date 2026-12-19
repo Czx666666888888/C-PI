@@ -34,11 +34,16 @@ static volatile axis_feedback_t feedback[2]; /* motor5 lift, motor6 reach */
 #define ID5_NO_REPLY 0x100U
 static volatile uint16_t enable_reply,move_reply;
 static volatile uint16_t id5_rejected;
+static volatile uint16_t rack_cfg,rack_ack,rack_home,rack_flags;
 /* Raw OLED snapshot: Task04 publishes, display task only reads. */
-#define RAW_STABLE_MS 150U
+/* Task04 publishes only a fresh selected observation while OPS holds R. */
+typedef struct { uint32_t request,capture; int16_t dx,dy; uint8_t valid; } raw_aim_t;
+static volatile raw_aim_t raw_aim;
+static const char * volatile raw_stage;
+static volatile int raw_reach10;
 typedef struct {
     uint32_t request;
-    uint16_t stable_ms;
+
     int16_t dx,dy;
     uint8_t want,seen,match_ok;
     const char *stage,*last;
@@ -130,12 +135,10 @@ volatile competition_fault_t g_competition_fault;
 static volatile uint8_t arm_last_stage;
 static uint8_t dispatched,qr_step,qr_locked,qr_task_sent,xy_started;
 static uint32_t work_hold,xy_stop,hold_at;
-static uint32_t nav_id,stable_at,stable_frames,qr_at,qr_session_at,xy_wait_at,source_stable_at;
+static uint32_t nav_id,stable_at,stable_frames,qr_at,qr_session_at,xy_wait_at;
 static uint32_t xy_id,expected_generation;
 static uint8_t expected_pi_task,pi_bound;
-static uint16_t stable_seq;
-static int16_t stable_dx,stable_dy;
-static uint8_t stable,source_stable,selector_set;
+static uint8_t stable,selector_set;
 
 static char locked_code[16];
 static uint32_t pi_errors,ops_errors,can_errors;
@@ -193,8 +196,19 @@ void competition_can_feedback(CAN_HandleTypeDef *can,const CAN_RxHeaderTypeDef *
     if(can->Instance!=CAN1 || h->IDE!=CAN_ID_EXT || h->RTR!=CAN_RTR_DATA ||
        (h->ExtId!=0x500U && h->ExtId!=0x600U)) return;
 #if CPI_COMPETITION_ENABLE
-    if(h->ExtId!=0x500U) return;
-    if(h->DLC==3U && d[2]==0x6BU) {
+    if(h->ExtId==0x600U && h->DLC==3U && d[2]==0x6BU) {
+        uint16_t v=0x100U|d[1];
+        switch(d[0]) {
+        case 0x4C: rack_cfg=v;return;
+        case 0x9A: rack_ack=v;return;
+        case 0x3B: /* Retain busy and failure even across two ISR arrivals. */
+            rack_home=v|(rack_home&0x208U)|((v&4U)?0x200U:0U);return;
+        case 0x3A: rack_flags=v|(rack_flags&12U);return;
+        case 0x45: case 0x46: case 0xC6: if(d[1]!=2U) feedback[1].errors++;return;
+        default:break;
+        }
+    }
+    if(h->ExtId==0x500U && h->DLC==3U && d[2]==0x6BU) {
         if(d[0]==0xF3U) enable_reply=d[1];
         if(d[0]==0xFDU) move_reply=d[1];
     }
@@ -600,7 +614,7 @@ static uint8_t leaving_stop(uint8_t phase,uint8_t batch,uint8_t item,float x,flo
 }
 static uint8_t route_axis(const mission_request_t *q,float x,float y) {
     if(q->phase==P_C_PLACE && q->cross_zone) {
-        /* The third raw alignment can leave both axes offset from R. */
+        /* Preserve the existing departure route from R. */
         if(q->kind==MC_NAV && q->slot==CP_R)
             return q->item==2U && q->x==cfg()->points[CP_R].x && q->y==cfg()->points[CP_R].y &&
                    q->yaw_deg==cfg()->raw_yaw_deg;
@@ -765,7 +779,7 @@ static void reset_selector(const mission_request_t *q) {
         s.color=q->color;
         pi_link_select_station(&s,NULL);
     }
-    selector_set=1;source_stable=0;xy_wait_at=HAL_GetTick();
+    selector_set=1;xy_wait_at=HAL_GetTick();
 }
 /* Task04 only. Compare observations only with the same empty-hand observation height.
  * Never inject a remembered centre into either motion controller. */
@@ -1000,27 +1014,13 @@ static void observe_poll(const mission_request_t *q,uint32_t now) {
     result.received=result.done=result.mechanical=result.observed=1;
     mission_accept(&g_mission,&result,now);dispatched=0;
 }
-/* Task04, PICK_RAW only. Compare capture-time positions rather than comparing
- * an old filtered pixel with the latest encoder reading. At 10ms per poll
- * the history covers the complete 400ms LOCALIZATION validity interval. */
-typedef struct { uint32_t tick;float x,y,yaw; } raw_pose_t;
-typedef struct { raw_pose_t pose;uint32_t at;int16_t dx,dy; } raw_point_t;
-static raw_pose_t raw_history[48];
-static uint8_t raw_head,raw_count;
-static struct {
-    raw_point_t anchor;
-    uint32_t last,empty_since,empty_capture;
-    uint8_t active,empty;
-} raw_watch;
-#define RAW_EMPTY_GRACE_MS 150U
-#define RAW_STABLE_DRIFT_PX 5
 static const char *raw_last;
 /* Start a new Pi tracker only at the observation height. A locked tracker
  * can keep searching its previous crop after a block leaves the turntable. */
 static uint32_t raw_session_id,raw_search_at;
 static uint8_t raw_block_session(const mission_request_t *q,uint32_t now) {
     static pi_localization_t loc;
-    if(!need_align || align_finished || xy_started || xy_stop || work_hold) {
+    if(!need_align || align_finished || xy_started || xy_stop) {
         raw_search_at=now;
         return 1;
     }
@@ -1035,126 +1035,34 @@ static uint8_t raw_block_session(const mission_request_t *q,uint32_t now) {
         raw_last="RESCAN";
     }
     if(!request_pi(PI_TASK_BLOCK)) return 0;
-    raw_session_id=q->id;raw_search_at=now;selector_set=0;
+    raw_aim.valid=0;raw_session_id=q->id;raw_search_at=now;selector_set=0;
     return 1;
 }
 
-static void raw_record_pose(void) {
-    raw_pose_t *p;
-    if(raw_count && raw_history[raw_head].tick==g_ops_pose.rx_tick) return;
-    raw_head=raw_count?(uint8_t)((raw_head+1U)%48U):0U;
-    if(raw_count<48U) raw_count++;
-    p=&raw_history[raw_head];p->tick=g_ops_pose.rx_tick;
-    p->x=g_ops_pose.x_m;p->y=g_ops_pose.y_m;p->yaw=g_ops_pose.yaw_rad;
-}
-static uint8_t raw_point(const pi_target_t *t,raw_point_t *p) {
-    uint8_t i;uint32_t best=41U;
-    p->at=t->last_rx_tick-t->age_ms;p->dx=t->dx;p->dy=t->dy;
-    for(i=0;i<raw_count;i++) {
-        uint32_t d=p->at-raw_history[i].tick;
-        if(d>0x7fffffffU) d=0U-d;
-        if(d<best) {best=d;p->pose=raw_history[i];}
-    }
-    return (uint8_t)(best<=40U);
-}
-static uint8_t raw_moving(const raw_point_t *a,const raw_point_t *b,float tolerance) {
-    float x=b->pose.x-a->pose.x,y=b->pose.y-a->pose.y;
-    float c=cosf(b->pose.yaw),s=sinf(b->pose.yaw);
-    float forward=c*x-s*y,left=(-s*x-c*y)*CPI_KEY_CHASSIS_DY_SIGN;
-    float travel=hypotf(forward,left),angle=b->pose.yaw-a->pose.yaw;
-    float u,v,along,cross;
-    /* Rotate the old point into the new camera axes. A fixed target then
-     * moves opposite actual translation. Do not use velocity gain as px/m. */
-    c=cosf(angle);s=sinf(angle);
-    u=b->dx-(c*a->dx+s*a->dy);v=b->dy-(-s*a->dx+c*a->dy);
-    if(travel<.001f) return (uint8_t)(fabsf(u)>tolerance || fabsf(v)>tolerance);
-    along=(u*forward+v*left)/travel;
-    cross=(v*forward-u*left)/travel;
-    return (uint8_t)(along>tolerance || fabsf(cross)>tolerance);
-}
-/* Refresh the motion reference during continuous XY, without braking.
- * Without pixel scale, motion along the expected direction can go undetected. */
-static uint8_t raw_track(const pi_target_t *t) {
-    raw_point_t p;uint32_t capture=t->last_rx_tick-t->age_ms;
-    /* Inside the XY deadband there is no translation to compensate. Do
-     * not restart arming or settling for a missing historic OPS sample. */
-    if(abs(t->dx-PI_GRIP_DX)<NAV_VISUAL_LIMIT_PX &&
-       abs(t->dy-PI_GRIP_DY)<NAV_VISUAL_LIMIT_PX) {
-        raw_watch.active=0;
-        return 1;
-    }
-    if(raw_watch.active && capture==raw_watch.last) return 1;
-    if(raw_watch.active && (int32_t)(capture-raw_watch.last)<0) {raw_last="TIME";return 0;}
-    if(!raw_point(t,&p)) {raw_last="POSE";return 0;}
-    /* Veto a departing block during XY, without requiring a stationary
-     * tight lock until the base has aligned and returned to OPS hold. */
-    if(raw_watch.active && raw_moving(&raw_watch.anchor,&p,NAV_VISUAL_LIMIT_PX)) {raw_last="MOVE";return 0;}
-    if(!raw_watch.active || (p.at-raw_watch.anchor.at>=160U &&
-       hypotf(p.pose.x-raw_watch.anchor.pose.x,p.pose.y-raw_watch.anchor.pose.y)>=.001f))
-        raw_watch.anchor=p;
-    raw_watch.active=1;raw_watch.last=capture;
-    return 1;
-}
-static void raw_retry(void) {
-    if(work_hold) {(void)ops_nav_stop();work_hold=0;}
-    else if(!xy_stop) visual_xy_runtime_cancel();
-    xy_stop=0;raw_watch.empty=0;source_stable=0;align_finished=2;
-}
-/* Before the first drive request, cancel XY without dropping the arm's
- * existing hold. Once driving, always use the full stop/release path. */
-static void raw_interrupted(const mission_request_t *q,uint8_t lost) {
-    source_stable=0;
-    if(xy_started) {
-        if(xy_stop || work_hold || (g_visual_xy.state!=VISUAL_XY_WAIT_LINK &&
-           g_visual_xy.state!=VISUAL_XY_WAIT_HOLD)) {raw_retry();return;}
-        visual_xy_runtime_cancel();
-        xy_started=0;
-    }
-    if(lost) reset_selector(q);
-}
 static void alignment_poll(uint32_t now) {
     pi_target_t target;const mission_request_t *q=&g_mission.request;
-    pi_target_t latest;
-    uint8_t raw=(uint8_t)(q->action==PICK_RAW);
+
     if(!need_align || align_finished || !pi_bound) return;
-    if(raw) {
-        raw_record_pose();
-        if(!selector_set) reset_selector(q);
-        pi_link_get_raw_target(&latest);
-        if(!latest.valid && (work_hold || (xy_stop && g_ops_nav.ack_id==xy_stop &&
-           g_ops_nav.state==OPS_NAV_STOPPED)) && latest.task==PI_TASK_BLOCK &&
-           latest.task_generation==expected_generation && pi_link_rearm_empty_raw(&latest)) {
-            /* Later empty frames must not extend this deadline. */
-            if(!raw_watch.empty) {
-                raw_watch.empty=1;raw_watch.empty_since=latest.last_rx_tick;
-            }
-            raw_watch.empty_capture=latest.last_rx_tick-latest.age_ms;
-            if(now-raw_watch.empty_since>RAW_EMPTY_GRACE_MS) {raw_last="EMPTY";raw_retry();return;}
-            /* Still complete the STOP -> HOLD handshake below. */
-        } else if(!latest.valid || latest.task!=PI_TASK_BLOCK || latest.task_generation!=expected_generation ||
-           latest.color!=q->color || (int32_t)(latest.last_rx_tick-latest.age_ms-xy_wait_at)<=0) {
-            uint8_t lost=pi_link_raw_lock_lost();
-            if(lost || xy_started) raw_last=lost?"LOCK":"FRAME";
-            raw_interrupted(q,lost);
+    if(q->action==PICK_RAW) {
+        raw_aim_t v={0};
+        if(!selector_set || pi_link_raw_lock_lost()) {
+            raw_aim.valid=0;
+            reset_selector(q);
+        }
+        if(!work_hold) {
+            work_hold=ops_nav_hold_at(g_ops_pose.x_m,g_ops_pose.y_m,g_ops_pose.yaw_deg);
+            if(!work_hold) fault(ME_REQUEST,0x73005,now);
             return;
         }
-        if(raw_watch.empty && latest.valid) {
-            uint32_t capture=latest.last_rx_tick-latest.age_ms;
-            if(latest.last_rx_tick-raw_watch.empty_since>RAW_EMPTY_GRACE_MS) {
-                raw_last="EMPTY";raw_retry();return;
-            }
-            if((int32_t)(capture-raw_watch.empty_capture)<=0 ||
-               (source_stable && (int32_t)(capture-raw_watch.last)<=0)) {
-                if(now-raw_watch.empty_since>RAW_EMPTY_GRACE_MS) raw_retry();
-                return;
-            }
-            /* Skip all time between the last good capture and recovery. */
-            if(source_stable) source_stable_at+=capture-raw_watch.last;
-            raw_watch.empty=0;
-        }
-        if(xy_started && !xy_stop && !work_hold && !raw_track(&latest)) {
-            raw_interrupted(q,0);return;
-        }
+        pi_link_get_raw_target(&target);
+        v.capture=target.last_rx_tick-target.age_ms;
+        v.request=q->id;
+        v.valid=(uint8_t)(!pi_link_block_paused() && g_ops_nav.ack_id==work_hold && g_ops_nav.state==OPS_NAV_HOLDING &&
+            target.valid && target.task==PI_TASK_BLOCK && target.color==q->color &&
+            target.task_generation==expected_generation && (int32_t)(v.capture-xy_wait_at)>0);
+        v.dx=target.dx-PI_GRIP_DX;v.dy=target.dy-PI_GRIP_DY;
+        taskENTER_CRITICAL();raw_aim=v;taskEXIT_CRITICAL();
+        return;
     }
     /* The XY runtime submits STOP. Wait for that exact stop before enabling
      * OPS position hold. Keep this hold through the matching transfer pair. */
@@ -1171,33 +1079,11 @@ static void alignment_poll(uint32_t now) {
             c_guard.hold_id=work_hold;
         } else work_hold=ops_nav_hold_at(g_ops_pose.x_m,g_ops_pose.y_m,g_ops_pose.yaw_deg);
         if(!work_hold) fault(ME_REQUEST,0x73005,now);
-        else if(raw) source_stable=0;
         return;
     }
     if(work_hold) {
         if(g_ops_nav.ack_id!=work_hold || g_ops_nav.state!=OPS_NAV_HOLDING) {
-            if(raw) {source_stable=0;hold_at=now;}
             return;
-        }
-        if(raw) {
-            /* HOLD owns the chassis. Only fresh camera captures advance
-             * the stability window, without an encoder history lookup. */
-            uint32_t capture=latest.last_rx_tick-latest.age_ms;
-            if(!latest.valid || (int32_t)(capture-hold_at)<=0) return;
-            if(abs(latest.dx-PI_GRIP_DX)>=NAV_VISUAL_LIMIT_PX ||
-               abs(latest.dy-PI_GRIP_DY)>=NAV_VISUAL_LIMIT_PX) {raw_retry();return;}
-            if(source_stable && (int32_t)(capture-raw_watch.last)<0) {
-                raw_last="TIME";source_stable=0;hold_at=now;return;
-            }
-            if(source_stable && (latest.seq==stable_seq || capture==raw_watch.last)) return;
-            raw_watch.last=capture;stable_seq=latest.seq;
-            if(!source_stable || abs(latest.dx-stable_dx)>RAW_STABLE_DRIFT_PX ||
-               abs(latest.dy-stable_dy)>RAW_STABLE_DRIFT_PX) {
-                source_stable=1;source_stable_at=capture;
-                stable_dx=latest.dx;stable_dy=latest.dy;return;
-            }
-            if(capture-source_stable_at<RAW_STABLE_MS) return;
-            align_finished=1;return;
         }
         if(station_xy(q) &&
            fabsf(remainderf(field_heading()-q->yaw_deg,360.f))>cfg()->start_yaw_tolerance_deg) return;
@@ -1219,9 +1105,7 @@ static void alignment_poll(uint32_t now) {
         if(!target.valid || target.task!=expected_pi_task || target.task_generation!=expected_generation ||
            target.color!=(numbered_ring(q)?0:q->color) ||
            (int32_t)(target.last_rx_tick-target.age_ms-xy_wait_at)<=0) {
-            source_stable=0;
-            /* Raw selection is reset only on explicit loss. */
-            if(!raw && now-xy_wait_at>1000U) reset_selector(q);
+            if(now-xy_wait_at>1000U) reset_selector(q);
             return;
         }
         if(q->action==ALIGN_SLOT) {
@@ -1229,12 +1113,7 @@ static void alignment_poll(uint32_t now) {
             memset(&v,0,sizeof(v));field_pose(&x,&y);
             v.axis=-x;v.yaw=field_heading();
             v.point[q->slot].dx=target.dx;v.point[q->slot].dy=target.dy;
-            if(!slot_consistent(q,&v)) {source_stable=0;return;}
-        }
-        if(raw) {
-            source_stable=0;
-            memset(&raw_watch,0,sizeof(raw_watch));
-            if(!raw_track(&latest)) return;
+            if(!slot_consistent(q,&v)) {return;}
         }
         if(station_xy(q)) {
             field_pose(&c_guard.last_x,&c_guard.last_y);
@@ -1246,9 +1125,8 @@ static void alignment_poll(uint32_t now) {
         xy_started=1;return;
     }
     /* A lock can also disappear during the XY pose-ready dwell. */
-    if(g_visual_xy.state==VISUAL_XY_WAIT_LINK || (raw && g_visual_xy.state==VISUAL_XY_WAIT_HOLD)) {
+    if(g_visual_xy.state==VISUAL_XY_WAIT_LINK) {
         pi_link_get_control_target(&target);
-        if(raw && !target.valid) {raw_last="FILTER";raw_interrupted(q,pi_link_raw_lock_lost());return;}
         if(!target.valid && !(numbered_ring(q) && pi_link_c_ring_paused()) && !pi_link_block_paused()) {
             visual_xy_runtime_cancel();align_finished=2;return;
         }
@@ -1262,7 +1140,6 @@ static void alignment_poll(uint32_t now) {
         /* Only before contact may we reacquire this same target.
          * All link/OPS/actuator failures are latched by the global gates. */
         if(g_visual_xy.reason==8U && pi_link_heartbeat_online() && g_ops_pose.valid) {
-            if(raw) raw_last="LINK";
             visual_xy_runtime_cancel();align_finished=2;return;
         }
         fault(ME_TARGET,0x73000U+g_visual_xy.reason,now);
@@ -1299,29 +1176,13 @@ static void publish_raw_view(const mission_request_t *q) {
         }
         if(align_finished==2U) v.stage="RETRY";
         else if(align_finished==1U) v.stage="READY";
-        else if(raw_watch.empty) {
-            v.stage="EMPTY PAUSE";
-            if(source_stable) v.stable_ms=(uint16_t)(raw_watch.last-source_stable_at);
-        }
         else if(!v.seen && !loc.received) v.stage="NO LOC";
         else if(!v.seen && !loc.valid) v.stage="STALE LOC";
         else if(!v.seen) v.stage=loc.block_count?"NO VALID COLOR":"EMPTY FRAME";
         else if(!v.match_ok && tie) v.stage="EQUAL DIST";
         else if(!v.match_ok && wanted==UINT32_MAX) v.stage="WAIT COLOR";
         else if(!v.match_ok) v.stage="WAIT FRAME";
-        else if(!xy_started) {
-            pi_link_get_control_target(&selected);
-            v.stage=selected.valid?"WAIT POSE":"WAIT FRAME";
-        }
-        else if(xy_stop) v.stage="STOP XY";
-        else if(work_hold) {
-            v.stage=source_stable?"STABILITY":"OPS HOLD";
-            if(source_stable) {
-                uint32_t ms=raw_watch.last-source_stable_at;
-                v.stable_ms=(uint16_t)(ms>RAW_STABLE_MS?RAW_STABLE_MS:ms);
-            }
-        } else if(g_visual_xy.state==VISUAL_XY_WAIT_HOLD) v.stage="WAIT GM HOLD";
-        else v.stage=g_visual_xy.state==VISUAL_XY_RUNNING?"ALIGN XY":"ARMING XY";
+        else v.stage=raw_stage?raw_stage:"WAIT ARM";
     } else v.stage="WAIT PI";
     taskENTER_CRITICAL();raw_view=v;taskEXIT_CRITICAL();
 }
@@ -1378,13 +1239,12 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
         dispatched=1;nav_id=0;xy_started=0;
         waiting_for_raw=0;request_watch_at=now;
         if(q.kind==MC_ARM && q.action==PICK_RAW) {
-            raw_session_id=0;raw_last=NULL;raw_count=0;memset(&raw_watch,0,sizeof(raw_watch));
+            raw_session_id=0;raw_last=NULL;raw_aim.valid=0;
         }
         if(!recall_stop(&q)) {fault(ME_INVENTORY,0x74010,now);return;}
         g_mission.request.x=q.x;g_mission.request.y=q.y;
         if(q.kind!=MC_ARM || q.action!=ALIGN_SLOT) selector_set=0;
         if(q.kind==MC_ARM && station_xy(&q)) {
-            source_stable=0;
             memset(&c_guard,0,sizeof(c_guard));
             c_guard.phase=q.phase;c_guard.batch=q.batch;c_guard.item=q.item;
             field_pose(&c_guard.start_x,&c_guard.start_y);
@@ -1422,9 +1282,9 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
     }
     if(!g_mission.awaiting) return;
     q=g_mission.request;
-    /* Pause only while observing at R, before XY owns any movement. */
+    /* A missing colour is a wait, never a licence to keep driving the rack. */
     waiting_for_raw=(uint8_t)(q.kind==MC_ARM && q.action==PICK_RAW && arm_received_id==q.id &&
-        need_align && !align_finished && !xy_started && pi_bound && task_active(PI_TASK_BLOCK));
+        need_align && !align_finished && !raw_aim.valid && pi_bound && task_active(PI_TASK_BLOCK));
     if(waiting_for_raw) request_watch_at=now;
     if(q.kind!=MC_QR && now-request_watch_at>=(q.kind==MC_ARM?cfg()->raw_wait_ms+12U*cfg()->action_timeout_ms:30000U)) {
         fault(ME_TIMEOUT,0x7400B,now);return;
@@ -1483,11 +1343,11 @@ uint8_t competition_drive_permitted(uint32_t now) {
 }
 
 /* Arm action child FSM. Every motor setpoint is sent once on state entry;
- * feedback queries are polling only. Only the lift (ID5) is active. Reach stays mechanically fixed.
+ * feedback queries are polling only. ID6 adjusts reach only for PICK_RAW.
  * Only empty-hand pickups and ALIGN_SLOT can request XY. */
 typedef enum { A_IDLE,A_CLEAR=2,A_ROTATE,A_ALIGN=5,A_LOWER,
                A_GRIP=8,A_RAISE,A_STOWED=12,A_BACK_WORK=15,
-               A_HOME_OPEN=18,A_HOME_ZERO } arm_state_t; /* Retain OLED IDs after removing retreat states. */
+               A_HOME_OPEN=18,A_HOME_ZERO,A_RACK_RETURN } arm_state_t; /* Retain OLED IDs after removing retreat states. */
 static arm_state_t ast;
 /* Task06 freezes the clearance move before STOP can alter feedback. */
 static struct {
@@ -1559,7 +1419,9 @@ static uint8_t stop_lift(void) {
     (void)xTaskResumeAll();
     return ok;
 }
+#include "raw_pick.inc"
 static void arm_stop(void) {
+    rack_abort();
     visual_y_align_release();gimbal_stop();
     if(initialized) {
         (void)stop_lift();
@@ -1570,9 +1432,10 @@ static void arm_finish(uint32_t error,uint8_t raised) {
     mission_result_t r;memset(&r,0,sizeof(r));r.id=aq.id;r.raw_error=error;r.done=1;r.mechanical=(uint8_t)!error;r.material=0; /* action-only ledger */
     r.received=1;
     if(!error) {
+        if(aq.action==STOW && aq.phase==P_RAW && aq.item==2U) rack.active=0;
         idle_pose=1;
         idle_lift=raised?ap->carry_lift_deg:ap->contact_lift_deg;
-        idle_angle=COMP_WORK_DEG;
+        idle_angle=aq.action==PICK_RAW?rack.yaw:COMP_WORK_DEG;
     }
     if(error) arm_stop();
     taskENTER_CRITICAL();arm_result=r;taskEXIT_CRITICAL();ast=A_IDLE;
@@ -1626,11 +1489,17 @@ void competition_arm_init(void) {
     lift_ref.valid=0U;
     poll_rpm=id5_written=0;last_poll=HAL_GetTick()-10U;
     ast=A_IDLE;aq.id=0;task06_tick=HAL_GetTick();arm_ready=0;initialized=idle_pose=0;arm_fault=0;
+    memset(&rack,0,sizeof(rack));raw_stage=NULL;raw_reach10=0;
     visual_y_align_init();
 }
 /* Periodic reads yield to a write. GM still runs on every Task06 cycle. */
 void competition_arm_query_id5(uint32_t now) {
     if(id5_written || arm_fault || arm_cancel || peer_late(now,task04_tick) || competition_config_error()) return;
+    if(rack.active) {
+        vTaskSuspendAll();
+        rack_query(now);
+        (void)xTaskResumeAll();
+    }
     if(now-last_poll<((initialized && ast==A_IDLE)?20U:10U)) return;
     last_poll=now;
     vTaskSuspendAll();
@@ -1663,6 +1532,9 @@ int16_t competition_arm_poll(uint32_t now) {
         arm_fault=0x81011;arm_stop();initialized=0;return 0;
     }
     if(arm_fault) return 0;
+    if(rack.active && rack_bad(now)) {
+        arm_fault=0x81036U;arm_stop();ast=A_IDLE;return 0;
+    }
     taskENTER_CRITICAL();box=arm_box;taskEXIT_CRITICAL();
     if(ast==A_IDLE && box.id && box.id!=aq.id) {
         if(!valid) return 0; /* bounded globally by ready/action deadline */
@@ -1751,6 +1623,23 @@ int16_t competition_arm_poll(uint32_t now) {
         }
         return voltage;
     }
+    if(aq.action==PICK_RAW && (ast==A_ALIGN || ast==A_RACK_RETURN)) {
+        int result;
+        uint32_t drops=g_chassis_can_tx_drop_count;
+        vTaskSuspendAll();
+        result=rack_step(now,&gm);
+        (void)xTaskResumeAll();
+        if(drops!=g_chassis_can_tx_drop_count) result=-0x81035;
+        if(result<0) {arm_finish((uint32_t)-result,0);return 0;}
+        if(result>0) {
+            if(ast==A_RACK_RETURN) arm_finish(0,1);
+            else {
+                need_align=0;align_finished=align_released=1;
+                phase(A_LOWER,now);
+            }
+        }
+        return gimbal_update(gm.rotor_angle,gm.rotor_speed);
+    }
     if(ast==A_ALIGN) {
         /* 81023 belongs exclusively to GM hold preparation status 3. */
         if(now-phase_started>=cfg()->raw_wait_ms) {arm_finish(0x81025,0);return 0;}
@@ -1806,7 +1695,9 @@ int16_t competition_arm_poll(uint32_t now) {
         phase(A_ROTATE,now);
     else if(ast==A_BACK_WORK && settled(gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed),now))
         arm_finish(0,1);
-    else if(ast==A_ROTATE && settled(gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed),now)) {
+    else if(ast==A_ROTATE && (aq.action==PICK_RAW ?
+            gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed) :
+            settled(gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed),now))) {
         if(aq.action==ARM_HOME) {
             /* Carry the completed 210 degree settling interval into ZERO. */
             phase(A_HOME_ZERO,now);
@@ -1814,6 +1705,7 @@ int16_t competition_arm_poll(uint32_t now) {
         }
         else if(aq.action==ARM_VIEW) arm_finish(0,1);
         else if(aq.action==PICK_RAW || aq.action==PICK_C || aq.action==ALIGN_SLOT) {
+            if(aq.action==PICK_RAW) rack_begin(now);
             phase(A_ALIGN,now);need_align=1;
         } else phase(A_LOWER,now);
     } else if(ast==A_LOWER && settled(lift_reached(now),now)) {
@@ -1835,7 +1727,12 @@ int16_t competition_arm_poll(uint32_t now) {
         phase(A_RAISE,now);
     }
     else if(ast==A_RAISE && settled(lift_reached(now),now)) {
-        if(car_action()) phase(A_BACK_WORK,now);
+        if(aq.action==PICK_RAW) {
+            phase(A_RACK_RETURN,now);
+            vTaskSuspendAll();
+            rack_position(now);
+            (void)xTaskResumeAll();
+        } else if(car_action()) phase(A_BACK_WORK,now);
         else arm_finish(0,1);
     }
     else if(ast==A_STOWED && now-phase_started>=cfg()->grip_settle_ms) {
@@ -1893,8 +1790,8 @@ uint8_t competition_format_oled(char rows[8][22]) {
             if(v.seen) snprintf(rows[3],22,"DX:%d DY:%d",(int)v.dx,(int)v.dy);
             else snprintf(rows[3],22,"DX:-- DY:--");
             snprintf(rows[4],22,"MATCH:%s LAST:%s",v.match_ok?"YES":v.seen?"NO":"--",v.last?v.last:"--");
-            snprintf(rows[5],22,"XY: %s",v.stage);
-            snprintf(rows[6],22,"STABLE: %u/%ums",(unsigned)v.stable_ms,RAW_STABLE_MS);
+            snprintf(rows[5],22,"ARM: %s",v.stage);
+            snprintf(rows[6],22,"M6:%d %.11s",raw_reach10,raw_stage?raw_stage:"--");
             snprintf(rows[7],22,"B:%u ITEM:%u ERR:0",g_mission.batch+1U,g_mission.item+1U);
             return 1;
         }

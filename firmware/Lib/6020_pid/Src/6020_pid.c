@@ -149,6 +149,10 @@ void gimbal_stop(void) {
   gimbal_goal_armed=0U;
   pid_reset(&gimbal_yaw_speed_pid); pid_reset(&gimbal_yaw_angle_pid);
 }
+void gimbal_track_angle(float deg) {
+  if (gimbal_goal_armed && !gimbal_car_route && gimbal_dir_mode==GIMBAL_DIR_AUTO)
+    gimbal_target_cnt=DEG_TO_CNT(deg);
+}
 void gimbal_goto_angle(float deg){
   gimbal_target_cnt = DEG_TO_CNT(deg); gimbal_dir_mode = GIMBAL_DIR_AUTO;
   gimbal_car_route = 0U;

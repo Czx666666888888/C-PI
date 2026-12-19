@@ -18,10 +18,10 @@ static float start_yaw;
 volatile ops_nav_command_t g_ops_goal;
 volatile ops_nav_debug_t g_ops_nav;
 volatile visual_xy_debug_t g_visual_xy;
-static uint32_t xy_stop,work_hold,hold_at,xy_id,source_stable_at;
-static uint16_t stable_seq;
-static int16_t stable_dx,stable_dy;
-static uint8_t need_align,align_finished,expected_pi_task,xy_started,source_stable;
+static uint32_t xy_stop,work_hold,hold_at,xy_id;
+
+
+static uint8_t need_align,align_finished,expected_pi_task,xy_started;
 static unsigned submissions,cancels;
 static unsigned resets,lost,filter_wait;
 uint8_t pi_link_raw_lock_lost(void) {return lost;}
@@ -56,7 +56,8 @@ static void fault(mission_error_t e,uint32_t raw,uint32_t now) {mission_fail(&g_
 uint8_t pi_link_c_ring_locked(void) {return target.valid;}
 static pi_c_ring_debug_t diagnostic;
 uint8_t pi_link_c_ring_paused(void) {return diagnostic.empty;}
-uint8_t pi_link_block_paused(void) {return 0;}
+static uint8_t paused;
+uint8_t pi_link_block_paused(void) {return paused;}
 static float search_x,search_y;
 void pi_link_get_c_ring_debug(pi_c_ring_debug_t *v) {*v=diagnostic;}
 static void competition_field_to_ops(float x,float y,float *ox,float *oy) {*ox=x;*oy=y;}
@@ -187,11 +188,6 @@ static void raw_frame(uint32_t now,float x,int dx,int dy,unsigned color) {
     alignment_poll(now);
 }
 static void raw_tests(void) {
-    raw_point_t a={{0,0,0,0},0,0,0}, b=a;
-    b.pose.x=.005f;b.dx=-12;assert(!raw_moving(&a,&b,10));
-    b.dy=11;assert(raw_moving(&a,&b,10));b.dy=0;b.dx=12;assert(raw_moving(&a,&b,10));
-    b=a;b.pose.y=-.005f;b.dy=-8;assert(!raw_moving(&a,&b,10));
-    b=a;b.pose.yaw=1.5707963f;a.dx=100;b.dy=-100;assert(!raw_moving(&a,&b,10));
     g_mission.request=(mission_request_t){.id=9,.kind=MC_ARM,.action=PICK_RAW,.color=5,.item=1};
     {
         mission_request_t q=g_mission.request;
@@ -230,113 +226,21 @@ static void raw_tests(void) {
     publish_raw_view(&g_mission.request);
     assert(!strcmp(raw_view.stage,"EQUAL DIST") && !raw_view.match_ok);
     frame=(pi_localization_t){0};
-    raw_frame(500,0,40,0,5);assert(xy_started && !align_finished);
-    raw_frame(700,0,44,0,5);assert(xy_started && !align_finished);
-    publish_raw_view(&g_mission.request);
-    assert(raw_view.want==5 && raw_view.seen==5 && raw_view.match_ok && raw_view.dx==44);
-    raw_frame(800,0,40,0,5);assert(xy_started);
-    g_visual_xy.state=VISUAL_XY_RUNNING;
-    raw_frame(820,0,40,0,5);raw_frame(900,.004f,32,0,5);assert(!align_finished);
-    /* Delayed frame must use its old pose even if the chassis has stopped. */
-    g_ops_pose.x_m=.008f;g_ops_pose.rx_tick=950;target.last_rx_tick=950;target.age_ms=50;
-    alignment_poll(950);assert(!align_finished);
-    g_mission.state=M_RUNNING;
-    for(unsigned ms=980;ms<=1160;ms+=20) {
-        task06_tick=ms;
-        raw_frame(ms,.008f,24,0,5);
-        assert(competition_drive_permitted(ms) && xy_id==1 && !cancels);
-    }
-    assert(!competition_drive_permitted(1210)); /* stale Task06 */
-    task06_tick=1200;
-    raw_frame(1200,.008f,24,12,5);assert(align_finished==2 && cancels==1);
-    assert(g_mission.request.id==9 && g_mission.request.item==1 && !g_mission.picks);
-    xy_started=align_finished=source_stable=0;xy_wait_at=1200;g_visual_xy.state=VISUAL_XY_OFF;
-    raw_frame(1250,.008f,24,0,2);raw_frame(1350,.008f,24,0,5);raw_frame(1550,.008f,24,0,5);
-    assert(xy_started);raw_frame(1650,.008f,24,0,5);assert(xy_started && xy_id==2);
-    raw_frame(1700,.008f,24,0,1);assert(align_finished==2 && cancels==2);
-    xy_started=align_finished=source_stable=0;xy_wait_at=1700;
-    /* Video case: already aligned at -6,+6. Live OPS is valid, but no
-     * historical pose falls within 40 ms of the camera capture. */
-    raw_count=0;g_ops_pose.rx_tick=1890;
-    target=(pi_target_t){.valid=1,.source_type=7,.task=PI_TASK_BLOCK,.task_generation=4,
-        .seq=1,.last_rx_tick=1890,.age_ms=100,.dx=PI_GRIP_DX-6,.dy=PI_GRIP_DY+6,.color=5};
-    alignment_poll(1890);assert(xy_started && !align_finished);
-    g_ops_pose.rx_tick=2050;target.last_rx_tick=2050;target.seq++;
-    alignment_poll(2050);assert(!align_finished);
-    g_visual_xy.state=VISUAL_XY_REACHED;g_ops_goal.request_id=7;
-    raw_frame(2060,.008f,0,0,5);assert(xy_stop==7);
-    g_ops_nav.ack_id=7;g_ops_nav.state=OPS_NAV_STOPPED;alignment_poll(2070);
-    g_ops_nav.ack_id=8;g_ops_nav.state=OPS_NAV_HOLDING;
-    alignment_poll(2080);assert(!source_stable); /* sample before STOP */
-    raw_frame(2130,.008f,0,0,5);assert(work_hold==8 && source_stable && !align_finished);
-    raw_frame(2260,.008f,0,0,5);assert(work_hold && !align_finished);
-    raw_frame(2350,.008f,-6,6,5);assert(!align_finished && source_stable_at==2350);
-    g_ops_pose.rx_tick=2499;alignment_poll(2499);assert(raw_watch.last==2350);
-    target.age_ms=100;target.last_rx_tick=2599;target.seq++;
-    g_ops_pose.rx_tick=2599;raw_count=0;alignment_poll(2599);assert(!align_finished);
-    publish_raw_view(&g_mission.request);assert(raw_view.stable_ms==149);
-    target.last_rx_tick=2600;alignment_poll(2600);assert(!align_finished); /* same sequence */
-    target.seq++;alignment_poll(2600);assert(align_finished==1 && work_hold==8);
-    target.valid=0;alignment_poll(2760);assert(align_finished==1 && work_hold==8);
-    align_finished=0;raw_frame(2800,.008f,18,0,5);
-    assert(!work_hold && align_finished==2 && g_ops_goal.request_id==9);
-    xy_started=align_finished=0;filter_wait=1;
-    raw_frame(3000,0,-33,-8,5);publish_raw_view(&g_mission.request);
-    assert(!xy_started && !resets && raw_view.match_ok && !strcmp(raw_view.stage,"WAIT FRAME"));
-    filter_wait=0;raw_frame(3050,0,-33,-8,5);assert(xy_started);
-    g_visual_xy.state=VISUAL_XY_WAIT_LINK;
-    lost=1;target.valid=0;alignment_poll(3060);alignment_poll(3070);
-    assert(!xy_started && !align_finished && resets==1 && !strcmp(raw_last,"LOCK"));
-    raw_frame(3100,0,-33,-7,5);assert(xy_started);
-    g_visual_xy.state=VISUAL_XY_WAIT_HOLD;publish_raw_view(&g_mission.request);
-    assert(!strcmp(raw_view.stage,"WAIT GM HOLD") && !strcmp(raw_view.last,"LOCK"));
-    filter_wait=1;raw_frame(3150,0,-33,-8,5);
-    assert(!xy_started && !align_finished && resets==1 && !strcmp(raw_last,"FILTER"));
-    filter_wait=0;raw_frame(3200,0,-33,-8,5);assert(xy_started);
-    g_visual_xy.state=VISUAL_XY_RUNNING;lost=1;target.valid=0;alignment_poll(3210);
-    assert(align_finished==2 && resets==1);lost=0;
-    /* An empty Pi observation just before the 150 ms threshold must
-     * not release the lift, even with zero pixel error on prior frames. */
-    align_finished=source_stable=0;hold_at=3220;
-    g_ops_nav.state=OPS_NAV_HOLDING;work_hold=g_ops_nav.ack_id=g_ops_goal.request_id;
-    raw_frame(3380,0,0,0,5);raw_frame(3529,0,0,0,5);
-    assert(work_hold && source_stable && !align_finished && raw_watch.last-source_stable_at==149);
-    frame=(pi_localization_t){.received=1,.valid=1};target.valid=0;lost=1;
-    target.last_rx_tick=3530;alignment_poll(3530);
-    assert(work_hold && source_stable && !align_finished && raw_watch.empty);
-    publish_raw_view(&g_mission.request);
-    assert(!strcmp(raw_view.stage,"EMPTY PAUSE") && raw_view.stable_ms==149);
-    target.last_rx_tick=3620;alignment_poll(3620);assert(!align_finished);
-    raw_frame(3680,0,5,-5,5);
-    assert(work_hold && !align_finished && !raw_watch.empty && raw_watch.last-source_stable_at==149);
-    raw_frame(3681,0,5,-5,5);assert(align_finished==1);
-    align_finished=source_stable=0;
-    raw_frame(3700,0,0,0,5);raw_frame(3950,0,6,0,5);
-    assert(source_stable_at==3950 && !align_finished);
-    target.valid=0;target.last_rx_tick=3960;alignment_poll(3960);
-    target.last_rx_tick=4100;alignment_poll(4100);
-    alignment_poll(4110);assert(work_hold && !align_finished);
-    alignment_poll(4111);assert(!work_hold && !source_stable && align_finished==2);
-    align_finished=0;work_hold=g_ops_nav.ack_id=g_ops_goal.request_id;
-    raw_frame(4200,0,0,0,5);target.valid=0;target.last_rx_tick=4210;alignment_poll(4210);
-    raw_frame(4250,0,10,0,5);assert(!work_hold && align_finished==2);
-    align_finished=0;work_hold=g_ops_nav.ack_id=g_ops_goal.request_id;
-    raw_frame(4300,0,0,0,5);raw_frame(4310,0,0,0,1);assert(!work_hold && align_finished==2);
-    align_finished=0;work_hold=g_ops_nav.ack_id=g_ops_goal.request_id;
-    raw_frame(4400,0,0,0,5);target.valid=0;target.last_rx_tick=4410;alignment_poll(4410);
-    raw_frame(4561,0,0,0,5);assert(!work_hold && align_finished==2);
-    align_finished=0;xy_stop=g_ops_nav.ack_id=g_ops_goal.request_id;
-    g_ops_nav.state=OPS_NAV_STOPPED;target.valid=0;target.last_rx_tick=4600;
-    alignment_poll(4600);assert(work_hold && !xy_stop && raw_watch.empty);
-    raw_frame(4660,0,0,0,5);assert(!raw_watch.empty && !source_stable);
+    assert(work_hold && !xy_started && !raw_aim.valid);
     g_ops_nav.ack_id=work_hold;g_ops_nav.state=OPS_NAV_HOLDING;
-    raw_frame(4850,0,0,0,5);assert(source_stable && source_stable_at==4850);
-    frame.valid=0;target.valid=0;alignment_poll(4860);assert(!work_hold && align_finished==2);
-    puts("PASS empty pause at 149ms, 150/151ms, 5/6px, departure, stale and wrong colour");
+    raw_frame(500,0,40,12,5);
+    assert(raw_aim.valid && raw_aim.dx==40 && raw_aim.dy==12 && !xy_started);
+    raw_frame(520,0,0,0,1);assert(!raw_aim.valid && !xy_started);
+    raw_frame(550,0,0,0,5);assert(raw_aim.valid && !align_finished);
+    paused=1;alignment_poll(555);assert(!raw_aim.valid);paused=0;
+    lost=1;target.valid=0;alignment_poll(560);assert(!raw_aim.valid && !lost);
+    raw_frame(580,0,2,4,5);assert(raw_aim.valid && raw_aim.dy==4);
+    assert(!g_visual_xy.runtime_request && !cancels);
+    work_hold=0;
     submissions=0;g_visual_xy.state=VISUAL_XY_OFF;
-    xy_started=need_align=align_finished=source_stable=0;xy_wait_at=0;
+    xy_started=need_align=align_finished=0;xy_wait_at=0;
     memset(&target,0,sizeof(target));memset(&g_mission,0,sizeof(g_mission));
-    puts("PASS raw wait/retry, forward/side/yaw compensation, delayed frames, continuous XY and departure");
+    puts("PASS raw holds chassis and forwards only matching frames to Task06");
 }
 int main(void) {
     scan_tests();
