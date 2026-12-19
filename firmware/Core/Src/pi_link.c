@@ -71,6 +71,7 @@ static uint32_t last_target_tick;
 static pi_filter_config_t filter_config;
 static pi_target_t samples[FILTER_SIZE];
 static uint8_t sample_count,block_gap;
+static uint32_t stack_empty_at;
 static uint32_t sample_bucket_tick;
 volatile pi_target_t g_pi_target;
 volatile pi_rx_info_t g_pi_rx_info;
@@ -139,7 +140,7 @@ static void filter_target(const pi_target_t *target,uint8_t single_frame)
     /* Raw pickup and C ring alignment use the latest accepted frame.
      * Selection, age and coordinate limits still precede publication. */
     if (single_frame) {
-        sample_count=0U;
+        sample_count=block_gap=0U;
         g_pi_filter_info.support=1U;
         g_pi_control_target=*target; /* caller holds the selector critical section */
         ++g_pi_filter_info.published;
@@ -920,7 +921,7 @@ static void select_station_target(pi_target_t *t) {
             c_ring_lost(c_view.reason);
         }
     }
-    else if(s->enabled==PI_SELECT_AUTO || s->enabled==PI_SELECT_RAW) count=automatic_block(t,s);
+    else if(s->enabled==PI_SELECT_AUTO || s->enabled==PI_SELECT_RAW || s->enabled==PI_SELECT_STACK) count=automatic_block(t,s);
     else for(i=0;loc_scratch.valid && i<loc_scratch.block_count;i++) {
         const pi_block_t *b=&loc_scratch.blocks[i];
         int32_t dx=b->dx-competition_dx,dy=b->dy-competition_dy;
@@ -939,7 +940,24 @@ static void select_station_target(pi_target_t *t) {
 }
 /* A fresh empty station frame stops motion but cannot extend the last
  * actual observation's lifetime. Caller holds the selector critical section. */
+uint8_t pi_link_stack_locked(void) {
+    uint8_t ok;
+    taskENTER_CRITICAL();
+    ok=competition_selection.enabled==PI_SELECT_STACK && competition_locked &&
+        !competition_lost && !block_gap && g_pi_control_target.valid;
+    taskEXIT_CRITICAL();
+    return ok;
+}
 static uint8_t block_history_live(uint32_t now) {
+    if(competition_selection.enabled==PI_SELECT_STACK) {
+        const pi_target_t *last=&samples[0];
+        return sample_count && competition_locked && !competition_lost &&
+            (!block_gap || now-stack_empty_at<=PI_STACK_EMPTY_MS) &&
+            !rx_fault && task_mailbox==0xFFU && g_pi_task_info.state==PI_TASK_ACTIVE &&
+            g_pi_task_info.active_task==PI_TASK_BLOCK && last->task==PI_TASK_BLOCK &&
+            last->task_generation==g_pi_task_info.generation &&
+            last->color==competition_selection.color && fresh(last,now,CPI_PI_LOC_CONTROL_TIMEOUT_MS);
+    }
     if(!sample_count || !competition_locked || competition_lost ||
        competition_selection.enabled!=PI_SELECT_AUTO || !competition_selection.color ||
        rx_fault || task_mailbox!=0xFFU || g_pi_task_info.state!=PI_TASK_ACTIVE ||
@@ -972,6 +990,7 @@ static void select_localization_target(void)
        loc_scratch.valid && block_history_live(HAL_GetTick()) &&
        loc_scratch.age_ms<=CPI_PI_LOC_CONTROL_TIMEOUT_MS &&
        HAL_GetTick()-loc_scratch.last_rx_tick<=CPI_PI_LOC_CONTROL_TIMEOUT_MS-loc_scratch.age_ms) {
+        if(!block_gap) stack_empty_at=loc_scratch.last_rx_tick-loc_scratch.age_ms;
         block_gap=1U;
         g_pi_control_target.valid=0U;
         taskEXIT_CRITICAL();
@@ -1020,7 +1039,13 @@ static void select_localization_target(void)
             }
         }
     }
-    filter_target(&target,(competition_selection.enabled==PI_SELECT_RAW && task==PI_TASK_BLOCK) ||
+    if(competition_selection.enabled==PI_SELECT_STACK && task==PI_TASK_BLOCK) {
+        /* Publish one fresh, unambiguous match. Retain only its identity across
+         * a short empty gap; never drive from samples[0] during the gap. */
+        filter_target(&target,1U);
+        if(g_pi_control_target.valid) {samples[0]=target;sample_count=1U;}
+        else if(competition_locked) competition_lost=1U;
+    } else filter_target(&target,(competition_selection.enabled==PI_SELECT_RAW && task==PI_TASK_BLOCK) ||
                           (competition_selection.enabled==PI_SELECT_C_RING && task==PI_TASK_RING));
     taskEXIT_CRITICAL();
 }

@@ -239,7 +239,7 @@ void mission_accept(mission_t *m,const mission_result_t *r,uint32_t now) {
         }
         record(m,now,r->mechanical,r->material,0);
     } else if(q->kind==MC_OBSERVE && m->log_count<MISSION_LOG_SIZE) {
-        record(m,now,1,0,0);m->log[m->log_count-1U].observed=1;
+        record(m,now,1,0,0);m->log[m->log_count-1U].observed=r->observed;
     } else if(q->kind==MC_QR) record(m,now,1,0,0);
     m->completed_id=r->id;m->awaiting=0U;m->pc++;
 }

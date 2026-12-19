@@ -21,7 +21,7 @@ typedef struct {
 typedef struct {
     uint32_t id, raw_error;
     uint8_t received, done, mechanical, material; /* received is child request receipt, NOT grasp */
-    uint8_t observed; /* distinct from ACK, motion and cargo proof */
+    uint8_t observed; /* 1 vision, 2 verified OPS stack fallback. Neither proves cargo. */
     char qr[16];
 } mission_result_t;
 typedef struct {

@@ -208,7 +208,8 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
             if(raw.valid && raw.seq==target.seq && raw.task_generation==target.task_generation &&
                raw.color==target.color) raw_ready=1U;
         }
-        if(!raw_ready && !(g_visual_xy.runtime_request && xy_task==PI_TASK_RING && pi_link_c_ring_locked())) {
+        if(!raw_ready && !(g_visual_xy.runtime_request && xy_task==PI_TASK_BLOCK && pi_link_stack_locked()) &&
+           !(g_visual_xy.runtime_request && xy_task==PI_TASK_RING && pi_link_c_ring_locked())) {
             if(!pose_settling) { pose_settling=1U;pose_at=now;pose_frames=g_ops_pose.frames; }
             if((uint32_t)(now-pose_at)<200U || (uint32_t)(g_ops_pose.frames-pose_frames)<2U) return;
         }

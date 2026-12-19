@@ -18,6 +18,7 @@ static float start_yaw;
 volatile ops_nav_command_t g_ops_goal;
 volatile ops_nav_debug_t g_ops_nav;
 volatile visual_xy_debug_t g_visual_xy;
+static struct {uint8_t hold_ready;} g_visual_y;
 static uint32_t xy_stop,work_hold,hold_at,xy_id;
 
 
@@ -263,6 +264,49 @@ static void raw_tests(void) {
     memset(&target,0,sizeof(target));memset(&g_mission,0,sizeof(g_mission));
     puts("PASS single OPS hold, nearest colour, equal distance, empty and stale observations");
 }
+static void stack_tests(void) {
+    mission_request_t *q=&g_mission.request;
+    memset(&g_mission,0,sizeof(g_mission));
+    memset(&c_guard,0,sizeof(c_guard));
+    settings=g_competition_config;g_ops_pose.valid=1;
+    g_ops_pose.yaw_deg=start_yaw=0;
+    pi_bound=1;expected_pi_task=PI_TASK_BLOCK;work_hold=xy_stop=0;
+    xy_started=need_align=align_finished=0;target.valid=0;
+    begin(OBS_SLOT,P_T_PLACE,1,0,20000);
+    q->color=5;stack_begin(q,20000);
+    placed_t[0][0]=(placement_t){.x=q->x,.y=q->y,.valid=1,.color=5};
+    g_mission.store_slot_by_color[5]=1;g_mission.colors[1][0]=5;
+    frame=(pi_localization_t){.valid=1};
+    g_ops_pose.x_m=q->x+.020f;g_ops_pose.y_m=q->y;
+    poll(20400);assert(view_ops.id && stack_watch.leg==1);
+    g_ops_nav.ack_id=view_ops.id;g_ops_nav.state=OPS_NAV_HOLDING;
+    poll(21000);assert(view_ops.stop);
+    g_ops_nav.ack_id=view_ops.stop;g_ops_nav.state=OPS_NAV_STOPPED;
+    assert(view_service(21010));g_ops_pose.x_m=q->x-.020f;
+    poll(21020);assert(stack_watch.leg==2 && view_ops.id);
+    poll(21900);assert(view_ops.stop);
+    g_ops_nav.ack_id=view_ops.stop;g_ops_nav.state=OPS_NAV_STOPPED;
+    assert(view_service(21910));g_ops_pose.x_m=q->x;
+    poll(21920);assert(stack_watch.leg==3 && view_ops.id);
+    g_ops_nav.ack_id=view_ops.id;g_ops_nav.state=OPS_NAV_HOLDING;
+    poll(22999);assert(dispatched && !stack_watch.memory);
+    poll(23000);assert(!dispatched && stack_watch.memory && g_mission.log[0].observed==2);
+    q->kind=MC_ARM;q->action=ALIGN_SLOT;q->x=q->y=0;
+    assert(recall_stop(q) && q->x==placed_t[0][0].x);
+    need_align=1;g_visual_y.hold_ready=0;alignment_poll(23010);assert(!align_finished);
+    g_visual_y.hold_ready=1;alignment_poll(23020);
+    assert(align_finished==1 && work_hold && !view_ops.id && c_guard.hold_id==work_hold);
+    /* A late vision attempt must brake and return to the original point. */
+    stack_begin(q,24000);xy_started=1;work_hold=align_finished=0;
+    alignment_poll(27000);assert(view_ops.stop && !xy_started && !align_finished);
+    g_ops_nav.ack_id=view_ops.stop;g_ops_nav.state=OPS_NAV_STOPPED;
+    assert(view_service(27005));alignment_poll(27005);assert(view_ops.id && !align_finished);
+    g_ops_nav.ack_id=view_ops.id;g_ops_nav.state=OPS_NAV_HOLDING;
+    view_dx=.006f;alignment_poll(27010);assert(!align_finished);
+    view_dx=0;alignment_poll(27020);assert(align_finished && work_hold);
+    placed_t[0][0].color=1;assert(!recall_stop(q));
+    puts("PASS stack search, one 3s deadline, hold reuse, STOP ACK, return, colour mismatch");
+}
 int main(void) {
     scan_tests();
     raw_tests();view_tests();
@@ -394,4 +438,5 @@ int main(void) {
     begin(OBS_ROW,P_T_PLACE,0,1,7800);frame.block_count=0;poll(17800);
     assert(g_mission.state==M_FAILED && g_mission.raw_error==0x75002);
     puts("PASS empty-hand survey: fresh frames, partial row, direct C lock, T projection, conflicting bases, zero-ring timeout");
+    stack_tests();
 }

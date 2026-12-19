@@ -54,6 +54,16 @@ typedef struct {
     const char *stage,*last;
 } raw_view_t;
 static volatile raw_view_t raw_view;
+/* One deadline per second-layer station, shared across observation and XY. */
+#define STACK_WAIT_MS 3000U
+typedef struct {
+    uint32_t start,elapsed;
+    float x,y;
+    uint8_t active,slot,color,item,leg,seen,valid,gap,memory;
+    int16_t dx,dy;
+    const char *step;
+} stack_watch_t;
+static stack_watch_t stack_watch;
 /* Task04 owns each OPS search leg through STOP acknowledgement. */
 typedef struct {
     uint32_t id,at;
@@ -116,7 +126,7 @@ static inline uint8_t recall_stop(mission_request_t *q) {
     if(q->kind==MC_NAV) {
         if(q->cross_zone || q->slot==(t?CP_N:CP_W)) return 1;
         slot=(uint8_t)(q->slot-(t?CP_T1:CP_C1));
-    } else if((t && (q->action==ARM_VIEW || q->action==OBS_SLOT)) ||
+    } else if((t && (q->action==ARM_VIEW || q->action==OBS_SLOT || q->action==ALIGN_SLOT)) ||
               (!t && q->action==PICK_C)) slot=q->slot;
     else return 1;
     if(slot>=3U || q->batch>=2U || q->item>=3U) return 0;
@@ -721,6 +731,7 @@ static uint8_t action_window(const mission_request_t *q) {
     return 0;
 }
 void competition_init(uint32_t now) {
+    memset(&stack_watch,0,sizeof(stack_watch));
     memset(&comm_budget,0,sizeof(comm_budget));
     memset((void *)&comm_failure,0,sizeof(comm_failure));
     memset((void *)&recovery,0,sizeof(recovery));
@@ -809,6 +820,8 @@ static void scan_poll(uint32_t now) {
 static void reset_selector(const mission_request_t *q) {
     pi_selection_t s={PI_SELECT_AUTO,0,0,0,0,0,CPI_PI_LOC_CLUSTER_RADIUS_PX};
     if(q->action==PICK_RAW) s.enabled=PI_SELECT_RAW;
+    if(q->phase==P_T_PLACE && q->batch==1U &&
+       (q->action==OBS_SLOT || q->action==ALIGN_SLOT)) s.enabled=PI_SELECT_STACK;
     if(numbered_ring(q)) {
         const mission_stock_t *row=q->phase==P_C_PLACE?g_mission.c:g_mission.bottom;
         uint8_t i,empty_mask=0;
@@ -1039,6 +1052,7 @@ static uint8_t c_search_ready(const mission_request_t *q,const pi_target_t *t,ui
     s->direction=goal>axis?1:-1;s->at=now;++s->leg;
     return 0;
 }
+#include "stack_watch.inc"
 static void observe_poll(const mission_request_t *q,uint32_t now) {
     float x,y;
     row_view_t v;
@@ -1048,6 +1062,7 @@ static void observe_poll(const mission_request_t *q,uint32_t now) {
     uint8_t coarse=numbered_ring(q);
     field_pose(&x,&y);
     if(!view_check(q,now)) return;
+    if(stack_station(q)) stack_sample(q,now);
     if(now-g_mission.submitted>=(coarse?26000U:cfg()->action_timeout_ms)) {
         fault(ME_TARGET,q->action==OBS_ROW?0x75002:0x75003,now);return;
     }
@@ -1057,6 +1072,13 @@ static void observe_poll(const mission_request_t *q,uint32_t now) {
         return;
     }
     g_mission.child_received=1;
+    if(stack_station(q) && stack_watch.elapsed>=STACK_WAIT_MS) {
+        /* OPS confirmation is logged separately from an image observation. */
+        if(!stack_centered(q,now)) return;
+        memset(&result,0,sizeof(result));result.id=q->id;
+        result.received=result.done=result.mechanical=1;result.observed=2;
+        mission_accept(&g_mission,&result,now);dispatched=0;return;
+    }
     memset(&v,0,sizeof(v));v.batch=q->batch;v.phase=q->phase;
     v.axis=-x;v.yaw=field_heading();
     if(q->action==OBS_ROW) {
@@ -1073,11 +1095,17 @@ static void observe_poll(const mission_request_t *q,uint32_t now) {
            target.color!=(base_view(q)?q->color:0) ||
            (int32_t)(target.last_rx_tick-target.age_ms-xy_wait_at)<=0) {
             sample.mask=0;
+            if(stack_station(q)) stack_search(q,now);
             if(now-xy_wait_at>1000U) selector_set=0;
             return;
         }
         v.mask=(uint8_t)(1U<<q->slot);v.point[q->slot].dx=target.dx;v.point[q->slot].dy=target.dy;
         if(!slot_consistent(q,&v)) {sample.mask=0;return;}
+        if(stack_station(q)) {
+            stack_watch.step="TARGET";
+            if(stack_watch.leg && view_ops.id) (void)view_release(now);
+            if(g_mission.state!=M_RUNNING) return;
+        }
         seq=target.seq;
     }
     if(q->action==OBS_ROW && !stable_view(&v,seq,now)) return;
@@ -1140,6 +1168,11 @@ static void alignment_poll(uint32_t now) {
     pi_target_t target;const mission_request_t *q=&g_mission.request;
 
     if(!need_align || align_finished || !pi_bound) return;
+    if(stack_station(q)) {
+        stack_sample(q,now);
+        if(stack_watch.elapsed>=STACK_WAIT_MS) {stack_finish_memory(q,now);return;}
+        stack_watch.step=work_hold?"XY HOLD":xy_started?"XY ALIGN":"WAIT TARGET";
+    }
     if(q->action==PICK_RAW) {raw_observe(q,now);return;}
     /* The XY runtime submits STOP. Wait for that exact stop before enabling
      * OPS position hold. Keep this hold through the matching transfer pair. */
@@ -1173,6 +1206,7 @@ static void alignment_poll(uint32_t now) {
            abs(target.dy)>=NAV_VISUAL_LIMIT_PX) {
             (void)ops_nav_stop();work_hold=0;align_finished=2;return;
         }
+        if(stack_station(q)) stack_watch.step="XY OK";
         align_finished=1;return;
     }
     if(!selector_set) reset_selector(q);
@@ -1321,6 +1355,8 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
         }
         if(!recall_stop(&q)) {fault(ME_INVENTORY,0x74010,now);return;}
         g_mission.request.x=q.x;g_mission.request.y=q.y;
+        if(q.kind==MC_OBSERVE && q.action==OBS_SLOT && base_view(&q)) stack_begin(&q,now);
+        else if(q.action!=ALIGN_SLOT) stack_watch.active=0;
         if(q.kind!=MC_ARM || q.action!=ALIGN_SLOT) selector_set=0;
         if(q.kind==MC_ARM && station_xy(&q)) {
             memset(&c_guard,0,sizeof(c_guard));
@@ -1433,6 +1469,8 @@ uint8_t competition_drive_permitted(uint32_t now) {
         g_ops_goal.request_id==recovery.goal && g_ops_nav.ack_id==recovery.goal &&
         g_ops_nav.state==OPS_NAV_RUNNING;
     if(view_ops.stop) return 0;
+    if(stack_watch.active && stack_watch.memory && need_align && !align_finished &&
+       !g_visual_y.hold_ready) return 0;
     if(view_ops.id) return (uint8_t)(g_ops_pose.valid && g_ops_goal.request_id==view_ops.id &&
         g_ops_nav.ack_id==view_ops.id && (g_ops_nav.state==OPS_NAV_RUNNING || g_ops_nav.state==OPS_NAV_HOLDING));
     if((numbered_ring(&g_mission.request) && g_mission.request.action==ALIGN_SLOT &&
@@ -1744,6 +1782,12 @@ int16_t competition_arm_poll(uint32_t now) {
             if(aq.slot>=3U) {arm_finish(0x81014,0);return 0;}
             car_path=competition_car_path(aq.slot);
         }
+        uint8_t stack_ready=idle_pose && aq.phase==P_T_PLACE && aq.batch==1U &&
+            aq.action==ALIGN_SLOT && lift_ref.valid && idle_angle==COMP_WORK_DEG &&
+            idle_lift==cfg()->clearance_lift_deg &&
+            fabsf(id6_relative_deg(&lift_ref,lift.pos)-idle_lift)<=2.f && fabsf(lift.rpm)<=2.f &&
+            fabsf(remainderf(gm.rotor_angle*(360.f/8192.f)-COMP_WORK_DEG,360.f))<=CPI_COMP_GM_ARRIVAL_DEG &&
+            gimbal_is_target_reached(gm.rotor_angle,gm.rotor_speed);
         idle_pose=0;
         arm_received_id=aq.id;
         gm_epoch=epoch;axis_epoch=lift.epoch;axis_errors=lift.errors;
@@ -1767,6 +1811,8 @@ int16_t competition_arm_poll(uint32_t now) {
                 arm_finish(0x8103A,0);return 0;
             }
             rack_watch(now);
+            phase(A_ALIGN,now);need_align=1;
+        } else if(stack_ready) {
             phase(A_ALIGN,now);need_align=1;
         } else phase(aq.action==ARM_HOME?A_HOME_OPEN:A_CLEAR,now);
         was_entered=0;
@@ -1999,6 +2045,21 @@ uint8_t competition_format_oled(char rows[8][22]) {
     rack_diag_t diag;
     if(g_mission.state==M_FAILED && g_mission.error==ME_LINK && comm_oled(rows,g_mission.raw_error)) return 1;
     if(g_mission.state==M_RUNNING && recovery_oled(rows,HAL_GetTick())) return 1;
+    if(g_mission.state==M_RUNNING && stack_watch.active) {
+        stack_watch_t t;
+        taskENTER_CRITICAL();t=stack_watch;taskEXIT_CRITICAL();
+        memset(rows,0,8U*22U);
+        snprintf(rows[0],22,"T STACK B2 SLOT:%u",t.slot+1U);
+        snprintf(rows[1],22,"WANT:%u SEEN:%u",t.color,t.seen);
+        if(t.valid) snprintf(rows[2],22,"DX:%d DY:%d",t.dx,t.dy);
+        else snprintf(rows[2],22,"DX:-- DY:--");
+        snprintf(rows[3],22,"%s",t.gap && !t.memory?"EMPTY HOLD":t.step?t.step:"WAIT BLOCK");
+        snprintf(rows[4],22,"WAIT:%lu/3000ms",(unsigned long)t.elapsed);
+        snprintf(rows[5],22,"MEM X:%ld Y:%ld",lroundf(t.x*1000.f),lroundf(t.y*1000.f));
+        snprintf(rows[6],22,"SEARCH:%u ARM:%u",t.leg,(unsigned)arm_last_stage);
+        snprintf(rows[7],22,"MODE:%s",t.memory?"OPS MEMORY":"VISION");
+        return 1;
+    }
     taskENTER_CRITICAL();diag=rack_diag;taskEXIT_CRITICAL();
     if(g_mission.state==M_RUNNING && slot_active() && rack.active && !arm_fault) {
         axis_feedback_t a;

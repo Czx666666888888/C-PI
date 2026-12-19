@@ -218,6 +218,31 @@ int main(int argc,char **argv) {
   pi_link_select_block(&s);auto_blocks(60,-30,1,60);
   puts("automatic raw and station locks PASS");return 0;
  }
+ if(!strcmp(mode,"stack_first")) {
+  pi_selection_t s={PI_SELECT_STACK,5,0,0,0,0,CPI_PI_LOC_CLUSTER_RADIUS_PX};
+  uint8_t empty[]={0,0,0,0};
+  pi_target_t t;
+  setup_xy();g_visual_xy_stop=1;cycle(0,0,1);wire_pi=0;
+  pi_link_select_block(&s);assert(visual_xy_runtime_start(tick));
+  tick+=1;hb();visual(-90,-20,5,0);
+  pi_link_get_control_target(&t);assert(t.valid && t.color==5 && g_pi_filter_info.support==1);
+  cycle(0,0,0);cycle(0,0,0);
+  assert(g_visual_xy.state==VISUAL_XY_RUNNING && vx<0);
+  uint32_t id=g_visual_xy.x_request;
+  send_frame(7,empty,sizeof empty,0);
+  for(int i=0;i<15;i++) {
+   hb();cycle(0,0,0);assert(pi_link_block_paused() && !vx && !vy && !wz);
+  }
+  visual(-89,-20,5,0);cycle(0,0,0);
+  assert(!pi_link_block_paused() && g_visual_xy.x_request==id && vx<0);
+  send_frame(7,empty,sizeof empty,0);tick+=151;assert(!pi_link_block_paused());
+  pi_link_select_block(&s);visual(-40,-20,1,0);
+  pi_link_get_control_target(&t);assert(!t.valid);
+  pi_link_select_block(&s);visual(-40,-20,5,0);tick+=10;visual(100,-20,5,0);
+  pi_link_get_control_target(&t);assert(!t.valid);
+  tick+=10;visual(100,-20,5,0);pi_link_get_control_target(&t);assert(!t.valid);
+  puts("PASS stack first frame, XY, 150ms gap, wrong colour and neighbour");return 0;
+ }
  if(!strcmp(mode,"station_gap")) {
   pi_selection_t s={PI_SELECT_AUTO,5,0,0,0,0,CPI_PI_LOC_CLUSTER_RADIUS_PX};
   uint8_t empty[]={0,0,0,0};
