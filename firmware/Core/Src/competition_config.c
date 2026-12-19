@@ -8,8 +8,9 @@
  * 先调共用行列，再调各环独立位置。同一行或列共用参数，防止拐点变斜线。 */
 #define EXIT_Y       0.05f    /* 出口 E2、扫码 Q、拐点 K 共用的行车线 */
 #define MID_X       (-1.05f)  /* 扫码 Q、转向 J、暂存观察 N 共用的中心线 */
-#define RAW_X       (-1.90f)  /* K 到原料 R 的接近线 */
-#define RAW_Y        1.05f    /* 原料盘实际抓取点，可与离站中心线不同 */
+#define RAW_LINE_X  (-1.90f)  /* 原料区进场拐点所在直线 */
+#define RAW_X       (-1.80f)  /* 仅两批原料抓取点 R */
+#define RAW_Y        1.08f    /* 原料盘实际抓取点，可与离站中心线不同 */
 #define CROSS_Y      1.05f    /* 第二批进站 RLINE、J */
 #define PROCESS_Y    1.05f    /* 粗加工观察 W */
 #define PROCESS_X   (-0.20f)  /* 粗加工三环、W、去暂存的拐点 WN */
@@ -80,7 +81,7 @@ const competition_config_t g_competition_config={
         {0,0},                 /* S2  启停区 2 中心，回库使用记录的实际起点 */
         {0,EXIT_Y},            /* E2  出口及回库入口 */
         {MID_X,EXIT_Y},        /* Q   扫码中心，回程仅经过 */
-        {RAW_X,EXIT_Y},        /* K   扫码到原料的拐点 */
+        {RAW_LINE_X,EXIT_Y},        /* K   扫码到原料的拐点 */
         {RAW_X,RAW_Y},         /* R   两批原料抓取位置 */
         {PROCESS_X,PROCESS_Y},   /* W   粗加工观察、离站中心 */
         {PROCESS_X,C1_Y},      /* C1  粗加工 1 环 */
@@ -91,7 +92,7 @@ const competition_config_t g_competition_config={
         {T2_X,STORE_Y},        /* T2  暂存 2 环 */
         {T3_X,STORE_Y},        /* T3  暂存 3 环 */
         {MID_X,CROSS_Y},       /* J   十字路口，收臂原地换向 */
-        {RAW_X,CROSS_Y},       /* RLINE 第二批进原料区的中间点 */
+        {RAW_LINE_X,CROSS_Y},       /* RLINE 第二批进原料区的中间点 */
         {PROCESS_X,STORE_Y}    /* WN  粗加工到暂存的拐点 */
     },
     /* 每行分别为固定伸距、作业高度、中转高度。 */
@@ -139,6 +140,9 @@ uint32_t competition_config_error(void) {
     for(i=0;i<CP_COUNT;i++) if(!finite_value(c->points[i].x)||!finite_value(c->points[i].y)) return 0x30000U+i;
     for(i=0;i<sizeof(edges)/sizeof(edges[0]);i++) {
         competition_point_t a=c->points[edges[i][0]],b=c->points[edges[i][1]];
+        /* R is offset from the axis-aligned route junction RLINE. */
+        if(edges[i][0]==CP_R) a=c->points[CP_RLINE];
+        if(edges[i][1]==CP_R) b=c->points[CP_RLINE];
         if(fabsf(a.x-b.x)>.0001f && fabsf(a.y-b.y)>.0001f) return 0x31000U+i;
     }
     /* Keep the taught topology single-axis and stay within the authorized QR/R search windows. */

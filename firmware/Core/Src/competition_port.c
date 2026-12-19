@@ -626,12 +626,18 @@ static uint8_t leaving_stop(uint8_t phase,uint8_t batch,uint8_t item,float x,flo
            c_guard.item==item && hypotf(x-c_guard.hold_x,y-c_guard.hold_y)<=C_HOLD_DRIFT_M;
 }
 static uint8_t route_axis(const mission_request_t *q,float x,float y) {
+    /* Only the taught R approach leaves the entry line laterally. */
+    if(q->kind==MC_NAV && q->phase==P_RAW && q->slot==CP_R)
+        return q->x==cfg()->points[CP_R].x && q->y==cfg()->points[CP_R].y &&
+               fabsf(x-cfg()->points[CP_RLINE].x)<=.02f;
     if(q->phase==P_C_PLACE && q->cross_zone) {
         /* Preserve the existing departure route from R. */
         if(q->kind==MC_NAV && q->slot==CP_R)
             return q->item==2U && q->x==cfg()->points[CP_R].x && q->y==cfg()->points[CP_R].y &&
                    q->yaw_deg==cfg()->raw_yaw_deg;
-        if(q->kind==MC_NAV && q->slot==CP_W) return x<q->x && fabsf(y-q->y)<=.02f;
+        if(q->kind==MC_NAV && q->slot==CP_W)
+            return x<q->x && fabsf(y-cfg()->points[CP_R].y)<=.02f &&
+                   q->x==cfg()->points[CP_W].x && q->y==cfg()->points[CP_W].y;
     }
     /* Both axes can change after XY. Check the preceding stop, not the
      * destination item, before leaving a station with the arm stowed. */

@@ -16,6 +16,19 @@ static uint32_t ops_nav_move_to_limited(float x,float y,float yaw,float speed,ui
 }
 static uint32_t work_hold;
 #include "field_actual.inc"
+static void check_r_turn(void) {
+    competition_rect_t vertical=cfg()->gray[1],cross=cfg()->gray[2];
+    const float margin=.002f;
+    float x,y;
+    field_pose(&x,&y);
+    float radius=hypotf(fmaxf(cfg()->body_front_m,cfg()->body_back_m),
+                        fmaxf(cfg()->body_left_m,cfg()->body_right_m));
+    float dx=vertical.xmax-margin-x;
+    float dy=fminf(cross.ymax-y,y-cross.ymin)-margin;
+    assert(dx>0 && dy>0 && hypotf(dx,dy)>radius);
+    assert(x-radius>=fmaxf(vertical.xmin,cross.xmin)+margin && x+radius<=cross.xmax-margin);
+    assert(y-radius>=vertical.ymin+margin && y+radius<=vertical.ymax-margin);
+}
 static void field_test(void) {
     float x,y;
     ops_nav_move_to(3,-2,90);capture_start();
@@ -31,7 +44,7 @@ static void field_test(void) {
     else assert(road_failure.x_mm==0); /* bypassed without computing a violation */
     ops_nav_move_to(-1.2f,2.8f,179);capture_start();
     move_field(cfg()->points[CP_R].x,cfg()->points[CP_R].y,90);field_pose(&x,&y);
-    assert(fabsf(x+1.90f)<.00001f && fabsf(y-1.05f)<.00001f && fabsf(field_heading()-90)<.001f);
+    assert(fabsf(x+1.80f)<.00001f && fabsf(y-1.08f)<.00001f && fabsf(field_heading()-90)<.001f);
     assert(vehicle_legal() && !whole_vehicle_home());
     /* Visual correction on both axes: pivot here and drive directly to W. */
     for(unsigned batch=0;batch<2;batch++) {
@@ -199,7 +212,7 @@ static void whole(const char *code) {
             if(q.phase==P_C_PLACE && q.slot==CP_R) {
                 assert(q.batch==returns && raw==3U*(returns+1U) && q.item==2 && q.cross_zone);
                 assert(m.program[m.pc-1].action==ARM_STOW && m.program[m.pc-2].action==STOW);
-                assert(q.x==-1.90f && q.y==1.05f && q.yaw_deg==cfg()->raw_yaw_deg);
+                assert(q.x==-1.80f && q.y==1.08f && q.yaw_deg==cfg()->raw_yaw_deg);
                 returns++;
             }
             if(q.phase==P_RAW && raw==0) {
@@ -210,7 +223,13 @@ static void whole(const char *code) {
                 first_approach++;
             }
             assert(m.arm_stowed && m.hand.known && !m.hand.color);
-            assert(fabsf(x-q.x)<.0001f || fabsf(y-q.y)<.0001f);x=q.x;y=q.y;navs++;
+            if(q.phase==P_RAW && q.slot==CP_R) {
+                assert(x==-1.90f && q.x==-1.80f && q.y==1.08f && route_axis(&q,x,y));
+                assert(!route_axis(&q,x+.05f,y));
+            } else if(q.phase==P_C_PLACE && q.slot==CP_W) {
+                assert(x==-1.80f && y==1.08f && q.x==-.20f && q.y==1.05f && route_axis(&q,x,y));
+            } else assert(fabsf(x-q.x)<.0001f || fabsf(y-q.y)<.0001f);
+            x=q.x;y=q.y;navs++;
             assert(q.yaw_deg==yaw);
             float fx,fy;
             move_field(q.x,q.y,q.yaw_deg);field_pose(&fx,&fy);
@@ -234,7 +253,8 @@ static void whole(const char *code) {
             if(q.phase==P_C_PLACE || q.phase==P_T_PLACE) {
                 assert(remainderf(q.yaw_deg-yaw,360.f)==90);
                 for(unsigned deg=0;deg<=90;deg++) {
-                    g_ops_pose.yaw_deg=137+yaw+deg;assert(vehicle_legal());
+                    g_ops_pose.yaw_deg=137+yaw+deg;
+                    if(q.slot==CP_R) check_r_turn(); else assert(vehicle_legal());
                 }
                 g_ops_pose.yaw_deg=137+yaw;
             }
