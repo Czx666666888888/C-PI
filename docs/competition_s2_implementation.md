@@ -9,7 +9,7 @@
 | 模块 | 输入、请求与完成依据 |
 |---|---|
 | `competition.c`总赛程FSM | WAIT_READY→RUNNING→COMPLETE/FAILED；通过带phase/batch/item的有限操作序列调度两批；始终只有一个未完成request ID |
-| 转场子状态机（Task04） | 按参数表逐点导航，R 转完后以实测 X 到 RW，再沿 +X 到 W；只提交一次，等待OPS ack_id匹配且REACHED；跨区前库存可信、手空、收臂，禁止对角跨区 |
+| 转场子状态机（Task04） | 按参数表逐点导航，每批第三件入槽收臂后回 R 恢复进站航向，到位转向后沿 +X 到 W；只提交一次，等待OPS ack_id匹配且REACHED；跨区前库存可信、手空、收臂，禁止对角跨区 |
 | 工位动作子状态机（Task06） | HOME/PICK_RAW/STOW_A/B/C/TAKE_A/B/C/PLACE_C/PICK_C/PLACE_T/STACK_T/STOW；共用动作参数，不复制两批；初始HOME记录ID5零点并检查6020角度，机械标记由操作员在驱动上电前对齐，不在蓝区先展开；取放在中转高度转向，接触高度开闭，抬升后回转。仅空爪时请求视觉对齐 |
 | 可重复XY核心 | `visual_xy_runtime_start()`返回新ID，拒绝忙时重复；Task04唯一底盘XY输出，Task06保持6020，比赛禁用ID6；沿用两轴共同到位、200ms稳定、10秒期限；取消和ID匹配后由Task06释放210°视觉所有权，再显式提交工位角 |
 | `pi_link`/MAIN_Task | 保留115200 8N1 UART6 V1、长度/CRC/序号/年龄/心跳/TASK_ACK；二维码只在当前扫码会话接受新鲜完整15字节结果；比赛不启用自动QR重连或双击KEY切任务；BLOCK按预期颜色、距夹爪的距离和目标连续性选择，不用blocks[0]。比赛空环由 Task04 传入目标槽及预计空槽掩码，三环按 dx 从小到大编号，部分视野结合 OPS 工位窗口、相对顺序、库存和当前锁定位置判断 |

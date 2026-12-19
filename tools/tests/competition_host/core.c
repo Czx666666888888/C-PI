@@ -44,21 +44,19 @@ static void field_test(void) {
         q.x=cfg()->points[CP_RLINE].x;q.y=cfg()->points[CP_RLINE].y;
         assert(!route_axis(&q,corrected_x,corrected_y));
         assert(q.x==cfg()->points[CP_RLINE].x);
-        q.phase=P_C_PLACE;q.cross_zone=1;q.kind=MC_TURN;q.slot=CP_R;q.yaw_deg=180;
-        assert(route_axis(&q,corrected_x,corrected_y) && q.x==corrected_x && q.y==corrected_y);
-        assert(turn_window(&q,3+6*batch,corrected_x,corrected_y));
-        assert(!turn_window(&q,2+6*batch,corrected_x,corrected_y));
-        q.yaw_deg=0;assert(!turn_window(&q,3+6*batch,corrected_x,corrected_y));
-        q.kind=MC_NAV;q.slot=CP_RW;q.yaw_deg=180;
-        q.x=cfg()->points[CP_RW].x;q.y=cfg()->points[CP_RW].y;
-        assert(route_axis(&q,corrected_x,corrected_y));
-        assert(q.x==corrected_x && q.y==.95f);
-        q.slot=CP_W;
+        q.phase=P_C_PLACE;q.cross_zone=1;q.slot=CP_R;q.yaw_deg=cfg()->raw_yaw_deg;
+        q.x=cfg()->points[CP_R].x;q.y=cfg()->points[CP_R].y;q.item=1;
+        assert(!route_axis(&q,corrected_x,corrected_y));
+        q.item=2;assert(route_axis(&q,corrected_x,corrected_y));
+        q.kind=MC_TURN;q.yaw_deg=180;
+        assert(!turn_window(&q,3+6*batch,corrected_x,corrected_y));
+        assert(turn_window(&q,3+6*batch,x,y));
+        assert(!turn_window(&q,2+6*batch,x,y));
+        q.yaw_deg=0;assert(!turn_window(&q,3+6*batch,x,y));
+        q.kind=MC_NAV;q.slot=CP_W;q.yaw_deg=180;
         q.x=cfg()->points[CP_W].x;q.y=cfg()->points[CP_W].y;
-        assert(!route_axis(&q,corrected_x,1.05f));
-        assert(route_axis(&q,corrected_x,.95f));
-        assert(q.x==-.20f && q.y==.95f);
-        q.cross_zone=0;assert(!route_axis(&q,corrected_x,1.05f));
+        assert(!route_axis(&q,x,.95f));
+        assert(route_axis(&q,x,y) && q.x==-.20f && q.y==1.05f);
     }
     printf("PASS relative OPS, transit limit %s, independent S2 parking check\n",cfg()->enforce_road?"ON":"OFF");
 }
@@ -78,7 +76,7 @@ static void whole(const char *code) {
     mission_request_t q,unused;float x=0,y=0,yaw=g_competition_config.chassis_yaw_deg;
     static const float turn_yaw[]={90,180,270,0,90,180,270,0};
     static const unsigned pivots[]={CP_K,CP_R,CP_W,CP_WN,CP_J,CP_R,CP_W,CP_WN};
-    unsigned surveys=0,checks=0,first_approach=0;
+    unsigned surveys=0,checks=0,first_approach=0,returns=0;
     unsigned raw=0,cp[2]={0},ck[2]={0},flat=0,stack=0,qr=0,navs=0,turns=0;
     FILE *f=fopen(".local/competition-sequence.csv","w");assert(f);
     fprintf(f,"request,batch,item,phase,kind,action,slot,color,x_m,y_m,yaw_deg,picks,places\n");
@@ -114,6 +112,12 @@ static void whole(const char *code) {
                 assert(m.program[next].kind==MC_NAV && m.program[next].slot==CP_N);
                 assert(m.program[next].yaw_deg==0 && m.program[next+2].action==OBS_ROW);
             }
+            if(q.phase==P_C_PLACE && q.slot==CP_R) {
+                assert(q.batch==returns && raw==3U*(returns+1U) && q.item==2 && q.cross_zone);
+                assert(m.program[m.pc-1].action==ARM_STOW && m.program[m.pc-2].action==STOW);
+                assert(q.x==-1.90f && q.y==1.05f && q.yaw_deg==cfg()->raw_yaw_deg);
+                returns++;
+            }
             if(q.phase==P_RAW && raw==0) {
                 assert(first_approach<2U);
                 assert(q.slot==(first_approach==0U?CP_K:CP_R));
@@ -135,10 +139,9 @@ static void whole(const char *code) {
             if(q.phase==P_C_PLACE) {
                 assert(q.yaw_deg-yaw==90);
                 if(q.slot==CP_R) {
-                    assert(m.program[m.pc-1].action==ARM_STOW);
-                    assert(m.program[m.pc+1].kind==MC_NAV && m.program[m.pc+1].slot==CP_RW);
-                    assert(m.program[m.pc+1].cross_zone && m.program[m.pc+2].kind==MC_NAV);
-                    assert(m.program[m.pc+2].slot==CP_W && m.program[m.pc+3].kind==MC_TURN);
+                    assert(m.program[m.pc-1].kind==MC_NAV && m.program[m.pc-1].slot==CP_R);
+                    assert(m.program[m.pc+1].kind==MC_NAV && m.program[m.pc+1].slot==CP_W);
+                    assert(m.program[m.pc+1].cross_zone && m.program[m.pc+2].kind==MC_TURN);
                 } else {
                     assert(q.slot==CP_W && m.program[m.pc+1].kind==MC_NAV);
                     assert(m.program[m.pc+1].slot==CP_C1+m.cslots[q.batch][0]);
@@ -183,7 +186,7 @@ static void whole(const char *code) {
                     unsigned slot=code[8*q.batch+4+q.item]-'1';
                     assert(q.slot==slot && q.color==code[8*q.batch+q.item]-'0');
                     assert(m.program[m.pc+2].slot==2U-q.item);
-                    assert(fabsf(q.y-(1.10f-.15f*slot))<.0001f);
+                    assert(fabsf(q.y-(1.20f-.15f*slot))<.0001f);
                 }
                 assert(surveys==(unsigned)q.batch+(q.phase==P_T_PLACE));checks++;
             }
@@ -218,7 +221,7 @@ static void whole(const char *code) {
     }
     fclose(f);
     assert(whole_vehicle_home() && g_ops_pose.x_m==1.25f && g_ops_pose.y_m==-.75f && g_ops_pose.yaw_deg==137);
-    assert(first_approach==2 && surveys==2 && checks==12);
+    assert(returns==2 && first_approach==2 && surveys==2 && checks==12);
     assert(m.state==M_COMPLETE && qr==1 && raw==6 && flat==3 && stack==3 && cp[0]==3 && cp[1]==3 && ck[0]==3 && ck[1]==3);
     assert(m.picks==12 && m.places==12 && x==0 && y==0 && m.arm_stowed);
     for(unsigned i=0;i<3;i++) assert(m.bottom[i].known && m.top[i].known && m.bottom[i].color==m.top[i].color && !m.car[i].color && !m.c[i].color);

@@ -443,7 +443,7 @@ void test_emit(int32_t x,int32_t y,float yaw,uint8_t out[14]){
         rotate = self.c.ops_nav_rotate_in_place
         rotate.argtypes = [C.c_float]
         rotate.restype = C.c_uint32
-        x, y, yaw, tick = -.20, .95, -math.pi/2, 10
+        x, y, yaw, tick = -.20, 1.05, -math.pi/2, 10
         self.prime(x, y, yaw)
         for phase in ('WN', 'turn', 'N'):
             tx, ty = (-1.05 if phase == 'N' else -.20), 1.90
@@ -477,23 +477,21 @@ void test_emit(int32_t x,int32_t y,float yaw,uint8_t out[14]){
         rotate.restype = C.c_uint32
         for x, y in ((-1.90, 1.05), (-1.87, 1.12)):
             self.c.test_reset()
-            yaw, t = math.pi/2, 10
+            yaw, t = math.radians(94), 10
             self.prime(x, y, yaw)
-            for phase, angle in (("R", 180), ("lane", None), ("W", None), ("turn", 270)):
-                tx, ty = (x, y) if angle else (x if phase == "lane" else -.20, .95)
+            for phase, angle in (("return", 90), ("turn", 180), ("W", 180), ("turn", 270)):
+                tx, ty = (x, y) if phase == "turn" else (-1.90 if phase == "return" else -.20, 1.05)
                 req = (rotate(math.remainder(angle-math.degrees(yaw), 360))
-                       if angle else self.c.ops_nav_move_to(tx, ty, 180))
+                       if phase == "turn" else self.c.ops_nav_move_to(tx, ty, angle))
                 self.assertTrue(req)
                 for i in range(2000):
                     t += 10
                     self.feed(packet(x, y, yaw), t)
                     vx, vy, wz = self.step(t)
                     if i == 0:
-                        if angle:
+                        if phase == "turn":
                             self.assertGreater(wz, 0)
-                        elif phase == "lane":
-                            self.assertLess(vy, 0)
-                        else:
+                        elif phase == "W":
                             self.assertLess(vx, 0)
                     x += (math.cos(yaw)*vx-math.sin(yaw)*vy)*.01
                     y += (-math.sin(yaw)*vx-math.cos(yaw)*vy)*.01
@@ -502,7 +500,7 @@ void test_emit(int32_t x,int32_t y,float yaw,uint8_t out[14]){
                         break
                 self.assertEqual((self.debug.ack, self.debug.state), (req, 3))
                 self.assertLessEqual(math.hypot(x-tx, y-ty), .0051)
-                self.assertLessEqual(abs(math.degrees(yaw)-(angle or 180)), 2.01)
+                self.assertLessEqual(abs(math.degrees(yaw)-angle), 2.01)
 
     def test_relative_forward_ten_cm_nonzero_start_and_heading(self):
         for x, y, yaw in ((.4, .7, 0), (.2, -.4, math.pi/2), (-.3, .6, -math.pi/4)):

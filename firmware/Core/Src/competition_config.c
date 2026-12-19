@@ -11,12 +11,12 @@
 #define RAW_X       (-1.90f)  /* K 到原料 R 的接近线 */
 #define RAW_Y        1.05f    /* 原料盘实际抓取点，可与离站中心线不同 */
 #define CROSS_Y      1.05f    /* 第二批进站 RLINE、J */
-#define PROCESS_Y    0.95f    /* 粗加工观察 W */
+#define PROCESS_Y    1.05f    /* 粗加工观察 W */
 #define PROCESS_X   (-0.20f)  /* 粗加工三环、W、去暂存的拐点 WN */
 #define STORE_Y      1.90f    /* 暂存三环、N、WN */
-#define C1_Y         1.10f    /* 粗加工 1 环 */
-#define C2_Y         0.95f    /* 粗加工 2 环，允许与观察点 W 分开调整 */
-#define C3_Y         0.80f    /* 粗加工 3 环 */
+#define C1_Y         1.20f    /* 粗加工 1 环 */
+#define C2_Y         1.05f    /* 粗加工 2 环，允许与观察点 W 分开调整 */
+#define C3_Y         0.90f    /* 粗加工 3 环 */
 #define T1_X        (-0.90f)  /* 暂存 1 环，两层共用 */
 #define T2_X        (-1.05f)  /* 暂存 2 环，允许与观察点 N 分开调整 */
 #define T3_X        (-1.20f)  /* 暂存 3 环，两层共用 */
@@ -92,8 +92,7 @@ const competition_config_t g_competition_config={
         {T3_X,STORE_Y},        /* T3  暂存 3 环 */
         {MID_X,CROSS_Y},       /* J   十字路口，收臂原地换向 */
         {RAW_X,CROSS_Y},       /* RLINE 第二批进原料区的中间点 */
-        {PROCESS_X,STORE_Y},   /* WN  粗加工到暂存的拐点 */
-        {RAW_X,PROCESS_Y}      /* RW  转完后保持实测 X，先到 W 行车线 */
+        {PROCESS_X,STORE_Y}    /* WN  粗加工到暂存的拐点 */
     },
     /* 每行分别为固定伸距、作业高度、中转高度。 */
     .poses={
@@ -110,7 +109,7 @@ uint32_t competition_config_error(void) {
     const competition_config_t *c=&g_competition_config;uint8_t i;
     static const uint8_t edges[][2]={
         {CP_S2,CP_E2},{CP_E2,CP_Q},{CP_Q,CP_K},{CP_K,CP_R},{CP_R,CP_RLINE},
-        {CP_R,CP_RW},{CP_RW,CP_W},{CP_W,CP_C1},{CP_W,CP_C2},{CP_W,CP_C3},{CP_W,CP_WN},
+        {CP_R,CP_W},{CP_W,CP_C1},{CP_W,CP_C2},{CP_W,CP_C3},{CP_W,CP_WN},
         {CP_WN,CP_N},{CP_N,CP_T1},{CP_N,CP_T2},{CP_N,CP_T3},{CP_N,CP_J},
         {CP_J,CP_RLINE},{CP_J,CP_Q}};
     if(!finite_value(c->work_speed_mps)||c->work_speed_mps<.03f || c->work_speed_mps>.07f) return 0x20007;

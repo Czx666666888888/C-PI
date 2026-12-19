@@ -525,12 +525,12 @@ static uint8_t turn_window(const mission_request_t *q,uint8_t picks,float x,floa
     return q->slot==pivot && fabsf(x-cfg()->points[pivot].x)<=.01f &&
            fabsf(y-cfg()->points[pivot].y)<=.01f;
 }
-static uint8_t route_axis(mission_request_t *q,float x,float y) {
-    /* Turn at the last raw alignment pose. Hold post-turn X
-     * until the chassis reaches the W lane. */
+static uint8_t route_axis(const mission_request_t *q,float x,float y) {
     if(q->phase==P_C_PLACE && q->cross_zone) {
-        if(q->kind==MC_TURN && q->slot==CP_R) {q->x=x;q->y=y;}
-        if(q->kind==MC_NAV && q->slot==CP_RW) q->x=x;
+        /* The third raw alignment can leave both axes offset from R. */
+        if(q->kind==MC_NAV && q->slot==CP_R)
+            return q->item==2U && q->x==cfg()->points[CP_R].x && q->y==cfg()->points[CP_R].y &&
+                   q->yaw_deg==cfg()->raw_yaw_deg;
         if(q->kind==MC_NAV && q->slot==CP_W) return x<q->x && fabsf(y-q->y)<=.02f;
     }
     return (uint8_t)(fabsf(x-q->x)<=.02f || fabsf(y-q->y)<=.02f);
@@ -1182,11 +1182,9 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
             if(q.phase!=P_C_PLACE) xy_wait_at=now;
         }
         if(q.kind==MC_NAV || q.kind==MC_TURN) {
-            /* Resolve the live R pivot before validating the motion. */
             float x,y;field_pose(&x,&y);
             if(!route_axis(&q,x,y)) {fault(ME_CONFIG,0x74005,now);return;}
             if(q.kind==MC_NAV && q.phase==P_SCAN && q.slot==CP_E2 && !qr_prewarm(now)) return;
-            g_mission.request.x=q.x;g_mission.request.y=q.y;
             if(q.kind==MC_TURN) {
                 if(!turn_window(&q,g_mission.picks,x,y)) {fault(ME_NAV,0x7400F,now);return;}
                 nav_id=ops_nav_rotate_in_place(remainderf(q.yaw_deg-field_heading(),360.0f));
