@@ -61,6 +61,13 @@ typedef struct {
     uint8_t leg,stopping,started;
 } c_search_t;
 static c_search_t c_search;
+/* Task04 owns this approach hold separately from the post-XY transfer hold. */
+static struct {uint32_t id,stop,at;} view_ops;
+typedef struct {float x,y,yaw,dx,dy,da,lx,ly,la;const char *why;} view_diag_t;
+static volatile view_diag_t view_diag;
+enum { VIEW_X=0x75011, VIEW_Y, VIEW_YAW, VIEW_ARM };
+#define VIEW_POS_M .05f
+#define VIEW_YAW_DEG 5.f
 #define RING_SEARCH_RADIUS_M .15f
 #define RING_SEARCH_LIMIT_M (RING_SEARCH_RADIUS_M + .03f)
 /* Station alignment: search has its own bounded legs. Count only XY motion, including
@@ -545,11 +552,26 @@ static uint32_t move_field_slow(float x,float y,float yaw) {
     float ox,oy;competition_field_to_ops(x,y,&ox,&oy);
     return ops_nav_move_to_limited(ox,oy,start_yaw+yaw,cfg()->work_speed_mps,30000U);
 }
+static uint8_t station_goal(const mission_request_t *q) {
+    return q->kind==MC_NAV &&
+        (((q->phase==P_C_PLACE || q->phase==P_C_PICK) && q->slot>=CP_C1 && q->slot<=CP_C3) ||
+         (q->phase==P_T_PLACE && q->slot>=CP_T1 && q->slot<=CP_T3));
+}
+static uint32_t station_hold(const mission_request_t *q) {
+    float ox,oy;
+    competition_field_to_ops(q->x,q->y,&ox,&oy);
+    return ops_nav_hold_at(ox,oy,start_yaw+q->yaw_deg);
+}
 static uint8_t nav_done(uint32_t now) {
     if(g_ops_goal.request_id!=nav_id) {fault(ME_REQUEST,0x71001,now);return 0;}
     if(g_ops_nav.ack_id!=nav_id) return 0;
     g_mission.child_received=1;
     if(g_ops_nav.state==OPS_NAV_RUNNING || g_ops_nav.state==OPS_NAV_ARMING) return 0;
+    if(station_goal(&g_mission.request)) {
+        if(g_ops_nav.state!=OPS_NAV_HOLDING) {fault(ME_NAV,g_ops_nav.state,now);return 0;}
+        view_ops.id=nav_id;
+        return 1;
+    }
     if(g_ops_nav.state!=OPS_NAV_REACHED) {fault(ME_NAV,g_ops_nav.state,now);return 0;}
     return 1;
 }
@@ -704,6 +726,7 @@ static uint8_t action_window(const mission_request_t *q) {
     return 0;
 }
 void competition_init(uint32_t now) {
+    memset(&view_ops,0,sizeof(view_ops));
     startup_view.pos_age=startup_view.vel_age=UINT32_MAX;
     startup_view.seen=startup_view.ok=startup_view.stable_ms=startup_view.frames=0;
     memset(&c_search,0,sizeof(c_search));
@@ -900,6 +923,47 @@ static uint8_t stable_view(const row_view_t *v,uint16_t seq,uint32_t now) {
     view_seq=seq;view_last=now;
     return (uint8_t)(now-view_at>=200U);
 }
+/* Keep the OPS request exclusive until its exact STOP is acknowledged. */
+static inline uint8_t view_service(uint32_t now) {
+    uint32_t id=view_ops.stop?view_ops.stop:view_ops.id;
+    if(!id) return 1;
+    if(g_ops_goal.request_id!=id) {fault(ME_REQUEST,0x75006,now);return 0;}
+    if(g_ops_nav.ack_id!=id) {
+        if(now-view_ops.at>=500U) fault(ME_NAV,0x75007,now);
+        return 0;
+    }
+    if(view_ops.stop) {
+        if(g_ops_nav.state!=OPS_NAV_STOPPED) {fault(ME_NAV,0x75007,now);return 0;}
+        view_ops.stop=0;
+    } else if(g_ops_nav.state!=OPS_NAV_RUNNING && g_ops_nav.state!=OPS_NAV_HOLDING &&
+              g_ops_nav.state!=OPS_NAV_ARMING) {fault(ME_NAV,0x73006,now);return 0;}
+    return 1;
+}
+static uint8_t view_release(uint32_t now) {
+    if(view_ops.stop) return 0;
+    if(!view_ops.id) return 1;
+    view_ops.stop=ops_nav_stop();view_ops.at=now;view_ops.id=0;
+    if(!view_ops.stop) fault(ME_REQUEST,0x75006,now);
+    return 0;
+}
+static uint8_t view_check(const mission_request_t *q,uint32_t now) {
+    view_diag_t d={0};
+    uint32_t code=0;
+    uint8_t searching=numbered_ring(q) && c_search.leg;
+    field_pose(&d.x,&d.y);d.yaw=field_heading();
+    d.dx=d.x-q->x;d.dy=d.y-q->y;d.da=remainderf(d.yaw-q->yaw_deg,360.f);
+    d.lx=searching && q->phase==P_T_PLACE?RING_SEARCH_LIMIT_M:VIEW_POS_M;
+    d.ly=searching && q->phase==P_C_PLACE?RING_SEARCH_LIMIT_M:VIEW_POS_M;
+    d.la=searching && c_search.id?C_MOTION_YAW_DEG:VIEW_YAW_DEG;
+    if(q->kind==MC_OBSERVE && (!g_mission.at_view || !g_mission.hand.known || g_mission.hand.color)) {
+        d.why=!g_mission.at_view?"ARM VIEW":!g_mission.hand.known?"HAND UNKNOWN":"HAND FULL";code=VIEW_ARM;
+    } else if(fabsf(d.dx)>d.lx+1.e-6f) {d.why="X LIMIT";code=VIEW_X;}
+    else if(fabsf(d.dy)>d.ly+1.e-6f) {d.why="Y LIMIT";code=VIEW_Y;}
+    else if(fabsf(d.da)>d.la) {d.why="YAW LIMIT";code=VIEW_YAW;}
+    taskENTER_CRITICAL();view_diag=d;taskEXIT_CRITICAL();
+    if(code) {fault(ME_NAV,code,now);return 0;}
+    return 1;
+}
 /* Only a fresh, accepted localisation can authorize motion, including zero rings.
  * Search endpoints are relative to entry, never relative to a drifting last stop. */
 static uint8_t c_search_ready(const mission_request_t *q,const pi_target_t *t,uint32_t now) {
@@ -970,6 +1034,7 @@ static uint8_t c_search_ready(const mission_request_t *q,const pi_target_t *t,ui
     /* On leaving the centre a readable edge digit overrides the sweep order. */
     if(!(s->leg%2U) && (v.single_id==1U || v.single_id==3U))
         goal=origin+(v.single_id==1U?RING_SEARCH_RADIUS_M:-RING_SEARCH_RADIUS_M);
+    if(!view_release(now)) return 0;
     competition_field_to_ops(storage?-goal:s->x,storage?s->y:goal,&ox,&oy);
     s->id=ops_nav_move_to_limited(ox,oy,start_yaw+q->yaw_deg,.10f,4000U);
     if(!s->id) {fault(ME_REQUEST,0x75006,now);return 0;}
@@ -984,13 +1049,7 @@ static void observe_poll(const mission_request_t *q,uint32_t now) {
     uint8_t task=base_view(q)?PI_TASK_BLOCK:PI_TASK_RING;
     uint8_t coarse=numbered_ring(q);
     field_pose(&x,&y);
-    if(!g_mission.at_view || !g_mission.hand.known || g_mission.hand.color ||
-       fabsf(x-q->x)>(coarse && c_search.started && q->phase==P_T_PLACE?RING_SEARCH_LIMIT_M:.02f) ||
-       fabsf(y-q->y)>(coarse && c_search.started && q->phase==P_C_PLACE?RING_SEARCH_LIMIT_M:.02f) ||
-       fabsf(remainderf(field_heading()-q->yaw_deg,360.0f))>
-           (coarse && c_search.id?C_MOTION_YAW_DEG:cfg()->start_yaw_tolerance_deg)) {
-        fault(ME_NAV,0x75001,now);return;
-    }
+    if(!view_check(q,now)) return;
     if(now-g_mission.submitted>=(coarse?26000U:cfg()->action_timeout_ms)) {
         fault(ME_TARGET,q->action==OBS_ROW?0x75002:0x75003,now);return;
     }
@@ -1028,6 +1087,12 @@ static void observe_poll(const mission_request_t *q,uint32_t now) {
         /* Give a complete triple priority over a fleeting partial view. */
         if(v.mask!=7 && now-g_mission.submitted<1000U) return;
         survey=v;
+    }
+    /* A search moved away from the taught point: hold the found position. */
+    if(coarse && c_search.leg && !view_ops.id) {
+        view_ops.id=ops_nav_hold_at(g_ops_pose.x_m,g_ops_pose.y_m,start_yaw+q->yaw_deg);
+        view_ops.at=now;
+        if(!view_ops.id) {fault(ME_REQUEST,0x73005,now);return;}
     }
     memset(&result,0,sizeof(result));result.id=q->id;
     result.received=result.done=result.mechanical=result.observed=1;
@@ -1130,6 +1195,7 @@ static void alignment_poll(uint32_t now) {
             if(!slot_consistent(q,&v)) {return;}
         }
         if(station_xy(q)) {
+            if(!view_release(now)) return;
             field_pose(&c_guard.last_x,&c_guard.last_y);
             c_guard.start_x=c_guard.last_x;c_guard.start_y=c_guard.last_y;
             c_guard.tracking=1;
@@ -1173,6 +1239,12 @@ static void publish_raw_view(const mission_request_t *q) {
 }
 static uint8_t raw_entry(const mission_request_t *q) {
     return q->kind==MC_NAV && q->phase==P_RAW && q->slot==CP_R;
+}
+static inline uint8_t arm_window(const mission_request_t *q,uint32_t now,uint32_t error) {
+    if(q->action==ARM_VIEW && (q->phase==P_C_PLACE || q->phase==P_T_PLACE))
+        return view_check(q,now);
+    if(action_window(q)) return 1;
+    fault(ME_NAV,error,now);return 0;
 }
 void competition_poll(uint32_t now,uint8_t chassis_ready) {
     mission_request_t q;mission_result_t r;pi_task_info_t info;uint8_t ready;
@@ -1219,6 +1291,7 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
             expected_generation=info.generation;pi_bound=1;
         }
     }
+    if(!view_service(now)) return;
     if(work_hold && (g_ops_goal.request_id!=work_hold ||
        (g_ops_nav.ack_id==work_hold && g_ops_nav.state!=OPS_NAV_RUNNING && g_ops_nav.state!=OPS_NAV_HOLDING))) {
         fault(ME_NAV,0x73006,now);return;
@@ -1244,7 +1317,8 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
             if(q.kind==MC_TURN) {
                 if(!turn_window(&q,g_mission.picks,x,y)) {fault(ME_NAV,0x7400F,now);return;}
                 nav_id=ops_nav_rotate_in_place(remainderf(q.yaw_deg-field_heading(),360.0f));
-            } else if(q.slot==CP_S2 && q.phase==P_HOME) nav_id=ops_nav_move_to(start_x,start_y,start_yaw);
+            } else if(station_goal(&q)) nav_id=station_hold(&q);
+            else if(q.slot==CP_S2 && q.phase==P_HOME) nav_id=ops_nav_move_to(start_x,start_y,start_yaw);
             /* All route points use normal OPS braking. Only scan_poll uses the QR search cap. */
             else nav_id=move_field(q.x,q.y,q.yaw_deg);
             if(!nav_id) {fault(ME_REQUEST,0x74006,now);return;}
@@ -1267,7 +1341,12 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
                 q.action==PLACE_T || q.action==STACK_T) && !work_hold) {
                 fault(ME_NAV,0x73007,now);return;
             }
-            if(!action_window(&q)) {fault(ME_NAV,0x74007,now);return;}
+            if(!arm_window(&q,now,0x74007)) return;
+            if(q.action==PICK_C && !view_ops.id) {
+                /* First reverse pickup is in place, without a navigation leg. */
+                view_ops.id=station_hold(&q);view_ops.at=now;
+                if(!view_ops.id) {fault(ME_REQUEST,0x73005,now);return;}
+            }
             taskENTER_CRITICAL();arm_box=q;taskEXIT_CRITICAL();
         }
     }
@@ -1302,7 +1381,7 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
         observe_poll(&q,now);
     }
     else {
-        if(!action_window(&q)) {fault(ME_NAV,0x74008,now);return;}
+        if(!arm_window(&q,now,0x74008)) return;
         if(q.action==PICK_RAW) {
             if(task_fault()) {fault(ME_LINK,0x7400A,now);return;}
             if(need_align && !raw_block_session(&q,now)) {fault(ME_REQUEST,0x74009,now);return;}
@@ -1332,6 +1411,9 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
 }
 uint8_t competition_drive_permitted(uint32_t now) {
     if(g_mission.state!=M_RUNNING || peer_late(now,task06_tick) || !pi_link_heartbeat_online()) return 0;
+    if(view_ops.stop) return 0;
+    if(view_ops.id) return (uint8_t)(g_ops_pose.valid && g_ops_goal.request_id==view_ops.id &&
+        g_ops_nav.ack_id==view_ops.id && (g_ops_nav.state==OPS_NAV_RUNNING || g_ops_nav.state==OPS_NAV_HOLDING));
     if((numbered_ring(&g_mission.request) && g_mission.request.action==ALIGN_SLOT &&
         pi_link_c_ring_paused()) || (need_align && !align_finished && pi_link_block_paused())) return 0;
     if(work_hold) return (uint8_t)(g_ops_goal.request_id==work_hold && g_ops_nav.ack_id==work_hold &&
@@ -1798,6 +1880,25 @@ uint8_t competition_format_oled(char rows[8][22]) {
         (ast==A_HOME_RACK || (diag.state==R_MOVE && rack.state==R_MOVE)))) {
         rack_display(rows,&diag);return 1;
     }
+    uint8_t failed_view=(g_mission.state==M_FAILED && g_mission.raw_error>=VIEW_X &&
+                         g_mission.raw_error<=VIEW_ARM);
+    if(failed_view || (g_mission.state==M_RUNNING && g_mission.awaiting &&
+       (g_mission.request.phase==P_C_PLACE || g_mission.request.phase==P_T_PLACE) &&
+       (g_mission.request.action==ARM_VIEW ||
+        (g_mission.request.action==OBS_SLOT && !numbered_ring(&g_mission.request))))) {
+        view_diag_t d;
+        taskENTER_CRITICAL();d=view_diag;taskEXIT_CRITICAL();
+        snprintf(rows[0],22,"%c VIEW %u %s",g_mission.request.phase==P_T_PLACE?'T':'C',
+                 g_mission.request.slot+1U,d.why?d.why:"OPS");
+        snprintf(rows[1],22,"X:%ld Y:%ld mm",lroundf(d.x*1000.f),lroundf(d.y*1000.f));
+        snprintf(rows[2],22,"DX:%+ld /%ld mm",lroundf(d.dx*1000.f),lroundf(d.lx*1000.f));
+        snprintf(rows[3],22,"DY:%+ld /%ld mm",lroundf(d.dy*1000.f),lroundf(d.ly*1000.f));
+        snprintf(rows[4],22,"YAW:%ld D:%+ld",lroundf(d.yaw*10.f),lroundf(d.da*10.f));
+        snprintf(rows[5],22,"LIMIT:%ld x0.1 DEG",lroundf(d.la*10.f));
+        snprintf(rows[6],22,"B:%u ITEM:%u ARM:%u",g_mission.batch+1U,g_mission.item+1U,(unsigned)arm_last_stage);
+        snprintf(rows[7],22,"ERR:%u RAW:%08lX",(unsigned)g_mission.error,(unsigned long)g_mission.raw_error);
+        return 1;
+    }
     uint8_t failed_ring=(uint8_t)(g_mission.state==M_FAILED && numbered_ring(&g_mission.request) &&
         ((g_mission.raw_error>=0x75003U && g_mission.raw_error<=0x75008U) ||
          g_mission.raw_error==0x81023U || g_mission.raw_error==0x81025U));
@@ -1829,7 +1930,11 @@ uint8_t competition_format_oled(char rows[8][22]) {
         snprintf(rows[4],22,"SEARCH:%s R:%u/2",s.stopping?"BRAKE":s.direction>0?(g_mission.request.phase==P_T_PLACE?"-X":"+Y"):s.direction<0?(g_mission.request.phase==P_T_PLACE?"+X":"-Y"):"IDLE",
                  s.leg>4U?2U:1U);
         snprintf(rows[5],22,"%c:%+dmm XY:%s",g_mission.request.phase==P_T_PLACE?'X':'Y',g_mission.request.phase==P_T_PLACE?-s.offset_mm:s.offset_mm,failed_ring?"STOP":v.empty?"PAUSE":xy_started?"RUN":"WAIT");
-        if(v.empty) snprintf(rows[6],22,"GAP:%lu/%ums",(unsigned long)(HAL_GetTick()-v.empty_at),PI_C_RING_EMPTY_MS);
+        if(!failed_ring && g_mission.request.action==OBS_SLOT && (HAL_GetTick()/750U)%2U) {
+            view_diag_t d;
+            taskENTER_CRITICAL();d=view_diag;taskEXIT_CRITICAL();
+            snprintf(rows[6],22,"mm%+ld,%+ld A%+ld/10",lroundf(d.dx*1000.f),lroundf(d.dy*1000.f),lroundf(d.da*10.f));
+        } else if(v.empty) snprintf(rows[6],22,"GAP:%lu/%ums",(unsigned long)(HAL_GetTick()-v.empty_at),PI_C_RING_EMPTY_MS);
         else if(v.last_loss) snprintf(rows[6],22,"LAST:%s",v.last_loss);
         else if(v.tick) snprintf(rows[6],22,"AGE:%lums",(unsigned long)(HAL_GetTick()-v.tick));
         else snprintf(rows[6],22,"AGE:--");

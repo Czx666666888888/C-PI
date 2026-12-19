@@ -13,7 +13,7 @@ port = (root/'firmware/Core/Src/competition_port.c').read_text(encoding='utf-8')
 # Exercise the production frame conversion and body bounds using synthetic OPS poses.
 geo = port[port.index('/* Station alignment: search'):port.index('static volatile mission_request_t arm_box')]
 geo += port[port.index('/* Captured once at the boundary'):port.index('volatile uint32_t g_competition_stop')]
-geo += port[port.index('static float start_x,'):port.index('static uint8_t nav_done(')]
+geo += port[port.index('static float start_x,'):port.index('static uint8_t station_goal(')]
 geo += port[port.index('static void field_pose('):port.index('void competition_init(')]
 (out/'field_actual.inc').write_text(geo, encoding='utf-8')
 exe = out / 'core.exe'
@@ -83,7 +83,8 @@ check += port[port.index('static float field_heading('):port.index('static void 
 check += port[port.index('/* Raw OLED snapshot'):port.index('static volatile mission_request_t arm_box')]
 check += port[port.index('static uint8_t peer_late('):port.index('/* Only cyclic traffic')]
 check += port[port.index('uint8_t competition_drive_permitted('):port.index('/* Arm action child FSM')]
-check += port[port.index('/* Task04 only. Compare observations'):port.index('void competition_poll(')]
+check += port[port.index('static uint8_t station_goal('):port.index('static void field_pose(')].replace('nav_done(', 'station_nav_done(')
+check += port[port.index('/* Task04 only. Compare observations'):port.index('static inline uint8_t arm_window(')]
 (out/'observe_actual.inc').write_text(check, encoding='utf-8')
 observe_exe = out/'observe.exe'
 subprocess.run([gcc, '-std=c99', '-Wall', '-Wextra', '-Werror', '-I', str(out),

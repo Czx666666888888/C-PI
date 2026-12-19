@@ -72,8 +72,9 @@ uint32_t ops_nav_move_to_limited(float x,float y,float yaw,float speed,uint32_t 
 void pi_link_get_localization(pi_localization_t *l) {*l=frame;}
 void pi_link_get_control_target(pi_target_t *t) {*t=target;if(filter_wait)t->valid=0;}
 void pi_link_get_raw_target(pi_target_t *t) {*t=target;}
+static float view_dx;
 static float search_offset;
-static void field_pose(float *x,float *y) {*x=g_mission.request.x;*y=g_mission.request.y+search_offset;}
+static void field_pose(float *x,float *y) {*x=g_mission.request.x+view_dx;*y=g_mission.request.y+search_offset;}
 static int request_pi(int task);
 static uint32_t task06_tick,nav_id;
 uint8_t visual_xy_test_drive_permitted(uint32_t now) {
@@ -169,6 +170,7 @@ static void begin(uint8_t action,uint8_t phase,uint8_t batch,uint8_t slot,uint32
     mission_request_t *q=&g_mission.request;
     g_mission.state=M_RUNNING;g_mission.at_view=g_mission.hand.known=g_mission.awaiting=1;
     g_mission.submitted=xy_wait_at=at;
+    memset(&view_ops,0,sizeof(view_ops));search_offset=view_dx=0;
     memset(&c_search,0,sizeof(c_search));
     diagnostic.valid=1;diagnostic.slot=slot;
     q->id++;q->kind=MC_OBSERVE;q->action=action;q->phase=phase;q->batch=batch;q->slot=slot;
@@ -180,6 +182,43 @@ static void begin(uint8_t action,uint8_t phase,uint8_t batch,uint8_t slot,uint32
 static void poll(uint32_t now) {
     frame.last_rx_tick=target.last_rx_tick=now;frame.seq++;target.seq++;
     observe_poll(&g_mission.request,now);
+}
+static void view_tests(void) {
+    mission_request_t *q=&g_mission.request;
+    begin(OBS_SLOT,P_T_PLACE,0,1,100);
+    q->kind=MC_NAV;q->slot=CP_T2;
+    assert(station_goal(q));q->slot=CP_N;assert(!station_goal(q));q->slot=CP_T2;
+    g_ops_pose.x_m=q->x;g_ops_pose.y_m=q->y;g_ops_pose.valid=1;
+    nav_id=station_hold(q);g_ops_nav.ack_id=nav_id;g_ops_nav.state=OPS_NAV_RUNNING;
+    assert(!station_nav_done(101));g_ops_nav.state=OPS_NAV_HOLDING;
+    assert(station_nav_done(102) && view_ops.id==nav_id);nav_id=0;
+    q->kind=MC_ARM;q->action=ARM_VIEW;q->slot=1;
+    task06_tick=102;g_ops_nav.state=OPS_NAV_RUNNING;
+    assert(view_service(103) && competition_drive_permitted(103));
+    view_dx=.05f;search_offset=-.05f;g_ops_pose.yaw_deg=5;
+    assert(view_check(q,104));
+    q->kind=MC_OBSERVE;q->action=OBS_SLOT;
+    assert(view_check(q,105));
+    assert(!view_release(106) && !competition_drive_permitted(106));
+    assert(!view_service(107));g_ops_nav.ack_id=view_ops.stop;g_ops_nav.state=OPS_NAV_STOPPED;
+    assert(view_service(108) && view_release(108));
+    view_dx=.051f;assert(!view_check(q,109) && g_mission.raw_error==VIEW_X);
+    g_ops_pose.yaw_deg=0;
+    begin(OBS_SLOT,P_C_PLACE,0,1,110);search_offset=-.051f;
+    assert(!view_check(q,111) && g_mission.raw_error==VIEW_Y);
+    begin(OBS_SLOT,P_T_PLACE,1,1,120);g_ops_pose.yaw_deg=-5.1f;
+    assert(!view_check(q,121) && g_mission.raw_error==VIEW_YAW);
+    g_ops_pose.yaw_deg=0;begin(OBS_SLOT,P_C_PLACE,0,1,130);g_mission.at_view=0;
+    assert(!view_check(q,131) && g_mission.raw_error==VIEW_ARM);
+    begin(OBS_SLOT,P_T_PLACE,0,1,140);c_search.leg=1;view_dx=-.15f;
+    assert(view_check(q,141));view_dx=-.181f;
+    assert(!view_check(q,142) && g_mission.raw_error==VIEW_X);
+    begin(OBS_SLOT,P_T_PLACE,0,1,150);
+    view_ops.id=++g_ops_goal.request_id;assert(!view_release(151));
+    assert(!view_service(651) && g_mission.raw_error==0x75007);
+    memset(&view_ops,0,sizeof(view_ops));submissions=0;
+    g_ops_goal.request_id=g_ops_nav.ack_id=0;
+    puts("PASS station OPS correction, STOP ACK and timeout, 50 mm/5 deg guards, arm and search range");
 }
 static void raw_frame(uint32_t now,float x,int dx,int dy,unsigned color) {
     g_ops_pose.valid=1;g_ops_pose.rx_tick=now;g_ops_pose.x_m=x;
@@ -226,7 +265,7 @@ static void raw_tests(void) {
 }
 int main(void) {
     scan_tests();
-    raw_tests();
+    raw_tests();view_tests();
     settings=g_competition_config;
     const pi_ring_t ambiguous[]={{-90,-20},{30,-20}},far[]={{100,-20}},partial[]={{90,-20},{-30,-20}};
     assert(pi_link_partial_ring(ambiguous,2)==2 && pi_link_partial_ring(far,1)==1);
@@ -241,7 +280,11 @@ int main(void) {
     survey.mask=0; /* no W reference */
     begin(OBS_SLOT,P_T_PLACE,0,2,500);
     target=(pi_target_t){.task=PI_TASK_RING,.task_generation=4};
+    view_ops.id=g_ops_nav.ack_id=g_ops_goal.request_id=20;g_ops_nav.state=OPS_NAV_HOLDING;
     diagnostic.single_id=1;diagnostic.tick=550;poll(550);poll(800);
+    assert(view_ops.stop==21 && !c_search.id && !c_search.leg);
+    g_ops_nav.ack_id=21;g_ops_nav.state=OPS_NAV_STOPPED;
+    assert(view_service(801));diagnostic.tick=801;poll(801);
     assert(c_search.id && fabsf(search_x-(settings.points[CP_T3].x-.15f))<.0001f);
     target.valid=1;poll(815);assert(c_search.stopping);
     g_ops_nav.ack_id=g_ops_goal.request_id;g_ops_nav.state=OPS_NAV_STOPPED;
@@ -252,6 +295,7 @@ int main(void) {
     target.valid=1;poll(1110);assert(c_search.stopping);
     g_ops_nav.ack_id=g_ops_goal.request_id;g_ops_nav.state=OPS_NAV_STOPPED;
     poll(1120);assert(!dispatched && !c_search.id);
+    assert(view_ops.id && submissions==2);submissions=0;
     puts("PASS T1 -X, T3 +X, stop before XY without N survey");
     begin(OBS_SLOT,P_C_PLACE,0,2,500);
     target=(pi_target_t){.task=PI_TASK_RING,.valid=0,.task_generation=4,.dx=-185};
@@ -282,13 +326,18 @@ int main(void) {
     }
     diagnostic.tick=5000;poll(5000);
     assert(g_mission.state==M_FAILED && g_mission.error==ME_TARGET && g_mission.raw_error==0x75003);
+    assert(submissions==1);submissions=0;
     puts("PASS C1 +Y, C3 -Y, STOP before XY, stale stop and two empty sweeps home");
     begin(OBS_SLOT,P_C_PLACE,0,2,800);
-    target.valid=1;target.dx=-110;target.dy=-18;poll(850);assert(!dispatched);
+    view_ops.id=g_ops_nav.ack_id=g_ops_goal.request_id=60;g_ops_nav.state=OPS_NAV_HOLDING;
+    target.valid=1;target.dx=-110;target.dy=-18;poll(850);assert(!dispatched && view_ops.id==60);
     g_mission.request.action=ALIGN_SLOT;
     selector_set=need_align=1;expected_pi_task=PI_TASK_RING;
     target.source_type=7;
-    alignment_poll(860);assert(xy_started && xy_id && !align_finished);
+    alignment_poll(860);assert(!xy_started && view_ops.stop==61);
+    assert(!view_service(861));
+    g_ops_nav.ack_id=61;g_ops_nav.state=OPS_NAV_STOPPED;assert(view_service(862));
+    alignment_poll(862);assert(xy_started && xy_id && !align_finished && !view_ops.id);
     assert(c_guard.tracking);
     xy_stop=g_ops_nav.ack_id=ops_nav_stop();
     g_ops_nav.state=OPS_NAV_STOPPED;g_ops_pose.yaw_deg=4;

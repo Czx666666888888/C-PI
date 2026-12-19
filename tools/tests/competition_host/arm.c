@@ -151,6 +151,10 @@ static void startup_oled_test(void) {
     g_mission.state=M_FAILED;g_mission.error=ME_TARGET;g_mission.raw_error=0x75003U;
     assert(competition_format_oled(rows) && strstr(rows[3],"SLOT ORDER"));
     assert(strstr(rows[7],"ERR:9 RAW:00075003"));
+    g_mission.error=ME_NAV;g_mission.raw_error=VIEW_Y;
+    view_diag=(view_diag_t){.why="Y LIMIT",.dy=-.051f,.ly=.05f,.da=-3.2f,.la=5};
+    assert(competition_format_oled(rows) && strstr(rows[0],"Y LIMIT"));
+    assert(strstr(rows[3],"DY:-51 /50 mm") && strstr(rows[4],"D:-32") && strstr(rows[7],"00075012"));
     g_mission.error=ME_ARM;g_mission.raw_error=0x81023;
     assert(competition_format_oled(rows) && strstr(rows[3],"GM HOLD TIMEOUT"));
     g_mission.raw_error=0x81025;
