@@ -71,7 +71,8 @@ uint32_t ops_nav_move_to_limited(float x,float y,float yaw,float speed,uint32_t 
 void pi_link_get_localization(pi_localization_t *l) {*l=frame;}
 void pi_link_get_control_target(pi_target_t *t) {*t=target;if(filter_wait)t->valid=0;}
 void pi_link_get_raw_target(pi_target_t *t) {*t=target;}
-static void field_pose(float *x,float *y) {*x=g_mission.request.x;*y=g_mission.request.y;}
+static float search_offset;
+static void field_pose(float *x,float *y) {*x=g_mission.request.x;*y=g_mission.request.y+search_offset;}
 static int request_pi(int task);
 static uint32_t task06_tick,nav_id;
 uint8_t visual_xy_test_drive_permitted(uint32_t now) {
@@ -355,13 +356,13 @@ int main(void) {
     begin(OBS_SLOT,P_T_PLACE,0,2,500);
     target=(pi_target_t){.task=PI_TASK_RING,.task_generation=4};
     diagnostic.single_id=1;diagnostic.tick=550;poll(550);poll(800);
-    assert(c_search.id && fabsf(search_x-(settings.points[CP_T3].x-.10f))<.0001f);
+    assert(c_search.id && fabsf(search_x-(settings.points[CP_T3].x-.15f))<.0001f);
     target.valid=1;poll(815);assert(c_search.stopping);
     g_ops_nav.ack_id=g_ops_goal.request_id;g_ops_nav.state=OPS_NAV_STOPPED;
     poll(830);assert(!dispatched && !c_search.id);
     begin(OBS_SLOT,P_T_PLACE,0,0,850);
     diagnostic.single_id=3;diagnostic.tick=900;target.valid=0;poll(900);poll(1100);
-    assert(c_search.id && fabsf(search_x-(settings.points[CP_T1].x+.10f))<.0001f);
+    assert(c_search.id && fabsf(search_x-(settings.points[CP_T1].x+.15f))<.0001f);
     target.valid=1;poll(1110);assert(c_search.stopping);
     g_ops_nav.ack_id=g_ops_goal.request_id;g_ops_nav.state=OPS_NAV_STOPPED;
     poll(1120);assert(!dispatched && !c_search.id);
@@ -369,13 +370,13 @@ int main(void) {
     begin(OBS_SLOT,P_C_PLACE,0,2,500);
     target=(pi_target_t){.task=PI_TASK_RING,.valid=0,.task_generation=4,.dx=-185};
     diagnostic.single_id=3;diagnostic.tick=550;poll(550);poll(800);
-    assert(dispatched && c_search.id && fabsf(search_y-1.10f)<.0001f);
+    assert(dispatched && c_search.id && fabsf(search_y-1.05f)<.0001f);
     target.valid=1;poll(815);assert(dispatched && c_search.stopping);
     g_ops_nav.ack_id=g_ops_goal.request_id;g_ops_nav.state=OPS_NAV_STOPPED;
     poll(830);assert(!dispatched && !c_search.id);
     begin(OBS_SLOT,P_C_PLACE,0,0,850);
     diagnostic.single_id=1;diagnostic.tick=900;target.valid=0;poll(900);poll(1100);
-    assert(c_search.id && fabsf(search_y-1.00f)<.0001f);
+    assert(c_search.id && fabsf(search_y-1.05f)<.0001f);
     poll(1350);assert(g_mission.state==M_FAILED && g_mission.raw_error==0x75008);
     begin(OBS_SLOT,P_C_PLACE,0,1,1400);
     diagnostic.single_id=0;diagnostic.tick=1420;poll(1420);poll(1630);
@@ -388,8 +389,10 @@ int main(void) {
     diagnostic.single_id=0;diagnostic.tick=1550;poll(1550);
     for(unsigned i=0;i<8;i++) {
         diagnostic.tick=1800+i*400;poll(diagnostic.tick);
-        assert(c_search.id && fabsf(search_y-(1.05f+(i%2?0:i%4?-.1f:.1f)))<.0001f);
+        assert(c_search.id && fabsf(search_y-(1.05f+(i%2?0:i%4?-.15f:.15f)))<.0001f);
+        search_offset=search_y-1.05f;
         g_ops_nav.state=OPS_NAV_REACHED;poll(diagnostic.tick+100);
+        assert(g_mission.state==M_RUNNING && !c_search.id);
     }
     diagnostic.tick=5000;poll(5000);
     assert(g_mission.state==M_FAILED && g_mission.error==ME_TARGET && g_mission.raw_error==0x75003);

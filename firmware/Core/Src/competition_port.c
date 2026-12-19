@@ -53,6 +53,8 @@ typedef struct {
     uint8_t leg,stopping,started;
 } c_search_t;
 static c_search_t c_search;
+#define RING_SEARCH_RADIUS_M .15f
+#define RING_SEARCH_LIMIT_M (RING_SEARCH_RADIUS_M + .03f)
 /* Station alignment: search has its own bounded legs. Count only XY motion, including
  * braking, across all reacquisitions of the same empty-hand alignment. */
 #define C_XY_TRAVEL_M .25f
@@ -930,11 +932,11 @@ static uint8_t c_search_ready(const mission_request_t *q,const pi_target_t *t,ui
     if(s->leg>=8U) {fault(ME_TARGET,0x75003,now);return 0;}
     if(s->leg%4U==0U) s->first=v.single_id==3U?-1:1;
     goal=origin;
-    if(s->leg%4U==0U) goal+=s->first*.10f;
-    if(s->leg%4U==2U) goal-=s->first*.10f;
+    if(s->leg%4U==0U) goal+=s->first*RING_SEARCH_RADIUS_M;
+    if(s->leg%4U==2U) goal-=s->first*RING_SEARCH_RADIUS_M;
     /* On leaving the centre a readable edge digit overrides the sweep order. */
     if(!(s->leg%2U) && (v.single_id==1U || v.single_id==3U))
-        goal=origin+(v.single_id==1U?.10f:-.10f);
+        goal=origin+(v.single_id==1U?RING_SEARCH_RADIUS_M:-RING_SEARCH_RADIUS_M);
     competition_field_to_ops(storage?-goal:s->x,storage?s->y:goal,&ox,&oy);
     s->id=ops_nav_move_to_limited(ox,oy,start_yaw+q->yaw_deg,.10f,4000U);
     if(!s->id) {fault(ME_REQUEST,0x75006,now);return 0;}
@@ -950,8 +952,8 @@ static void observe_poll(const mission_request_t *q,uint32_t now) {
     uint8_t coarse=numbered_ring(q);
     field_pose(&x,&y);
     if(!g_mission.at_view || !g_mission.hand.known || g_mission.hand.color ||
-       fabsf(x-q->x)>(coarse && c_search.started && q->phase==P_T_PLACE?.13f:.02f) ||
-       fabsf(y-q->y)>(coarse && c_search.started && q->phase==P_C_PLACE?.13f:.02f) ||
+       fabsf(x-q->x)>(coarse && c_search.started && q->phase==P_T_PLACE?RING_SEARCH_LIMIT_M:.02f) ||
+       fabsf(y-q->y)>(coarse && c_search.started && q->phase==P_C_PLACE?RING_SEARCH_LIMIT_M:.02f) ||
        fabsf(remainderf(field_heading()-q->yaw_deg,360.0f))>
            (coarse && c_search.id?C_MOTION_YAW_DEG:cfg()->start_yaw_tolerance_deg)) {
         fault(ME_NAV,0x75001,now);return;
