@@ -76,6 +76,7 @@ enum { VIEW_X=0x75011, VIEW_Y, VIEW_YAW, VIEW_ARM };
 #define C_XY_TRAVEL_M .25f
 #define C_MOTION_YAW_DEG 6.0f
 #define C_HOLD_DRIFT_M .02f
+#define C_TRANSFER_DRIFT_M .05f /* Radial drift during pickup and placement only. */
 typedef struct {
     uint32_t hold_id;
     float start_x,start_y,last_x,last_y,travel,hold_x,hold_y;
@@ -697,7 +698,8 @@ static uint8_t action_window(const mission_request_t *q) {
         else if(work_hold || !station_xy(q)) {
             dx=x-g->hold_x;dy=y-g->hold_y;
             if(!work_hold || work_hold!=g->hold_id) why="HOLD ID";
-            else if(hypotf(dx,dy)>C_HOLD_DRIFT_M) why="HOLD DRIFT";
+            else if(hypotf(dx,dy)>(q->action==ALIGN_SLOT?C_HOLD_DRIFT_M:C_TRANSFER_DRIFT_M+1.e-6f))
+                why="HOLD DRIFT";
         } else if(g->tracking) {
             float step=hypotf(x-g->last_x,y-g->last_y);
             /* Keep the reference until OPS displacement clears the noise floor. */

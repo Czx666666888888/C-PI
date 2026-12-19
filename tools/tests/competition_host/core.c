@@ -86,7 +86,22 @@ static void field_test(void) {
         q.action=TAKE;assert(!action_window(&q));work_hold=1;
         assert(action_window(&q));q.action=PLACE_C;assert(action_window(&q));
         move_field(-.12f,1.15f,270);
+        assert(action_window(&q));
+        q.action=ALIGN_SLOT;
         assert(!action_window(&q) && !strcmp(window_fault.reason,"HOLD DRIFT"));
+        const uint8_t actions[]={TAKE,PLACE_C,PICK_C,STOW,TAKE,PLACE_T,STACK_T};
+        const uint8_t phases[]={P_C_PLACE,P_C_PLACE,P_C_PICK,P_C_PICK,P_T_PLACE,P_T_PLACE,P_T_PLACE};
+        for(unsigned i=0;i<sizeof(actions);i++) {
+            q.phase=phases[i];q.action=actions[i];
+            move_field(-.09f,1.16f,270); /* 30,40 mm -> 50 mm */
+            assert(action_window(&q));
+            move_field(-.12f,1.171f,270);
+            assert(!action_window(&q) && !strcmp(window_fault.reason,"HOLD DRIFT"));
+            move_field(-.08f,1.16f,270); /* 40,40 mm -> 56.6 mm */
+            assert(!action_window(&q) && !strcmp(window_fault.reason,"HOLD DRIFT"));
+        }
+        q.phase=P_C_PLACE;q.action=PLACE_C;
+        puts("PASS C/T transfer drift: 50 mm radial accepted, 51 mm rejected, alignment unchanged");
         work_hold=0;
         q.kind=MC_NAV;q.slot=CP_C2;
         c_guard.phase=P_C_PLACE;c_guard.item=1;
