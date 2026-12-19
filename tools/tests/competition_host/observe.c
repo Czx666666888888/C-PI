@@ -29,11 +29,16 @@ static void reset_selector(const mission_request_t *q) {
     assert(q->action==PICK_RAW && !xy_started && lost);lost=0;resets++;
 }
 uint32_t ops_nav_hold_at(float x,float y,float yaw) {
-    assert(x==g_ops_pose.x_m && y==g_ops_pose.y_m && yaw==g_ops_pose.yaw_deg);
+    assert(x==g_ops_pose.x_m && y==g_ops_pose.y_m);
+    assert(yaw==(g_mission.request.phase==P_C_PLACE?start_yaw+g_mission.request.yaw_deg:g_ops_pose.yaw_deg));
     submissions++;return ++g_ops_goal.request_id;
 }
 uint32_t ops_nav_stop(void) {return ++g_ops_goal.request_id;}
 uint32_t visual_xy_runtime_start(uint32_t now) {(void)now;return ++g_visual_xy.runtime_request;}
+uint32_t visual_xy_runtime_start_yaw(uint32_t now,float yaw) {
+    assert(yaw==start_yaw+g_mission.request.yaw_deg);
+    return visual_xy_runtime_start(now);
+}
 void visual_xy_runtime_cancel(void) {cancels++;}
 void visual_xy_test_poll(uint32_t now,uint8_t ready) {(void)now;assert(ready);}
 #define pi_link_heartbeat_online() 1
@@ -377,8 +382,17 @@ int main(void) {
     selector_set=need_align=1;expected_pi_task=PI_TASK_RING;
     target.source_type=7;
     alignment_poll(860);assert(xy_started && xy_id && !align_finished);
-    xy_started=need_align=0;
-    puts("PASS same C ring frame starts XY without observation or arming dwell");
+    assert(c_guard.tracking);
+    xy_stop=g_ops_nav.ack_id=ops_nav_stop();
+    g_ops_nav.state=OPS_NAV_STOPPED;g_ops_pose.yaw_deg=4;
+    alignment_poll(870);assert(work_hold && c_guard.hold_id==work_hold && !c_guard.tracking);
+    g_ops_nav.ack_id=work_hold;g_ops_nav.state=OPS_NAV_HOLDING;
+    target.last_rx_tick=880;target.dx=PI_GRIP_DX;target.dy=PI_GRIP_DY;
+    alignment_poll(880);assert(!align_finished);
+    g_ops_pose.yaw_deg=1.9f;alignment_poll(890);assert(align_finished==1);
+    assert(submissions==1);submissions=0;
+    g_ops_pose.yaw_deg=0;work_hold=xy_started=need_align=align_finished=0;
+    puts("PASS same C ring frame starts XY, holds actual position and requires final yaw");
     begin(OBS_ROW,P_T_PLACE,0,1,1200);
     frame.ring_count=0;poll(1300);poll(2500);assert(dispatched && !survey.mask);
     frame.ring_count=1;frame.rings[0].dx=0;poll(2600);poll(2850);

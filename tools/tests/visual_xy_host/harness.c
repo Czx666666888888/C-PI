@@ -226,9 +226,9 @@ int main(int argc,char **argv) {
   assert(pi_link_request_task(PI_TASK_RING));pi_link_process();ack_task();
   pi_link_select_ring(&s,0,7);
   tick+=10;hb();send_frame(7,p,sizeof(p),0);
-  assert(pi_link_c_ring_locked() && visual_xy_runtime_start(tick));
+  assert(pi_link_c_ring_locked() && visual_xy_runtime_start_yaw(tick,1.0f));
   cycle(0,0,0);cycle(0,0,0);
-  assert(g_visual_xy.state==VISUAL_XY_RUNNING && vx>0 && !vy);
+  assert(g_visual_xy.state==VISUAL_XY_RUNNING && vx>0 && wz>0 && g_ops_goal.yaw_deg==1.f);
   for(unsigned i=0;i<42;i++) {hb();cycle(0,0,0);}
   assert(!vx && !vy && terminal());
   puts("C1 first ring frame drives XY and stale data stops PASS");return 0;

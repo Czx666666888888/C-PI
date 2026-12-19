@@ -53,6 +53,17 @@ typedef struct {
     uint8_t leg,stopping,started;
 } c_search_t;
 static c_search_t c_search;
+/* C placement: search has its own bounded legs. Count only XY motion, including
+ * braking, across all reacquisitions of the same empty-hand alignment. */
+#define C_XY_TRAVEL_M .25f
+#define C_MOTION_YAW_DEG 6.0f
+#define C_HOLD_DRIFT_M .02f
+typedef struct {
+    uint32_t hold_id;
+    float start_x,start_y,last_x,last_y,travel,hold_x,hold_y;
+    uint8_t batch,item,tracking;
+} c_guard_t;
+static c_guard_t c_guard;
 static volatile mission_request_t arm_box;
 static volatile mission_result_t arm_result;
 static volatile uint32_t task04_tick,task06_tick;
@@ -65,6 +76,10 @@ static struct {
     int32_t x_mm,y_mm,yaw_tenths,over_mm;
     uint8_t rect,side;
 } road_failure;
+static struct {
+    const char *reason;
+    float x,y,yaw,dx,dy,heading_error,travel;
+} window_fault;
 volatile uint32_t g_competition_stop;
 volatile competition_fault_t g_competition_fault;
 static volatile uint8_t arm_last_stage;
@@ -542,36 +557,60 @@ static uint8_t route_axis(const mission_request_t *q,float x,float y) {
                    q->yaw_deg==cfg()->raw_yaw_deg;
         if(q->kind==MC_NAV && q->slot==CP_W) return x<q->x && fabsf(y-q->y)<=.02f;
     }
-    /* After placing, return from the actual XY pose to W. */
+    /* Return from the verified placement pose, even after lateral XY correction. */
     if(q->phase==P_C_PLACE && !q->cross_zone && q->kind==MC_NAV && q->slot==CP_W)
-        return (uint8_t)(fabsf(x-q->x)<=.06f && fabsf(y-q->y)<=.35f);
+        return (uint8_t)(c_guard.hold_id && c_guard.batch==q->batch && c_guard.item==q->item &&
+            hypotf(x-c_guard.hold_x,y-c_guard.hold_y)<=C_HOLD_DRIFT_M);
     return (uint8_t)(fabsf(x-q->x)<=.02f || fabsf(y-q->y)<=.02f);
 }
 static uint8_t action_window(const mission_request_t *q) {
-    competition_point_t p;float x,y;uint8_t point;
+    competition_point_t p;
+    float x,y,dx,dy,yaw,err;
+    uint8_t point;
+    const char *why=NULL;
     if(q->action==ARM_HOME || q->action==ARM_STOW) return 1;
-    if(q->action==ARM_VIEW) {
-        field_pose(&x,&y);
-        return (uint8_t)(fabsf(x-q->x)<=.02f && fabsf(y-q->y)<=.02f);
+    if(q->phase==P_RAW && q->action!=ARM_VIEW)
+        return (uint8_t)(q->action==PICK_RAW || q->action==STOW);
+    field_pose(&x,&y);yaw=field_heading();err=remainderf(yaw-q->yaw_deg,360.f);
+    if(q->phase==P_C_PLACE && (q->action==ALIGN_SLOT || q->action==TAKE || q->action==PLACE_C)) {
+        c_guard_t *g=&c_guard;
+        dx=x-g->start_x;dy=y-g->start_y;
+        if(g->batch!=q->batch || g->item!=q->item) why="WRONG ITEM";
+        else if(work_hold || q->action!=ALIGN_SLOT) {
+            dx=x-g->hold_x;dy=y-g->hold_y;
+            if(!work_hold || work_hold!=g->hold_id) why="HOLD ID";
+            else if(hypotf(dx,dy)>C_HOLD_DRIFT_M) why="HOLD DRIFT";
+        } else if(g->tracking) {
+            float step=hypotf(x-g->last_x,y-g->last_y);
+            /* Keep the reference until OPS displacement clears the noise floor. */
+            if(step>=.002f) {g->travel+=step;g->last_x=x;g->last_y=y;}
+            if(g->travel>C_XY_TRAVEL_M) why="XY TRAVEL";
+        }
+        if(!why && fabsf(err)>C_MOTION_YAW_DEG) why="YAW";
+    } else {
+        if(q->action==ARM_VIEW) {p.x=q->x;p.y=q->y;}
+        else {
+            point=q->phase==P_SCAN?CP_Q:q->phase==P_T_PLACE?(uint8_t)(CP_T1+(q->action==TAKE?
+              (q->batch?g_mission.store_slot_by_color[q->color]-1U:g_mission.cslots[0][q->item]):q->slot)):
+              (uint8_t)(CP_C1+g_mission.cslots[q->batch][q->item]);
+            if(point>=CP_COUNT) return 0;
+            p=cfg()->points[point];
+        }
+        dx=x-p.x;dy=y-p.y;
+        if(fabsf(dx)>.02f) why="STATION X";
+        else if(fabsf(dy)>.02f) why="STATION Y";
     }
-    /* R is the approach goal. Visual XY establishes the pickup and stow pose. */
-    if(q->phase==P_RAW) return (uint8_t)(q->action==PICK_RAW || q->action==STOW);
-    point=q->phase==P_SCAN?CP_Q:q->phase==P_T_PLACE?(uint8_t)(CP_T1+(q->action==TAKE?
-      (q->batch?g_mission.store_slot_by_color[q->color]-1U:g_mission.cslots[0][q->item]):q->slot)):
-      (uint8_t)(CP_C1+g_mission.cslots[q->batch][q->item]);
-    if(point>=CP_COUNT) return 0;
-    p=cfg()->points[point];field_pose(&x,&y);
-    /* Only the matching transfer may follow the C alignment away from its teach point. */
-    if(q->phase==P_C_PLACE && (q->action==ALIGN_SLOT ||
-       ((q->action==TAKE || q->action==PLACE_C) && work_hold)))
-        return (uint8_t)(fabsf(x-p.x)<=.06f && fabsf(y-p.y)<=.20f &&
-            fabsf(remainderf(field_heading()-q->yaw_deg,360.0f))<=cfg()->start_yaw_tolerance_deg);
-    return (uint8_t)(fabsf(x-p.x)<=.02f && fabsf(y-p.y)<=.02f);
+    if(!why) return 1;
+    window_fault.reason=why;window_fault.x=x;window_fault.y=y;window_fault.yaw=yaw;
+    window_fault.dx=dx;window_fault.dy=dy;window_fault.heading_error=err;
+    window_fault.travel=q->phase==P_C_PLACE?c_guard.travel:0;
+    return 0;
 }
 void competition_init(uint32_t now) {
     startup_view.pos_age=startup_view.vel_age=UINT32_MAX;
     startup_view.seen=startup_view.ok=startup_view.stable_ms=startup_view.frames=0;
     memset(&c_search,0,sizeof(c_search));
+    memset(&c_guard,0,sizeof(c_guard));memset(&window_fault,0,sizeof(window_fault));
     work_hold=xy_stop=0;mission_init(&g_mission,now);task04_tick=now;dispatched=0;stable=0;
     arm_cancel=0;g_competition_stop=0;qr_task_sent=expected_pi_task=pi_bound=0;
     if(competition_config_error()) fault(ME_CONFIG,competition_config_error(),now);
@@ -847,7 +886,8 @@ static void observe_poll(const mission_request_t *q,uint32_t now) {
     field_pose(&x,&y);
     if(!g_mission.at_view || !g_mission.hand.known || g_mission.hand.color ||
        fabsf(x-q->x)>.02f || fabsf(y-q->y)>(coarse && c_search.started?.13f:.02f) ||
-       fabsf(remainderf(field_heading()-q->yaw_deg,360.0f))>cfg()->start_yaw_tolerance_deg) {
+       fabsf(remainderf(field_heading()-q->yaw_deg,360.0f))>
+           (coarse && c_search.id?C_MOTION_YAW_DEG:cfg()->start_yaw_tolerance_deg)) {
         fault(ME_NAV,0x75001,now);return;
     }
     if(now-g_mission.submitted>=(coarse?26000U:cfg()->action_timeout_ms)) {
@@ -1056,7 +1096,13 @@ static void alignment_poll(uint32_t now) {
         if(g_ops_nav.ack_id!=xy_stop) return;
         if(g_ops_nav.state!=OPS_NAV_STOPPED) {fault(ME_NAV,0x73004,now);return;}
         xy_stop=0;
-        hold_at=now;work_hold=ops_nav_hold_at(g_ops_pose.x_m,g_ops_pose.y_m,g_ops_pose.yaw_deg);
+        hold_at=now;
+        if(q->phase==P_C_PLACE && q->action==ALIGN_SLOT) {
+            c_guard.tracking=0;
+            field_pose(&c_guard.hold_x,&c_guard.hold_y);
+            work_hold=ops_nav_hold_at(g_ops_pose.x_m,g_ops_pose.y_m,start_yaw+q->yaw_deg);
+            c_guard.hold_id=work_hold;
+        } else work_hold=ops_nav_hold_at(g_ops_pose.x_m,g_ops_pose.y_m,g_ops_pose.yaw_deg);
         if(!work_hold) fault(ME_REQUEST,0x73005,now);
         else if(raw) source_stable=0;
         return;
@@ -1086,6 +1132,8 @@ static void alignment_poll(uint32_t now) {
             if(capture-source_stable_at<RAW_STABLE_MS) return;
             align_finished=1;return;
         }
+        if(q->phase==P_C_PLACE && q->action==ALIGN_SLOT &&
+           fabsf(remainderf(field_heading()-q->yaw_deg,360.f))>cfg()->start_yaw_tolerance_deg) return;
         /* Last empty-hand check before the view can be occluded. */
         pi_link_get_alignment_target(&target,1U);
         if(target.valid && (int32_t)(target.last_rx_tick-target.age_ms-hold_at)<=0) return;
@@ -1129,7 +1177,12 @@ static void alignment_poll(uint32_t now) {
             }
             if(now-source_stable_at<300U || target.seq==stable_seq) return;
         }
-        xy_id=visual_xy_runtime_start(now);
+        if(q->phase==P_C_PLACE && q->action==ALIGN_SLOT) {
+            field_pose(&c_guard.last_x,&c_guard.last_y);
+            c_guard.start_x=c_guard.last_x;c_guard.start_y=c_guard.last_y;
+            c_guard.tracking=1;
+            xy_id=visual_xy_runtime_start_yaw(now,start_yaw+q->yaw_deg);
+        } else xy_id=visual_xy_runtime_start(now);
         if(!xy_id) {fault(ME_REQUEST,0x73001,now);return;}
         xy_started=1;return;
     }
@@ -1271,6 +1324,11 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
             source_stable=0;
             /* Reuse the still-fresh C ring lock from OBS_SLOT. */
             if(q.phase!=P_C_PLACE) xy_wait_at=now;
+            else {
+                memset(&c_guard,0,sizeof(c_guard));
+                c_guard.batch=q.batch;c_guard.item=q.item;
+                field_pose(&c_guard.start_x,&c_guard.start_y);
+            }
         }
         if(q.kind==MC_NAV || q.kind==MC_TURN) {
             float x,y;field_pose(&x,&y);
@@ -1334,6 +1392,7 @@ void competition_poll(uint32_t now,uint8_t chassis_ready) {
             if(task_fault()) {fault(ME_LINK,0x7400A,now);return;}
         }
         if(align_released==2U) {
+            if(q.phase==P_C_PLACE) {c_guard.tracking=0;c_guard.hold_id=0;}
             xy_started=0;reset_selector(&q);
             taskENTER_CRITICAL();align_released=0;align_finished=0;taskEXIT_CRITICAL();
         }
@@ -1726,6 +1785,17 @@ uint8_t competition_format_oled(char rows[8][22]) {
     uint8_t failed_ring=(uint8_t)(g_mission.state==M_FAILED && g_mission.request.phase==P_C_PLACE &&
         ((g_mission.raw_error>=0x75003U && g_mission.raw_error<=0x75008U) ||
          g_mission.raw_error==0x81023U || g_mission.raw_error==0x81025U));
+    if(g_mission.state==M_FAILED && (g_mission.raw_error==0x74007U || g_mission.raw_error==0x74008U)) {
+        snprintf(rows[0],22,"OPS:%s",window_fault.reason?window_fault.reason:"ACTION");
+        snprintf(rows[1],22,"ERR:7 RAW:%08lX",(unsigned long)g_mission.raw_error);
+        snprintf(rows[2],22,"X:%ld Y:%ld mm",lroundf(window_fault.x*1000.f),lroundf(window_fault.y*1000.f));
+        snprintf(rows[3],22,"DX:%+ld DY:%+ld mm",lroundf(window_fault.dx*1000.f),lroundf(window_fault.dy*1000.f));
+        snprintf(rows[4],22,"YAW:%ld ERR:%+ld",lroundf(window_fault.yaw*10.f),lroundf(window_fault.heading_error*10.f));
+        snprintf(rows[5],22,"ANGLE UNIT:0.1 DEG");
+        snprintf(rows[6],22,"XY:%ld/%ld mm",lroundf(window_fault.travel*1000.f),lroundf(C_XY_TRAVEL_M*1000.f));
+        snprintf(rows[7],22,"B:%u ITEM:%u ARM:%u",g_mission.batch+1U,g_mission.item+1U,(unsigned)arm_last_stage);
+        return 1;
+    }
     if(failed_ring || (g_mission.state==M_RUNNING && g_mission.awaiting &&
        g_mission.request.phase==P_C_PLACE &&
        (g_mission.request.action==OBS_SLOT || g_mission.request.action==ALIGN_SLOT))) {

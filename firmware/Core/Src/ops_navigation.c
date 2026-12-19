@@ -201,7 +201,7 @@ uint32_t ops_nav_rotate_in_place(float delta_yaw_deg) {
 }
 uint32_t ops_nav_rotate_90(void) { return ops_nav_rotate_in_place(90.0f); }
 uint32_t ops_nav_forward(float distance) { return ops_nav_move_relative(distance,0.0f,0.0f); }
-static uint32_t submit_visual(uint32_t continuous,uint8_t chassis_xy) {
+static uint32_t submit_visual(uint32_t continuous,uint8_t chassis_xy,const float *yaw_deg) {
     pi_target_t target;
     uint32_t id=0U;
     taskENTER_CRITICAL();
@@ -211,7 +211,7 @@ static uint32_t submit_visual(uint32_t continuous,uint8_t chassis_xy) {
        (target.task==PI_TASK_BLOCK || target.task==PI_TASK_RING) &&
        g_ops_goal.request_id==g_ops_nav.ack_id) {
         g_ops_goal.x_m=g_ops_pose.x_m; g_ops_goal.y_m=g_ops_pose.y_m;
-        g_ops_goal.yaw_deg=g_ops_pose.yaw_deg;
+        g_ops_goal.yaw_deg=yaw_deg?*yaw_deg:g_ops_pose.yaw_deg;
         g_ops_goal.max_speed_mps=NAV_VISUAL_MAX_SPEED; g_ops_goal.max_wz_radps=0.3f;
         g_ops_goal.timeout_ms=NAV_VISUAL_TIMEOUT_MS;
         g_ops_goal.command=8U; g_ops_goal.hold_position=continuous;
@@ -223,9 +223,12 @@ static uint32_t submit_visual(uint32_t continuous,uint8_t chassis_xy) {
     taskEXIT_CRITICAL();
     return id;
 }
-uint32_t ops_nav_align_visual(void) { return submit_visual(0U,0U); }
-uint32_t ops_nav_align_visual_continuous(void) { return submit_visual(1U,0U); }
-uint32_t ops_nav_align_visual_xy(void) { return submit_visual(1U,1U); }
+uint32_t ops_nav_align_visual(void) { return submit_visual(0U,0U,NULL); }
+uint32_t ops_nav_align_visual_continuous(void) { return submit_visual(1U,0U,NULL); }
+uint32_t ops_nav_align_visual_xy(void) { return submit_visual(1U,1U,NULL); }
+uint32_t ops_nav_align_visual_xy_yaw(float yaw_deg) {
+    return submit_visual(1U,1U,&yaw_deg);
+}
 uint32_t ops_nav_stop(void) {
     uint32_t id;
     taskENTER_CRITICAL();

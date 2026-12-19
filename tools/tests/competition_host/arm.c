@@ -119,6 +119,10 @@ static void startup_oled_test(void) {
     g_mission.state=M_RUNNING;c_search.direction=-1;c_search.leg=5;c_search.offset_mm=-72;
     assert(competition_format_oled(rows) && strstr(rows[4],"SEARCH:-Y R:2/2") && strstr(rows[5],"-72mm"));
     memset(&c_search,0,sizeof(c_search));
+    g_mission.state=M_FAILED;g_mission.raw_error=0x74008U;
+    window_fault.reason="XY TRAVEL";window_fault.travel=.253f;window_fault.heading_error=-3.2f;
+    assert(competition_format_oled(rows) && strstr(rows[0],"XY TRAVEL"));
+    assert(strstr(rows[1],"00074008") && strstr(rows[4],"ERR:-32") && strstr(rows[6],"253/250"));
     memset(&g_mission,0,sizeof(g_mission));
     g_mission.state=M_WAIT_READY;
     test_clock=100;startup_sample(100,1,1,1,0,0,0,0);

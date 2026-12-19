@@ -56,6 +56,7 @@ uint32_t ops_nav_align_visual(void);
 /* Joint-test variant: re-correct dx until explicit stop; original 10s deadline remains. */
 uint32_t ops_nav_align_visual_continuous(void);
 uint32_t ops_nav_align_visual_xy(void);
+uint32_t ops_nav_align_visual_xy_yaw(float yaw_deg);
 /* Task04 only. Joint test supervises the same request through brief visual gaps. */
 void ops_nav_visual_supervise(uint32_t request, uint8_t paused);
 uint32_t ops_nav_stop(void); /* Explicit STOP, including a queued/running target. */

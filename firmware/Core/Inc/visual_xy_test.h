@@ -31,6 +31,7 @@ void visual_xy_test_init(uint32_t now);
  * Caller first selects/locks a BLOCK or RING target and obtains the matching TASK_ACK.
  * Return monotonic request ID; 0 if previous operation is active. */
 uint32_t visual_xy_runtime_start(uint32_t now);
+uint32_t visual_xy_runtime_start_yaw(uint32_t now,float ops_yaw_deg);
 void visual_xy_runtime_cancel(void);
 /* OLED owner: override lower four rows on a latched Pi failure. */
 uint8_t visual_xy_test_format_pi_fault(char rows[4][22]);

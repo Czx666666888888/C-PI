@@ -62,11 +62,25 @@ static void field_test(void) {
     {
         mission_request_t q={.phase=P_C_PLACE,.action=ALIGN_SLOT,.yaw_deg=270};
         g_mission.cslots[0][0]=0;
-        move_field(-.18f,1.00f,270);
-        assert(action_window(&q));
+        move_field(-.20f,1.00f,270);
+        c_guard.tracking=1;field_pose(&c_guard.last_x,&c_guard.last_y);
+        move_field(-.12f,1.12f,274); /* beyond both former station limits */
+        assert(action_window(&q) && c_guard.travel>.14f);
+        move_field(-.12f,1.12f,277);
+        assert(!action_window(&q) && !strcmp(window_fault.reason,"YAW"));
+        move_field(-.12f,1.12f,270);field_pose(&c_guard.hold_x,&c_guard.hold_y);
+        c_guard.tracking=0;c_guard.hold_id=1;
         q.action=TAKE;assert(!action_window(&q));work_hold=1;
         assert(action_window(&q));q.action=PLACE_C;assert(action_window(&q));
-        move_field(-.20f,1.12f,270);assert(!action_window(&q));work_hold=0;
+        move_field(-.12f,1.15f,270);
+        assert(!action_window(&q) && !strcmp(window_fault.reason,"HOLD DRIFT"));
+        work_hold=0;
+        q.kind=MC_NAV;q.slot=CP_W;
+        assert(route_axis(&q,-.12f,1.12f) && !route_axis(&q,-.12f,1.15f));
+        q.action=ALIGN_SLOT;c_guard.tracking=1;
+        move_field(-.20f,1.00f,270); /* returning still counts as travel */
+        assert(!action_window(&q) && !strcmp(window_fault.reason,"XY TRAVEL"));
+        assert(window_fault.travel>.28f);
     }
     printf("PASS relative OPS, transit limit %s, independent S2 parking check\n",cfg()->enforce_road?"ON":"OFF");
 }

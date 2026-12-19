@@ -12,6 +12,8 @@ volatile visual_xy_debug_t g_visual_xy;
 volatile uint32_t g_visual_xy_stop;
 static uint32_t armed_at, started, pose_at, pose_frames, settled_at;
 static uint16_t hold_seq;
+static uint8_t use_requested_yaw;
+static float requested_yaw;
 static uint8_t task_requested, pose_settling, settling, raw_pickup;
 static pi_target_t binding;
 static uint32_t loss_at, last_publication, bound_rx_errors;
@@ -72,6 +74,7 @@ static void finish(visual_xy_state_t state, uint32_t reason) {
     g_visual_xy.reason=reason;g_visual_xy.state=(uint32_t)state;
 }
 void visual_xy_test_init(uint32_t now) {
+    use_requested_yaw=0;
     enabled=CPI_VISUAL_XY_TEST;xy_task=CPI_VISUAL_XY_TASK;
     g_visual_xy.runtime_request=0;
     g_visual_xy.aligned=0U;
@@ -97,6 +100,11 @@ uint32_t visual_xy_runtime_start(uint32_t now) {
     if(!++runtime_id) ++runtime_id;
     g_visual_xy.runtime_request=runtime_id;
     return runtime_id;
+}
+uint32_t visual_xy_runtime_start_yaw(uint32_t now,float ops_yaw_deg) {
+    uint32_t id=visual_xy_runtime_start(now);
+    if(id) {requested_yaw=ops_yaw_deg;use_requested_yaw=1;}
+    return id;
 }
 void visual_xy_runtime_cancel(void) {
     if(enabled && (running() || g_visual_xy.state==VISUAL_XY_WAIT_LINK)) finish(VISUAL_XY_STOPPED,0U);
@@ -248,7 +256,9 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
     }
     if(g_visual_xy.state==VISUAL_XY_WAIT_HOLD) {
         if(g_visual_xy.loss || !g_visual_y.hold_ready) return;
-        g_visual_xy.x_request=chassis_xy()?ops_nav_align_visual_xy():ops_nav_align_visual_continuous();
+        if(!chassis_xy()) g_visual_xy.x_request=ops_nav_align_visual_continuous();
+        else if(use_requested_yaw) g_visual_xy.x_request=ops_nav_align_visual_xy_yaw(requested_yaw);
+        else g_visual_xy.x_request=ops_nav_align_visual_xy();
         if(!g_visual_xy.x_request) { finish(VISUAL_XY_FAULT,12U);return; }
         if(g_visual_y_supervised) ops_nav_visual_supervise(g_visual_xy.x_request,0U);
         g_visual_xy.state=VISUAL_XY_RUNNING;return;
