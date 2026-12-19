@@ -261,7 +261,7 @@ void visual_xy_test_poll(uint32_t now, uint8_t chassis_ready) {
     if(chassis_xy()) {
         g_visual_xy.aligned=(uint8_t)(!g_visual_xy.loss && g_visual_y.hold_ready &&
                                       g_ops_nav.state==OPS_NAV_HOLDING);
-        /* Raw pickup checks fresh frames for 300 ms after STOP and HOLD.
+        /* Raw pickup checks fresh frames after STOP and HOLD.
          * Other match actions keep the extra dwell here. */
         if(g_visual_xy.runtime_request) {
             if(!g_visual_xy.aligned || abs(target.dx)>=NAV_VISUAL_LIMIT_PX ||

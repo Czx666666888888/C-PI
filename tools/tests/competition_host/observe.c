@@ -248,12 +248,12 @@ static void raw_tests(void) {
     raw_frame(2130,.008f,0,0,5);assert(work_hold==8 && source_stable && !align_finished);
     raw_frame(2260,.008f,0,0,5);assert(work_hold && !align_finished);
     raw_frame(2350,.008f,-6,6,5);assert(!align_finished && source_stable_at==2350);
-    g_ops_pose.rx_tick=2649;alignment_poll(2649);assert(raw_watch.last==2350);
-    target.age_ms=100;target.last_rx_tick=2749;target.seq++;
-    g_ops_pose.rx_tick=2749;raw_count=0;alignment_poll(2749);assert(!align_finished);
-    publish_raw_view(&g_mission.request);assert(raw_view.stable_ms==299);
-    target.last_rx_tick=2750;alignment_poll(2750);assert(!align_finished); /* same sequence */
-    target.seq++;alignment_poll(2750);assert(align_finished==1 && work_hold==8);
+    g_ops_pose.rx_tick=2499;alignment_poll(2499);assert(raw_watch.last==2350);
+    target.age_ms=100;target.last_rx_tick=2599;target.seq++;
+    g_ops_pose.rx_tick=2599;raw_count=0;alignment_poll(2599);assert(!align_finished);
+    publish_raw_view(&g_mission.request);assert(raw_view.stable_ms==149);
+    target.last_rx_tick=2600;alignment_poll(2600);assert(!align_finished); /* same sequence */
+    target.seq++;alignment_poll(2600);assert(align_finished==1 && work_hold==8);
     target.valid=0;alignment_poll(2760);assert(align_finished==1 && work_hold==8);
     align_finished=0;raw_frame(2800,.008f,18,0,5);
     assert(!work_hold && align_finished==2 && g_ops_goal.request_id==9);
@@ -272,20 +272,20 @@ static void raw_tests(void) {
     filter_wait=0;raw_frame(3200,0,-33,-8,5);assert(xy_started);
     g_visual_xy.state=VISUAL_XY_RUNNING;lost=1;target.valid=0;alignment_poll(3210);
     assert(align_finished==2 && resets==1);lost=0;
-    /* An empty Pi observation just before the 300 ms threshold must
+    /* An empty Pi observation just before the 150 ms threshold must
      * not release the lift, even with zero pixel error on prior frames. */
     align_finished=source_stable=0;hold_at=3220;
     g_ops_nav.state=OPS_NAV_HOLDING;work_hold=g_ops_nav.ack_id=g_ops_goal.request_id;
-    raw_frame(3230,0,0,0,5);raw_frame(3529,0,0,0,5);
-    assert(work_hold && source_stable && !align_finished && raw_watch.last-source_stable_at==299);
+    raw_frame(3380,0,0,0,5);raw_frame(3529,0,0,0,5);
+    assert(work_hold && source_stable && !align_finished && raw_watch.last-source_stable_at==149);
     frame=(pi_localization_t){.received=1,.valid=1};target.valid=0;lost=1;
     target.last_rx_tick=3530;alignment_poll(3530);
     assert(work_hold && source_stable && !align_finished && raw_watch.empty);
     publish_raw_view(&g_mission.request);
-    assert(!strcmp(raw_view.stage,"EMPTY PAUSE") && raw_view.stable_ms==299);
+    assert(!strcmp(raw_view.stage,"EMPTY PAUSE") && raw_view.stable_ms==149);
     target.last_rx_tick=3620;alignment_poll(3620);assert(!align_finished);
     raw_frame(3680,0,5,-5,5);
-    assert(work_hold && !align_finished && !raw_watch.empty && raw_watch.last-source_stable_at==299);
+    assert(work_hold && !align_finished && !raw_watch.empty && raw_watch.last-source_stable_at==149);
     raw_frame(3681,0,5,-5,5);assert(align_finished==1);
     align_finished=source_stable=0;
     raw_frame(3700,0,0,0,5);raw_frame(3950,0,6,0,5);
@@ -309,7 +309,7 @@ static void raw_tests(void) {
     g_ops_nav.ack_id=work_hold;g_ops_nav.state=OPS_NAV_HOLDING;
     raw_frame(4850,0,0,0,5);assert(source_stable && source_stable_at==4850);
     frame.valid=0;target.valid=0;alignment_poll(4860);assert(!work_hold && align_finished==2);
-    puts("PASS empty pause at 299ms, 150/151ms, 5/6px, departure, stale and wrong colour");
+    puts("PASS empty pause at 149ms, 150/151ms, 5/6px, departure, stale and wrong colour");
     submissions=0;g_visual_xy.state=VISUAL_XY_OFF;
     xy_started=need_align=align_finished=source_stable=0;xy_wait_at=0;
     memset(&target,0,sizeof(target));memset(&g_mission,0,sizeof(g_mission));

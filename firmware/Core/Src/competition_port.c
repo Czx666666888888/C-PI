@@ -35,7 +35,7 @@ static volatile axis_feedback_t feedback[2]; /* motor5 lift, motor6 reach */
 static volatile uint16_t enable_reply,move_reply;
 static volatile uint16_t id5_rejected;
 /* Raw OLED snapshot: Task04 publishes, display task only reads. */
-#define RAW_STABLE_MS 300U
+#define RAW_STABLE_MS 150U
 typedef struct {
     uint32_t request;
     uint16_t stable_ms;
@@ -970,7 +970,7 @@ static void alignment_poll(uint32_t now) {
         }
         if(raw) {
             /* HOLD owns the chassis. Only fresh camera captures advance
-             * the 300 ms window, without an encoder history lookup. */
+             * the stability window, without an encoder history lookup. */
             uint32_t capture=latest.last_rx_tick-latest.age_ms;
             if(!latest.valid || (int32_t)(capture-hold_at)<=0) return;
             if(abs(latest.dx-PI_GRIP_DX)>=NAV_VISUAL_LIMIT_PX ||

@@ -130,11 +130,11 @@ static void startup_oled_test(void) {
     assert(!competition_format_oled(rows) && strstr(rows[0],"WAIT TASK CODE"));
     ast=A_ALIGN;g_mission.request.action=PICK_RAW;g_mission.request.id=12;
     raw_view=(raw_view_t){.request=12,.want=6,.seen=6,.match_ok=1,.dx=-6,.dy=4,
-                          .stable_ms=241,.stage="STABILITY"};
+                          .stable_ms=141,.stage="STABILITY"};
     assert(competition_format_oled(rows) && strstr(rows[0],"ARM:5"));
     assert(strstr(rows[1],"LIGHT BLUE") && strstr(rows[2],"LIGHT BLUE"));
     assert(strstr(rows[3],"DX:-6 DY:4") && strstr(rows[4],"MATCH:YES"));
-    assert(strstr(rows[5],"STABILITY") && strstr(rows[6],"241/300ms"));
+    assert(strstr(rows[5],"STABILITY") && strstr(rows[6],"141/150ms"));
     for(int i=0;i<8;i++) assert(strlen(rows[i])<=21);
     raw_view.last="FILTER";
     assert(competition_format_oled(rows) && strstr(rows[4],"LAST:FILTER"));
