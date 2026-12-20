@@ -10,6 +10,7 @@
 #define MID_X       (-1.05f)  /* 扫码 Q、转向 J、暂存观察 N 共用的中心线 */
 #define RAW_LINE_X  (-1.90f)  /* 原料区进场拐点所在直线 */
 #define RAW_X       (-1.85f)  /* 仅两批原料抓取点 R */
+#define RAW_TURN_Y   1.00f    /* 两批原料取完后的转向点，与抓取点共用 X */
 #define RAW_Y        1.08f    /* 原料盘实际抓取点，可与离站中心线不同 */
 #define CROSS_Y      1.05f    /* 第二批进站 RLINE、J */
 #define PROCESS_Y    1.05f    /* 粗加工观察 W */
@@ -93,7 +94,8 @@ const competition_config_t g_competition_config={
         {T3_X,STORE_Y},        /* T3  暂存 3 环 */
         {MID_X,CROSS_Y},       /* J   十字路口，收臂原地换向 */
         {RAW_LINE_X,CROSS_Y},       /* RLINE 第二批进原料区的中间点 */
-        {PROCESS_X,STORE_Y}    /* WN  粗加工到暂存的拐点 */
+        {PROCESS_X,STORE_Y},    /* WN  粗加工到暂存的拐点 */
+        {RAW_X,RAW_TURN_Y}         /* R2 */
     },
     /* 每行分别为固定伸距、作业高度、中转高度。 */
     .poses={
@@ -148,7 +150,9 @@ uint32_t competition_config_error(void) {
     /* Keep the taught topology single-axis and stay within the authorized QR/R search windows. */
     if(c->points[CP_Q].x < -1.15f || c->points[CP_Q].x > -.95f ||
        c->points[CP_Q].y<.03f || c->points[CP_Q].y>.07f ||
-       c->points[CP_R].y<.95f || c->points[CP_R].y>1.15f) return 0x30020;
+       c->points[CP_R].y<.95f || c->points[CP_R].y>1.15f ||
+       c->points[CP_R_TURN].x!=c->points[CP_R].x ||
+       c->points[CP_R_TURN].y<.95f || c->points[CP_R_TURN].y>1.15f) return 0x30020;
     for(i=0;i<2;i++) if(!finite_value(c->qr_search_x[i]) ||
         c->qr_search_x[i]<-1.15f || c->qr_search_x[i]>-.95f) return 0x30021;
     for(i=0;i<AP_COUNT;i++) {

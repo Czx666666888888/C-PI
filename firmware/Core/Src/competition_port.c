@@ -637,7 +637,9 @@ static uint8_t turn_window(const mission_request_t *q,uint8_t picks,float x,floa
     if(q->phase==P_C_PLACE) {
         float delta=remainderf(q->yaw_deg-field_heading(),360.0f);
         if(picks!=3U+6U*q->batch || delta<=0.0f || delta>=180.0f) return 0;
-        if(q->slot==CP_R) return fabsf(x-q->x)<=.01f && fabsf(y-q->y)<=.01f;
+        if(q->slot==CP_R_TURN)
+            return q->x==cfg()->points[CP_R_TURN].x && q->y==cfg()->points[CP_R_TURN].y &&
+                   fabsf(x-q->x)<=.01f && fabsf(y-q->y)<=.01f;
         pivot=CP_W;
     } else if(q->phase==P_T_PLACE) {
         float delta=remainderf(q->yaw_deg-field_heading(),360.0f);
@@ -657,12 +659,12 @@ static uint8_t route_axis(const mission_request_t *q,float x,float y) {
         return q->x==cfg()->points[CP_R].x && q->y==cfg()->points[CP_R].y &&
                fabsf(x-cfg()->points[CP_RLINE].x)<=.02f;
     if(q->phase==P_C_PLACE && q->cross_zone) {
-        /* Preserve the existing departure route from R. */
-        if(q->kind==MC_NAV && q->slot==CP_R)
-            return q->item==2U && q->x==cfg()->points[CP_R].x && q->y==cfg()->points[CP_R].y &&
+        /* Validate the W departure against the turn point, not the pickup pose. */
+        if(q->kind==MC_NAV && q->slot==CP_R_TURN)
+            return q->item==2U && q->x==cfg()->points[CP_R_TURN].x && q->y==cfg()->points[CP_R_TURN].y &&
                    q->yaw_deg==cfg()->raw_yaw_deg;
         if(q->kind==MC_NAV && q->slot==CP_W)
-            return x<q->x && fabsf(y-cfg()->points[CP_R].y)<=.02f &&
+            return x<q->x && fabsf(y-cfg()->points[CP_R_TURN].y)<=.02f &&
                    q->x==cfg()->points[CP_W].x && q->y==cfg()->points[CP_W].y;
     }
     /* Both axes can change after XY. Check the preceding stop, not the
