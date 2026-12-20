@@ -80,9 +80,9 @@ static void field_test(void) {
         mission_request_t q={.phase=P_C_PLACE,.action=ALIGN_SLOT,.yaw_deg=270};
         g_mission.cslots[0][0]=0;
         move_field(-.20f,1.00f,270);
-        c_guard.tracking=1;field_pose(&c_guard.last_x,&c_guard.last_y);
+        c_guard.tracking=1;field_pose(&c_guard.start_x,&c_guard.start_y);
         move_field(-.12f,1.12f,274); /* beyond both former station limits */
-        assert(action_window(&q) && c_guard.travel>.14f);
+        assert(action_window(&q) && c_guard.offset>.14f);
         move_field(-.12f,1.12f,277);
         assert(!action_window(&q) && !strcmp(window_fault.reason,"YAW"));
         move_field(-.12f,1.12f,270);field_pose(&c_guard.hold_x,&c_guard.hold_y);
@@ -112,9 +112,13 @@ static void field_test(void) {
         assert(route_axis(&q,-.12f,1.12f) && !route_axis(&q,-.12f,1.15f));
         c_guard.item=0;assert(!route_axis(&q,-.12f,1.12f));
         q.action=ALIGN_SLOT;c_guard.tracking=1;
-        move_field(-.20f,1.00f,270); /* returning still counts as travel */
-        assert(!action_window(&q) && !strcmp(window_fault.reason,"XY TRAVEL"));
-        assert(window_fault.travel>.28f);
+        move_field(-.20f,1.00f,270); /* 288 mm round trip, zero displacement */
+        assert(action_window(&q) && c_guard.offset<.00001f);
+        move_field(-.05f,1.20f,270);
+        assert(action_window(&q) && fabsf(c_guard.offset-.25f)<.00001f);
+        move_field(-.05f,1.202f,270);
+        assert(!action_window(&q) && !strcmp(window_fault.reason,"XY OFFSET"));
+        assert(window_fault.offset>.251f);
     }
     {
         mission_request_t q={.kind=MC_ARM,.phase=P_C_PLACE,.action=PLACE_C,.slot=0,.color=1};

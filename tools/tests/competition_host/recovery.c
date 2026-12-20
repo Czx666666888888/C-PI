@@ -39,14 +39,25 @@ static void resume(mission_error_t e,unsigned code,unsigned t) {
     fault(e,code,t);
     assert(recovery.nav.code==code && g_mission.state==M_RUNNING);
     assert(recovery_oled(rows,t) && strstr(rows[0],"PAUSE"));
+    uint8_t offset=c_guard.returning;
+    if(offset) {
+        test_clock=t;
+        assert(competition_format_oled(rows) && strstr(rows[2],"XY RETURN"));
+        assert(strstr(rows[3],"310/250") && strstr(rows[4],"WAIT SAFE"));
+    }
     assert(recovery_service(t+20) && !recovery.moving);
     g_ops_nav.ack_id=recovery.goal;g_ops_nav.state=OPS_NAV_STOPPED;
     assert(recovery_service(t+100) && !recovery.moving);
     recovery.safe=1;
     assert(recovery_service(t+120) && recovery.moving);
+    if(offset) assert(competition_format_oled(rows) && strstr(rows[4],"RETURN TO STATION"));
     g_ops_nav.ack_id=recovery.goal;g_ops_nav.state=OPS_NAV_HOLDING;
     assert(!recovery_service(t+400) && !recovery.nav.code);
     assert(recovery_oled(rows,t+401) && strstr(rows[0],"RESUME"));
+    if(offset) {
+        test_clock=t+401;
+        assert(competition_format_oled(rows) && strstr(rows[4],"REACQUIRE"));
+    }
     assert(g_mission.request.id==23 && g_mission.pc==1 && !g_mission.picks && !g_mission.places);
 }
 int main(void) {
@@ -76,6 +87,40 @@ int main(void) {
         resume(i==2?ME_TARGET:ME_ARM,codes[i],100);
         assert(align_finished==2 && recovery.x==.1f && recovery.y==.2f);
     }
+    init_request(MC_ARM,ALIGN_SLOT);need_align=1;
+    g_mission.program[0]=g_mission.request;g_mission.program[0].kind=MC_OBSERVE;
+    g_mission.program[0].action=OBS_SLOT;g_mission.request.x=g_mission.request.y=0;
+    window_fault.reason="XY OFFSET";window_fault.offset=.31f;
+    work_hold=0;request_watch_at=17;
+    for(unsigned i=0;i<3;i++) {
+        c_guard.tracking=c_guard.origin_valid=xy_started=1;align_finished=0;
+        g_ops_pose.x_m=.41f;g_ops_pose.y_m=.2f;
+        resume(ME_NAV,0x74008,1000+500*i);
+        assert(view_ops.id && !work_hold && align_finished==2 && !selector_set);
+        assert(!c_guard.tracking && !c_guard.origin_valid && !c_guard.returning);
+        assert(c_guard.returns==i+1 && request_watch_at==17);
+    }
+    init_request(MC_ARM,PICK_C);need_align=1;
+    g_mission.phase=g_mission.request.phase=P_C_PICK;
+    c_guard.tracking=xy_started=1;g_ops_pose.x_m=.55f;
+    resume(ME_NAV,0x74008,3000);
+    assert(align_finished==2 && recovery.x==.1f && recovery.y==.2f);
+    init_request(MC_ARM,ALIGN_SLOT);need_align=1;
+    g_mission.phase=g_mission.request.phase=P_T_PLACE;
+    g_mission.batch=g_mission.request.batch=1;g_mission.colors[1][0]=3;
+    g_mission.store_slot_by_color[3]=1;
+    placed_t[0][0]=(placement_t){.x=.2f,.y=.22f,.valid=1,.color=3};
+    g_mission.program[0]=g_mission.request;g_mission.program[0].kind=MC_OBSERVE;
+    g_mission.program[0].action=OBS_SLOT;
+    c_guard.tracking=xy_started=stack_watch.active=1;stack_watch.elapsed=3000;
+    g_ops_pose.x_m=.58f;
+    resume(ME_NAV,0x74008,4000);
+    assert(align_finished==2 && recovery.x==.2f && recovery.y==.22f);
+    assert(stack_watch.start==4400 && !stack_watch.elapsed && !stack_watch.memory);
+    stack_watch.active=0;
+    init_request(MC_ARM,PICK_C);need_align=1;g_ops_pose.valid=0;c_guard.tracking=1;
+    fault(ME_NAV,0x74008,5000);assert(g_mission.state==M_FAILED && !recovery.moving);
+    puts("PASS XY displacement returns to station, fresh observation, no ledger advance");
     init_request(MC_OBSERVE,OBS_SLOT);online=0;
     fault(ME_TARGET,0x75003,100);assert(g_mission.state==M_FAILED);online=1;
     init_request(MC_OBSERVE,OBS_SLOT);

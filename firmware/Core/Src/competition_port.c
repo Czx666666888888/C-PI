@@ -82,15 +82,16 @@ enum { VIEW_X=0x75011, VIEW_Y, VIEW_YAW, VIEW_ARM };
 #define VIEW_YAW_DEG 5.f
 #define RING_SEARCH_RADIUS_M .15f
 #define RING_SEARCH_LIMIT_M (RING_SEARCH_RADIUS_M + .03f)
-/* Station alignment: search has its own bounded legs. Count only XY motion, including
- * braking, across all reacquisitions of the same empty-hand alignment. */
-#define C_XY_TRAVEL_M .25f
+/* Station alignment: search has separate limits. Preserve the first XY origin across target loss. */
+#define STATION_XY_RETURN_M .25f /* Radial trigger, not a cumulative travel budget. */
 #define C_MOTION_YAW_DEG 6.0f
 #define C_HOLD_DRIFT_M .02f
 #define C_TRANSFER_DRIFT_M .05f /* Radial drift during pickup and placement only. */
 typedef struct {
     uint32_t hold_id;
-    float start_x,start_y,last_x,last_y,travel,hold_x,hold_y;
+    float start_x,start_y,offset,hold_x,hold_y;
+    uint32_t returns;
+    uint8_t origin_valid,returning,xy_resume;
     uint8_t phase,batch,item,tracking;
 } c_guard_t;
 static c_guard_t c_guard;
@@ -151,7 +152,7 @@ static struct {
 } road_failure;
 static struct {
     const char *reason;
-    float x,y,yaw,dx,dy,heading_error,travel;
+    float x,y,yaw,dx,dy,heading_error,offset;
 } window_fault;
 volatile uint32_t g_competition_stop;
 volatile competition_fault_t g_competition_fault;
@@ -707,10 +708,8 @@ static uint8_t action_window(const mission_request_t *q) {
             else if(hypotf(dx,dy)>(q->action==ALIGN_SLOT?C_HOLD_DRIFT_M:C_TRANSFER_DRIFT_M+1.e-6f))
                 why="HOLD DRIFT";
         } else if(g->tracking) {
-            float step=hypotf(x-g->last_x,y-g->last_y);
-            /* Keep the reference until OPS displacement clears the noise floor. */
-            if(step>=.002f) {g->travel+=step;g->last_x=x;g->last_y=y;}
-            if(g->travel>C_XY_TRAVEL_M) why="XY TRAVEL";
+            g->offset=hypotf(dx,dy);
+            if(g->offset>STATION_XY_RETURN_M+1.e-6f) why="XY OFFSET";
         }
         if(!why && fabsf(err)>C_MOTION_YAW_DEG) why="YAW";
     } else {
@@ -729,7 +728,7 @@ static uint8_t action_window(const mission_request_t *q) {
     if(!why) return 1;
     window_fault.reason=why;window_fault.x=x;window_fault.y=y;window_fault.yaw=yaw;
     window_fault.dx=dx;window_fault.dy=dy;window_fault.heading_error=err;
-    window_fault.travel=q->phase>=P_C_PLACE && q->phase<=P_T_PLACE?c_guard.travel:0;
+    window_fault.offset=hypotf(dx,dy);
     return 0;
 }
 void competition_init(uint32_t now) {
@@ -1230,8 +1229,11 @@ static void alignment_poll(uint32_t now) {
         }
         if(station_xy(q)) {
             if(!view_release(now)) return;
-            field_pose(&c_guard.last_x,&c_guard.last_y);
-            c_guard.start_x=c_guard.last_x;c_guard.start_y=c_guard.last_y;
+            /* Reacquiring the target at a new position must not move the origin. */
+            if(!c_guard.origin_valid) {
+                field_pose(&c_guard.start_x,&c_guard.start_y);
+                c_guard.origin_valid=1;c_guard.offset=0.f;
+            }
             c_guard.tracking=1;
             xy_id=visual_xy_runtime_start_yaw(now,start_yaw+q->yaw_deg);
         } else xy_id=visual_xy_runtime_start(now);
@@ -2043,10 +2045,27 @@ int16_t competition_arm_poll(uint32_t now) {
     }
     return voltage;
 }
+static void station_offset_line(char row[22]) {
+    snprintf(row,22,"OPS:%ldmm RET:%lu",lroundf(c_guard.offset*1000.f),(unsigned long)c_guard.returns);
+}
 uint8_t competition_format_oled(char rows[8][22]) {
     rack_diag_t diag;
     if(g_mission.state==M_FAILED && g_mission.error==ME_LINK && comm_oled(rows,g_mission.raw_error)) return 1;
-    if(g_mission.state==M_RUNNING && recovery_oled(rows,HAL_GetTick())) return 1;
+    if(g_mission.state==M_RUNNING && recovery_oled(rows,HAL_GetTick())) {
+        if(!recovery.arm.code && recovery.nav.last==0x74008U && c_guard.returns &&
+           (c_guard.returning || (!recovery.nav.code && c_guard.xy_resume))) {
+            snprintf(rows[2],22,"XY RETURN #%lu",(unsigned long)c_guard.returns);
+            snprintf(rows[3],22,"TRIP:%ld/%ldmm",lroundf(window_fault.offset*1000.f),lroundf(STATION_XY_RETURN_M*1000.f));
+            snprintf(rows[4],22,"%s",!c_guard.returning?(c_guard.tracking?"REALIGN":"REACQUIRE"):
+                     recovery.moving?"RETURN TO STATION":!recovery.safe?"WAIT SAFE HEIGHT":"WAIT STOP ACK");
+            if(c_guard.returning) snprintf(rows[5],22,"TO GO:%ldmm",lroundf(c_guard.offset*1000.f));
+            else station_offset_line(rows[5]);
+        }
+        return 1;
+    }
+    if(g_mission.state==M_RUNNING && g_mission.request.action==PICK_C && c_guard.tracking) {
+        memset(rows,0,8U*22U);snprintf(rows[0],22,"C PICK XY");station_offset_line(rows[1]);return 1;
+    }
     if(g_mission.state==M_RUNNING && stack_watch.active) {
         stack_watch_t t;
         taskENTER_CRITICAL();t=stack_watch;taskEXIT_CRITICAL();
@@ -2058,7 +2077,8 @@ uint8_t competition_format_oled(char rows[8][22]) {
         snprintf(rows[3],22,"%s",t.gap && !t.memory?"EMPTY HOLD":t.step?t.step:"WAIT BLOCK");
         snprintf(rows[4],22,"WAIT:%lu/3000ms",(unsigned long)t.elapsed);
         snprintf(rows[5],22,"MEM X:%ld Y:%ld",lroundf(t.x*1000.f),lroundf(t.y*1000.f));
-        snprintf(rows[6],22,"SEARCH:%u ARM:%u",t.leg,(unsigned)arm_last_stage);
+        if(c_guard.tracking && g_mission.request.action==ALIGN_SLOT) station_offset_line(rows[6]);
+        else snprintf(rows[6],22,"SEARCH:%u ARM:%u",t.leg,(unsigned)arm_last_stage);
         snprintf(rows[7],22,"MODE:%s",t.memory?"OPS MEMORY":"VISION");
         return 1;
     }
@@ -2135,7 +2155,7 @@ uint8_t competition_format_oled(char rows[8][22]) {
         snprintf(rows[3],22,"DX:%+ld DY:%+ld mm",lroundf(window_fault.dx*1000.f),lroundf(window_fault.dy*1000.f));
         snprintf(rows[4],22,"YAW:%ld ERR:%+ld",lroundf(window_fault.yaw*10.f),lroundf(window_fault.heading_error*10.f));
         snprintf(rows[5],22,"ANGLE UNIT:0.1 DEG");
-        snprintf(rows[6],22,"XY:%ld/%ld mm",lroundf(window_fault.travel*1000.f),lroundf(C_XY_TRAVEL_M*1000.f));
+        snprintf(rows[6],22,"OFFSET:%ld mm",lroundf(window_fault.offset*1000.f));
         snprintf(rows[7],22,"B:%u ITEM:%u ARM:%u",g_mission.batch+1U,g_mission.item+1U,(unsigned)arm_last_stage);
         return 1;
     }
@@ -2164,7 +2184,8 @@ uint8_t competition_format_oled(char rows[8][22]) {
         else if(v.last_loss) snprintf(rows[6],22,"LAST:%s",v.last_loss);
         else if(v.tick) snprintf(rows[6],22,"AGE:%lums",(unsigned long)(HAL_GetTick()-v.tick));
         else snprintf(rows[6],22,"AGE:--");
-        snprintf(rows[7],22,"ERR:%u RAW:%08lX",(unsigned)g_mission.error,(unsigned long)g_mission.raw_error);
+        if(!failed_ring && c_guard.tracking && g_mission.request.action==ALIGN_SLOT) station_offset_line(rows[7]);
+        else snprintf(rows[7],22,"ERR:%u RAW:%08lX",(unsigned)g_mission.error,(unsigned long)g_mission.raw_error);
         return 1;
     }
     if(g_mission.state==M_RUNNING && ast==A_ALIGN && g_mission.request.action==PICK_RAW) {

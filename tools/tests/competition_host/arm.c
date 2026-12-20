@@ -169,9 +169,9 @@ static void startup_oled_test(void) {
     ring_page=(pi_c_ring_debug_t){.reason="ID UNKNOWN",.last_loss="CENTER JUMP"};
     assert(competition_format_oled(rows) && strstr(rows[3],"ID UNKNOWN") && strstr(rows[6],"CENTER JUMP"));
     g_mission.state=M_FAILED;g_mission.raw_error=0x74008U;
-    window_fault.reason="XY TRAVEL";window_fault.travel=.253f;window_fault.heading_error=-3.2f;
-    assert(competition_format_oled(rows) && strstr(rows[0],"XY TRAVEL"));
-    assert(strstr(rows[1],"00074008") && strstr(rows[4],"ERR:-32") && strstr(rows[6],"253/250"));
+    window_fault.reason="XY OFFSET";window_fault.offset=.253f;window_fault.heading_error=-3.2f;
+    assert(competition_format_oled(rows) && strstr(rows[0],"XY OFFSET"));
+    assert(strstr(rows[1],"00074008") && strstr(rows[4],"ERR:-32") && strstr(rows[6],"253 mm"));
     memset(&g_mission,0,sizeof(g_mission));
     g_mission.state=M_WAIT_READY;
     test_clock=100;startup_sample(100,1,1,1,0,0,0,0);
