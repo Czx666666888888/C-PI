@@ -9,6 +9,8 @@
 
 # C-PI 智能搬运机器人
 
+Windows OPS9 定位调试界面：运行 `python tools/ops_monitor/app.py` 或双击 `tools/ops_monitor/start.cmd`，支持串口只读显示位置/航向/轨迹与诊断；`--demo`可离线演示。接线与验收边界见[OPS调试台说明](docs/ops_debug_ui.md)，真实串口联调UNVERIFIED。
+
 2026-12-11：当前KEY测试切为视觉XY联合对齐：底盘X＋OPS、ID6伸缩Y，6020保持210°。
 6020四位置序列和OPS全流程当前关闭并保留代码，见[联合测试开关与用法](docs/visual_xy_test.md)。未烧录，实机UNVERIFIED。
 
